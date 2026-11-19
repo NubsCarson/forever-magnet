@@ -1,5 +1,17 @@
 # Archive
 
+## Story: Return to an archive
+
+> As a downloader, I want to open an inscription from a signature or share URL and return to archives I opened on this device.
+
+### The local history lists successful gateway lookups
+
+The workspace stores up to eight recently resolved archives in this browser. Each row shows the archive name, size, and piece count reported by IQ Gateway. Opening a row resolves its inscription again. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
+
+### The transfer list shows archive state
+
+The list shows local drafts and recent archives. Draft progress comes from preparation or Code-In publishing. Selecting an archive opens its metadata, available files, and sharing links. Archive actions apply to the selected archive.
+
 ## Story: Publish from the hosted frontend
 
 > As a publisher, I want to open the frontend from IQ Gateway, prepare a file in my browser, and sign its Code-In writes with my wallet.
@@ -7,6 +19,8 @@
 ### Code-In writes require the connected wallet and the configured network
 
 The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published archive through IQ Gateway before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
+
+The browser compares the gateway and publishing RPC genesis hashes before the first wallet signature. A legacy `localnet` gateway without a genesis hash is accepted only when the browser, RPC, gateway, and any configured WebSocket endpoint use loopback.
 
 ```quint
 type BrowserWrite = { connected: bool, matchingNetwork: bool, approved: bool, archiveVerified: bool }

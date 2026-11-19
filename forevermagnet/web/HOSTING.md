@@ -14,6 +14,8 @@ node scripts/publish-local-site.mjs --plan
 
 The frontend uses same-origin IQ Gateway by default. Set `VITE_FM_API_URL` at build time only if the gateway lives on a different origin. These build settings are visible to every browser.
 
+Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
+
 With offline Surfpool on port 19109 and the local IQ Gateway on port 19112, inscribe and verify the static export.
 
 ```sh
@@ -21,3 +23,5 @@ node scripts/publish-local-site.mjs
 ```
 
 The script uses a new simulated wallet, inscribes each static file, then inscribes an IQ Gateway manifest. It checks the site's normalized manifest, response MIME types and exact asset bytes. Use `--gateway-port` for a different loopback HTTP port or `--report PATH` to save its JSON evidence. If gateway verification fails after the manifest was written, rerun with `--verify SIGNATURE` to check it without writing another inscription.
+
+For a redesign of an existing local site, pass `--reuse PREVIOUS_SIGNATURE`. The script checks the previous manifest and reuses only files with the same path, MIME type, and exact bytes. It publishes a new manifest and verifies the whole site.

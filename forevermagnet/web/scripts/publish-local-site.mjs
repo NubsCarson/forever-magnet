@@ -11,6 +11,7 @@ import iq from "@iqlabs-official/solana-sdk";
 const rpc = "http://127.0.0.1:19109";
 const wsEndpoint = "ws://127.0.0.1:19110";
 const siteIndex = "index.html";
+const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{80,88}$/;
 const requiredFiles = [siteIndex, "compression-worker.js", "forevermagnet-codec.wasm.gz"];
 const contentTypes = {
   ".html": "text/html", ".css": "text/css", ".js": "application/javascript",
@@ -95,6 +96,23 @@ async function gatewayRequest(url, timeout = 90_000) {
   return response;
 }
 
+async function readSite(gateway, signature) {
+  assert.match(signature, signaturePattern);
+  const base = gateway + "/site/" + signature + "/";
+  const manifest = await (await gatewayRequest(base + "manifest")).json();
+  assert.equal(manifest.manifestSig, signature);
+  assert.equal(manifest.indexPath, siteIndex);
+  assert(manifest.files && typeof manifest.files === "object" && !Array.isArray(manifest.files),
+    "Invalid gateway site manifest");
+  return { base, files: manifest.files };
+}
+
+async function matchesAsset(base, { path, type, bytes }) {
+  const response = await gatewayRequest(path === siteIndex ? base : base + path);
+  return response.headers.get("Content-Type")?.split(";")[0] === type
+    && Buffer.from(await response.arrayBuffer()).equals(bytes);
+}
+
 async function publish(connection, signer, path, type, bytes) {
   console.error(`Inscribing ${path} (${bytes.length} bytes)`);
   let next = 25;
@@ -103,7 +121,7 @@ async function publish(connection, signer, path, type, bytes) {
     console.error(`  ${path} ${progress}%`);
     next = (Math.floor(progress / 25) + 1) * 25;
   }, "medium");
-  assert.match(signature, /^[1-9A-HJ-NP-Za-km-z]{80,88}$/);
+  assert.match(signature, signaturePattern);
   return signature;
 }
 
@@ -111,12 +129,14 @@ async function main() {
   const { values } = parseArgs({
     options: { help: { type: "boolean" }, plan: { type: "boolean" }, dist: { type: "string" },
       "gateway-port": { type: "string", default: "19112" }, report: { type: "string" },
-      verify: { type: "string" } },
+      verify: { type: "string" }, reuse: { type: "string" } },
   });
   if (values.help) {
-    console.log("Usage: node scripts/publish-local-site.mjs [--plan | --verify SIGNATURE] [--dist DIRECTORY] [--gateway-port 19112] [--report PATH]");
+    console.log("Usage: node scripts/publish-local-site.mjs [--plan | --verify SIGNATURE | --reuse SIGNATURE] [--dist DIRECTORY] [--gateway-port 19112] [--report PATH]");
     return;
   }
+  assert([values.plan, values.verify, values.reuse].filter(Boolean).length <= 1,
+    "Use only one of --plan, --verify, or --reuse");
   const directory = values.dist ? resolve(values.dist) : fileURLToPath(new URL("../dist", import.meta.url));
   const files = await readExport(directory);
   checkExport(files);
@@ -132,6 +152,7 @@ async function main() {
   let signature = values.verify;
   let plan = transactionPlan(files, iq.utils.LEGACY_TX_PROFILE);
   const paths = Object.create(null);
+  const reused = [];
   if (signature === undefined) {
     await ensureSurfpool();
     process.env.FRESH_RPC_URL = rpc;
@@ -140,34 +161,44 @@ async function main() {
     const connection = new Connection(rpc, { commitment: "confirmed", wsEndpoint });
     const signer = Keypair.generate();
     plan = transactionPlan(files, await iq.utils.resolveTxProfile(connection, signer));
-    console.error(`Static export needs ${plan.assetTransactions} ${plan.profile} asset transactions, plus the manifest and wallet setup`);
+    const previous = values.reuse ? await readSite(gateway, values.reuse) : null;
+    if (previous) {
+      for (const file of files) {
+        const id = previous.files[file.path];
+        if (typeof id === "string" && signaturePattern.test(id) && await matchesAsset(previous.base, file)) {
+          paths[file.path] = { id };
+          reused.push(file.path);
+        }
+      }
+    }
+    const writes = plan.assets.reduce((sum, asset) => sum + (paths[asset.path] ? 0 : asset.transactions), 0);
+    console.error(`Static export needs ${writes} ${plan.profile} asset transactions, plus the manifest and wallet setup. Reusing ${reused.length} assets.`);
     await fund(connection, signer);
     for (const file of files) {
+      if (paths[file.path]) continue;
       paths[file.path] = { id: await publish(connection, signer, file.path, file.type, file.bytes) };
     }
     const manifestJson = JSON.stringify({ index: { path: siteIndex }, paths });
     signature = await publish(connection, signer, "site-manifest.json", "application/json", Buffer.from(manifestJson));
   }
-  assert.match(signature, /^[1-9A-HJ-NP-Za-km-z]{80,88}$/);
+  assert.match(signature, signaturePattern);
   const siteUrl = gateway + "/site/" + signature + "/";
   console.error(`Checking the local IQ Gateway site at ${siteUrl}`);
   const manifest = { index: { path: siteIndex }, paths };
-  const evidence = { siteUrl, signature, plan, manifest, verified: false };
+  const evidence = { siteUrl, signature, plan, manifest, reused, verified: false };
   const saveReport = async () => {
     if (values.report) await writeFile(resolve(values.report), JSON.stringify(evidence, null, 2) + "\n");
   };
   await saveReport();
 
-  const normalized = await (await gatewayRequest(siteUrl + "manifest")).json();
-  assert.equal(normalized.manifestSig, signature);
-  assert.equal(normalized.indexPath, siteIndex);
-  assert.deepEqual(Object.keys(normalized.files).sort(), files.map((file) => file.path).sort());
-  for (const { path, bytes, type } of files) {
-    if (values.verify) paths[path] = { id: normalized.files[path] };
-    assert.equal(normalized.files[path], paths[path].id, `Manifest differs for ${path}`);
-    const response = await gatewayRequest(path === siteIndex ? siteUrl : siteUrl + path);
-    assert.equal(response.headers.get("Content-Type")?.split(";")[0], type, `Wrong content type for ${path}`);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes, `Gateway bytes differ for ${path}`);
+  const served = await readSite(gateway, signature);
+  assert.deepEqual(Object.keys(served.files).sort(), files.map((file) => file.path).sort());
+  for (const file of files) {
+    const id = served.files[file.path];
+    assert.match(id, signaturePattern, `Invalid asset inscription for ${file.path}`);
+    if (values.verify) paths[file.path] = { id };
+    assert.equal(id, paths[file.path].id, `Manifest differs for ${file.path}`);
+    assert(await matchesAsset(served.base, file), `Gateway type or bytes differ for ${file.path}`);
   }
 
   evidence.verified = true;

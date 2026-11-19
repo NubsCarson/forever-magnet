@@ -43,3 +43,25 @@ pure def stagingAllowed(stage: LocalStage): bool =
 pure def lawExternalStagingRejects(stage: LocalStage): bool =
   (not(stage.rpcLoopback) or not(stage.gatewayLoopback)) implies not(stagingAllowed(stage))
 ```
+
+### Local staging reuses only identical assets
+
+An earlier manifest may supply an inscription for the same relative file path. The staging tool reuses it after the gateway returns the exact content type and bytes expected by the new export.
+
+```quint
+type ReuseCheck = { samePath: bool, sameType: bool, sameBytes: bool }
+pure val identicalAsset: ReuseCheck = { samePath: true, sameType: true, sameBytes: true }
+pure val reuseValues = Set(
+  identicalAsset, { ...identicalAsset, samePath: false }, { ...identicalAsset, sameType: false },
+  { ...identicalAsset, sameBytes: false }
+)
+
+pure def reuseAllowed(reuse: ReuseCheck): bool =
+  reuse.samePath and reuse.sameType and reuse.sameBytes
+pure def lawChangedAssetRequiresNewWrite(reuse: ReuseCheck): bool =
+  (not(reuse.samePath) or not(reuse.sameType) or not(reuse.sameBytes)) implies not(reuseAllowed(reuse))
+```
+
+### Donation is a separate action
+
+About shows the optional public donation address only when one is set for the build. The action copies that address to the clipboard. Code-In publishing uses the regular SDK transaction instructions.

@@ -2,6 +2,7 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
+import { API } from "./gateway.js";
 import { matchTorrent } from "./metainfo.js";
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -41,6 +42,7 @@ function packFile(file, onProgress, signal) {
       else onProgress?.(data.progress);
     };
     worker.onerror = () => finish(new Error("Could not start browser compression."));
+    worker.onmessageerror = () => finish(new Error("Could not read the browser compressor response."));
     worker.postMessage(file);
   });
 }
@@ -107,14 +109,17 @@ export async function prepareArchive(file, signal, onProgress, metainfo) {
   };
 }
 
+function isLoopback(host) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(host);
+}
+
 function checkedEndpoint(value, websocket = false) {
   let endpoint;
   try { endpoint = new URL(value); }
   catch { throw new Error("A valid Solana RPC URL is required to publish."); }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
   const secure = websocket ? "wss:" : "https:";
   const local = websocket ? "ws:" : "http:";
-  if (endpoint.protocol !== secure && !(loopback && endpoint.protocol === local)) {
+  if (endpoint.protocol !== secure && !(isLoopback(endpoint.hostname) && endpoint.protocol === local)) {
     throw new Error("The Solana RPC must use HTTPS, with WSS for a configured WebSocket.");
   }
   return endpoint.href;
@@ -131,7 +136,7 @@ export async function connectWallet() {
   return { provider, address };
 }
 
-async function connectSdk(wallet) {
+async function connectSdk(wallet, signal) {
   const rpc = checkedEndpoint(RPC_URL);
   const wsEndpoint = RPC_WS_URL ? checkedEndpoint(RPC_WS_URL, true) : undefined;
   // The Code-In SDK uses Buffer in code shared with its Node build.
@@ -142,9 +147,26 @@ async function connectSdk(wallet) {
     import("@iqlabs-official/solana-sdk/reader"),
     import("@iqlabs-official/solana-sdk"),
   ]);
+  const connection = new Connection(rpc, { commitment: "confirmed", wsEndpoint });
+  const gateway = new URL(API + "/api/config", window.location.href);
+  const [response, genesisHash] = await Promise.all([
+    fetch(gateway, { cache: "no-store", redirect: "error", signal }),
+    connection.getGenesisHash(),
+  ]);
+  signal.throwIfAborted();
+  if (!response.ok) throw new Error("Could not verify the gateway’s Solana network.");
+  const config = await response.json();
+  // Older Surfpool gateways identify localnet but do not expose a genesis hash.
+  const legacyLocal = config?.genesisHash === undefined && config?.cluster === "localnet"
+    && [window.location.hostname, gateway.hostname, new URL(rpc).hostname].every(isLoopback)
+    && (!wsEndpoint || isLoopback(new URL(wsEndpoint).hostname));
+  if (!legacyLocal && config?.genesisHash !== genesisHash) {
+    throw new Error("The Solana RPC and IQ Gateway must use the same network.");
+  }
   function assertSelectedAccount() {
-    const selected = wallet.provider.publicKey?.toString();
-    if (selected !== undefined && selected !== wallet.address) {
+    signal.throwIfAborted();
+    const selected = wallet.provider.publicKey;
+    if (selected !== undefined && selected?.toString() !== wallet.address) {
       throw new Error("The wallet account changed. Reconnect before publishing.");
     }
   }
@@ -162,11 +184,11 @@ async function connectSdk(wallet) {
     };
   }
   setRpcUrl(rpc);
-  return { connection: new Connection(rpc, { commitment: "confirmed", wsEndpoint }), signer, codeIn, readCodeIn };
+  return { connection, signer, codeIn, readCodeIn };
 }
 
 export async function publishArchive(plan, wallet, receipts, signal, onProgress) {
-  const { connection, signer, codeIn, readCodeIn } = await connectSdk(wallet);
+  const { connection, signer, codeIn, readCodeIn } = await connectSdk(wallet, signal);
   const total = plan.blocks.length + 1;
   async function inscribe(bytes, index, filename) {
     signal.throwIfAborted();

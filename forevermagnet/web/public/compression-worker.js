@@ -2,11 +2,13 @@
 self.onmessage = async ({ data: file }) => {
   try {
     const response = await fetch(new URL("forevermagnet-codec.wasm.gz", self.location.href));
-    if (!response.ok || !response.body) throw new Error("Could not load the WebAssembly compressor.");
-    const wasmResponse = new Response(response.body.pipeThrough(new DecompressionStream("gzip")), {
-      headers: { "Content-Type": "application/wasm" },
-    });
-    const { instance } = await WebAssembly.instantiateStreaming(wasmResponse);
+    if (!response.ok) throw new Error("Could not load the WebAssembly compressor.");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // Some static hosts mark the asset as HTTP gzip and the browser decodes it.
+    const wasm = bytes[0] === 0x1f && bytes[1] === 0x8b
+      ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+      : bytes;
+    const { instance } = await WebAssembly.instantiate(wasm);
     const { memory, fm_alloc, fm_free, fm_block_size, fm_pack } = instance.exports;
     const block = fm_block_size();
     const header = new Uint8Array(12);
