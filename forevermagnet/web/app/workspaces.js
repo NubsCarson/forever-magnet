@@ -7,6 +7,7 @@ export const WORKSPACE_OWNER = (import.meta.env?.VITE_FM_WORKSPACE_OWNER || "").
 const COLUMN = "signature";
 const PAGE_SIZE = 50;
 const READ_CONCURRENCY = 4;
+const OVERLAP_PAGES = 3;
 
 export function validWorkspaceSeed(seed) {
   return typeof seed === "string" && /^[a-f0-9]{32}$/.test(seed);
@@ -100,48 +101,106 @@ async function workspaceTable(connection, accounts, signal) {
       || !meta.writers.length || meta.gate.mint.toBase58() !== "11111111111111111111111111111111") {
     throw new Error("This IQ table is not a shared archive workspace.");
   }
-  return { name: meta.name, writers: meta.writers.map((writer) => writer.toBase58()) };
+  return { name: meta.name, writers: meta.writers.map((writer) => writer.toBase58()), lastTimestamp: meta.lastTimestamp };
 }
 
-export async function readWorkspaceRows(connection, root, table, cursor, signal) {
+export async function readWorkspaceRows(connection, root, table, cursor, signal, lastTimestamp) {
   const reader = await openCodeInReader(connection, signal, true);
-  if (cursor != null && !reader.isSignature(cursor)) throw new Error("Invalid workspace page cursor.");
-  let history;
-  try {
-    history = await connection.getSignaturesForAddress(table, { limit: PAGE_SIZE, before: cursor ?? undefined });
-  } catch (failure) {
-    signal.throwIfAborted();
-    throw new Error("Could not read the workspace signature index from Solana. Try refreshing.", { cause: failure });
+  const anchor = typeof cursor === "string" ? { signature: cursor, archival: false } : cursor;
+  if (anchor != null && (!reader.isSignature(anchor.signature) || typeof anchor.archival !== "boolean" ||
+      (typeof cursor !== "string" && (!Number.isSafeInteger(anchor.slot) || anchor.slot < 0)))) {
+    throw new Error("Invalid workspace page cursor.");
   }
-  signal.throwIfAborted();
-  const scanned = new Set();
-  for (const { signature } of history) {
-    if (!reader.isSignature(signature) || signature === cursor || scanned.has(signature)) {
-      throw new Error("Solana RPC returned an invalid workspace signature page.");
-    }
-    scanned.add(signature);
-  }
-  if (history.length > PAGE_SIZE) throw new Error("Solana RPC returned an invalid workspace signature page.");
 
-  const signatures = history.filter(({ err }) => err === null);
-  const archives = new Map();
-  for (let offset = 0; offset < signatures.length; offset += READ_CONCURRENCY) {
-    signal.throwIfAborted();
-    const batch = signatures.slice(offset, offset + READ_CONCURRENCY);
-    // Inspect results in scan order so an unavailable record older than the
-    // table creation transaction does not make this workspace unreadable.
-    const results = await Promise.allSettled(batch.map(({ signature }) => reader.readWorkspaceRows(signature, root, table)));
-    for (const result of results) {
-      signal.throwIfAborted();
-      if (result.status === "rejected") throw result.reason;
-      for (const signature of result.value.rows) archives.set(signature, { signature });
-      if (result.value.created) return { archives: [...archives.values()], nextCursor: null };
+  const archives = new Set();
+  const scanned = new Set(anchor ? [anchor.signature] : []);
+  const output = (next) => ({ archives: Array.from(archives, (signature) => ({ signature })), nextCursor: next });
+
+  async function scan(page) {
+    const signatures = [];
+    for (const { signature, err } of page) {
+      if (!scanned.has(signature) && err === null) signatures.push(signature);
+      scanned.add(signature);
     }
+    for (let offset = 0; offset < signatures.length; offset += READ_CONCURRENCY) {
+      signal.throwIfAborted();
+      const batch = signatures.slice(offset, offset + READ_CONCURRENCY);
+      // Process in scan order so records older than table creation cannot block the listing.
+      const results = await Promise.allSettled(batch.map((signature) => reader.readWorkspaceRows(signature, root, table)));
+      for (const result of results) {
+        signal.throwIfAborted();
+        if (result.status === "rejected") throw result.reason;
+        for (const signature of result.value.rows) archives.add(signature);
+        if (result.value.created) return true;
+      }
+    }
+    return false;
   }
-  if (history.length < PAGE_SIZE) {
+
+  function cursorFor(page, archival) {
+    const { signature, slot } = page.at(-1);
+    return { signature, slot, archival };
+  }
+
+  let live = [];
+  let liveFailure;
+  if (!anchor?.archival) {
+    try {
+      live = await reader.signaturePage(connection, table, PAGE_SIZE, anchor?.signature);
+      if (live[0]?.slot > anchor?.slot) throw new Error("Solana RPC returned a page newer than the workspace cursor.");
+    } catch (failure) {
+      signal.throwIfAborted();
+      live = [];
+      liveFailure = failure;
+    }
+    if (await scan(live)) return output(null);
+    if (live.length === PAGE_SIZE) return output(cursorFor(live, false));
+  }
+
+  const archive = await reader.historyConnection();
+  if (!archive) {
+    if (liveFailure) throw new Error("Could not read the workspace signature index from Solana. Try refreshing.", { cause: liveFailure });
     throw new Error("This Solana RPC is missing the workspace's older history. Use an RPC with a complete signature index.");
   }
-  return { archives: [...archives.values()], nextCursor: history.at(-1).signature };
+
+  async function archivePage(limit, before) {
+    try { return await reader.signaturePage(archive, table, limit, before); }
+    catch (failure) {
+      signal.throwIfAborted();
+      throw new Error("The archive RPC could not read the workspace signature index. Use an archive RPC with address history.",
+        { cause: failure });
+    }
+  }
+
+  const boundary = live.at(-1) ?? anchor;
+  if (boundary && !boundary.archival) {
+    let before;
+    let overlaps = false;
+    for (let count = 0; count < OVERLAP_PAGES; count++) {
+      const page = await archivePage(PAGE_SIZE, before);
+      overlaps = page.some(({ signature, slot }) => signature === boundary.signature &&
+        (boundary.slot === undefined || slot === boundary.slot));
+      if (overlaps || page.length < PAGE_SIZE || page.at(-1).slot < boundary.slot) break;
+      before = page.at(-1).signature;
+    }
+    if (!overlaps) throw new Error("The archive RPC does not overlap the live workspace history. The listing would have a gap.");
+  } else if (!boundary) {
+    const slot = await archive.getSlot("finalized");
+    const time = await archive.getBlockTime(slot);
+    signal.throwIfAborted();
+    if (!Number.isSafeInteger(lastTimestamp) || lastTimestamp <= 0 || !Number.isSafeInteger(time) || time <= lastTimestamp) {
+      throw new Error("The archive RPC does not reach the workspace's latest recorded update.");
+    }
+  }
+
+  const remaining = PAGE_SIZE - live.length;
+  const older = await archivePage(remaining, boundary?.signature);
+  if (older[0]?.slot > boundary?.slot) throw new Error("The archive RPC returned a page newer than the workspace cursor.");
+  if (await scan(older)) return output(null);
+  if (older.length < remaining) {
+    throw new Error("The archive RPC is missing older workspace history. Use an RPC with a complete signature index.");
+  }
+  return output(cursorFor(older, true));
 }
 
 export async function loadWorkspace(seed, signal) {
@@ -152,7 +211,8 @@ export async function loadWorkspace(seed, signal) {
     confirmedRoot(connection, accounts, signal),
     workspaceTable(connection, accounts, signal),
   ]);
-  return { seed, address, ...meta, ...await readWorkspaceRows(connection, accounts.root, accounts.table, null, signal) };
+  return { seed, address, ...meta,
+    ...await readWorkspaceRows(connection, accounts.root, accounts.table, null, signal, meta.lastTimestamp) };
 }
 
 export async function loadWorkspaceRows(seed, cursor, signal) {
@@ -224,7 +284,7 @@ export async function addWorkspaceArchive(seed, archiveSignature, wallet, signal
     throw new Error("This wallet is not an editor of the workspace.");
   }
   await loadChainArchive(archiveSignature, signal);
-  const linked = async () => (await readWorkspaceRows(connection, accounts.root, accounts.table, null, signal)).archives
+  const linked = async () => (await readWorkspaceRows(connection, accounts.root, accounts.table, null, signal, meta.lastTimestamp)).archives
     .some(({ signature }) => signature === archiveSignature);
   if (await linked()) return false;
   let mayBeSubmitted = false;

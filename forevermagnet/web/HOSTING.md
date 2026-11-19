@@ -28,9 +28,15 @@ Serve the static export from any HTTPS origin with these build settings.
 | `VITE_FM_RPC_URL` | Browser-accessible live Solana JSON-RPC for reads and wallet transactions |
 | `VITE_FM_RPC_WS_URL` | Optional browser-accessible WebSocket for transaction confirmation |
 | `VITE_FM_GENESIS_HASH` | Expected genesis hash of the selected network. Required for browser wallet writes. The app verifies the live RPC against it before asking for a signature. |
-| `VITE_FM_HISTORY_RPC_URL` | Optional archival JSON-RPC for missing Code-In transactions. The browser checks its genesis hash before sending it a transaction lookup. |
+| `VITE_FM_HISTORY_RPC_URL` | Optional archival JSON-RPC for missing Code-In transactions and signature history. The browser checks its genesis hash before using it. |
 
-An archive RPC fallback handles `getTransaction`. Recovery of a Code-In session needs account state and indexed signature history from the live endpoint. Workspace listings need that endpoint's table signature index, including the table creation transaction. Old Faithful can serve missing transactions through its JSON-RPC server. Configure its epoch coverage and `getGenesisHash`, using its upstream proxy if necessary. A native Old Faithful endpoint may omit CORS headers. Serve that RPC on the app origin or use a CORS-enabled RPC endpoint. See [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server).
+### PublicNode and Old Faithful
+
+For a mainnet Pages build, PublicNode can serve live account state and recent transactions. Set `VITE_FM_RPC_URL=https://solana-rpc.publicnode.com`, `VITE_FM_RPC_WS_URL=wss://solana-rpc.publicnode.com` for wallet confirmations, and `VITE_FM_GENESIS_HASH=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`. Point `VITE_FM_HISTORY_RPC_URL` at a browser-accessible Old Faithful RPC serving the same genesis hash. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
+
+Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Workspaces and session-based Code-In objects also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. For workspaces, the app requires overlap with the live page or enough archival coverage to reach the table's latest update if the live page is empty. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
+
+Check CORS from the app origin. The native Old Faithful server tested here did not answer browser preflights. A self-hosted site can route the RPC on its own origin. GitHub Pages serves static files, so that Pages build needs a separate HTTPS archive endpoint that allows its origin. [GitHub Pages hosting](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
 
 For a managed Triton endpoint, allow the exact frontend origin and use browser access without a backend token. Treat all `VITE_` values as public. Test actual `getTransaction` calls from the app origin and at the oldest slot your releases need. Solana's anonymous shared endpoint is rate-limited. See [Triton authentication](https://docs.triton.one/security/authentication#allowed-origins-frontend) and [Solana RPC selection](https://solana.com/docs/rpc/providers).
 

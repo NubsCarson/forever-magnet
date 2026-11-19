@@ -38,31 +38,53 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
     return validSignature(value) && utils.bytes.bs58.decode(value).length === 64;
   }
 
+  async function historyConnection() {
+    return useHistory ? (history ??= connectHistoryRpc(connection, signal)) : null;
+  }
+
+  async function signaturePage(source, address, limit, before) {
+    signal.throwIfAborted();
+    const page = await source.getSignaturesForAddress(address, { limit, before });
+    signal.throwIfAborted();
+    requireValid(Array.isArray(page) && page.length <= limit, "Solana RPC returned an invalid signature page.");
+    const seen = new Set();
+    let lastSlot = Infinity;
+    for (const { signature, slot, err } of page) {
+      requireValid(isSignature(signature) && signature !== before && !seen.has(signature) &&
+        Number.isSafeInteger(slot) && slot >= 0 && slot <= lastSlot && err !== undefined,
+      "Solana RPC returned an invalid signature page.");
+      seen.add(signature);
+      lastSlot = slot;
+    }
+    return page;
+  }
+
   async function transaction(signature) {
     let tx;
     let failed;
     for (const delay of [0, 200, 450]) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       signal.throwIfAborted();
+      let primaryFailed = false;
       try {
         tx = await connection.getTransaction(signature, transactionOptions);
       } catch (failure) {
         signal.throwIfAborted();
         failed = failure;
-        break;
+        primaryFailed = true;
       }
-      if (tx) break;
-    }
-    if (!tx && useHistory) {
-      const archive = await (history ??= connectHistoryRpc(connection, signal));
-      if (archive) {
-        try {
-          tx = await archive.getTransaction(signature, transactionOptions);
-        } catch (failure) {
-          signal.throwIfAborted();
-          failed = failure;
+      if (!tx && delay === 0 && useHistory) {
+        const archive = await historyConnection();
+        if (archive) {
+          try {
+            tx = await archive.getTransaction(signature, transactionOptions);
+          } catch (failure) {
+            signal.throwIfAborted();
+            failed = failure;
+          }
         }
       }
+      if (tx || primaryFailed) break;
     }
     signal.throwIfAborted();
     if (!tx && failed) throw new Error("Could not read Solana transaction history. Try again.", { cause: failed });
@@ -125,33 +147,49 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
     const chunks = Array(count).fill(null);
     let remaining = count;
     let length = 0;
-    let before;
-    let records = 0;
-    do {
-      const page = await connection.getSignaturesForAddress(address, { limit: 1000, before });
-      signal.throwIfAborted();
-      records += page.length;
-      requireValid(records <= count + MAX_CHUNKS, "The IQ session history exceeds its declared size.");
-      const signatures = page.filter((entry) => entry.err === null && entry.signature !== finalSignature);
-      for (let start = 0; start < signatures.length && remaining > 0; start += 8) {
-        const transactions = await Promise.all(signatures.slice(start, start + 8)
-          .map(({ signature }) => transaction(signature)));
-        for (const tx of transactions) {
-          for (const entry of instructions(tx, (name) => name === "post_chunk")) {
-            const { index, chunk } = entry.data;
-            if (entry.writer !== writer || !entry.account?.equals(address) || chunks[index] !== null) continue;
-            length += chunk.length;
-            requireValid(length <= ENCODED_LIMIT, "The IQ object exceeds the size limit.");
-            chunks[index] = chunk;
-            remaining--;
+    const scanned = new Set();
+    async function collect(source) {
+      let before;
+      let records = 0;
+      do {
+        let page;
+        try { page = await signaturePage(source, address, 1000, before); }
+        catch (failure) {
+          signal.throwIfAborted();
+          return failure;
+        }
+        records += page.length;
+        const signatures = [];
+        for (const { signature, err } of page) {
+          if (!scanned.has(signature) && err === null && signature !== finalSignature) signatures.push(signature);
+          scanned.add(signature);
+        }
+        requireValid(records <= count + MAX_CHUNKS && scanned.size <= count + MAX_CHUNKS,
+          "The IQ session history exceeds its declared size.");
+        for (let start = 0; start < signatures.length && remaining > 0; start += 8) {
+          const transactions = await Promise.all(signatures.slice(start, start + 8).map(transaction));
+          for (const tx of transactions) {
+            for (const entry of instructions(tx, (name) => name === "post_chunk")) {
+              const { index, chunk } = entry.data;
+              if (entry.writer !== writer || !entry.account?.equals(address) || chunks[index] !== null) continue;
+              length += chunk.length;
+              requireValid(length <= ENCODED_LIMIT, "The IQ object exceeds the size limit.");
+              chunks[index] = chunk;
+              remaining--;
+            }
           }
         }
-      }
-      if (page.length < 1000) break;
-      const next = page.at(-1).signature;
-      requireValid(next !== before, "The IQ session history cursor repeated.");
-      before = next;
-    } while (remaining > 0);
+        if (page.length < 1000) break;
+        before = page.at(-1).signature;
+      } while (remaining > 0);
+      return null;
+    }
+    const failure = await collect(connection);
+    if (remaining > 0) {
+      const archive = await historyConnection();
+      const indexFailure = archive ? await collect(archive) : failure;
+      if (indexFailure) throw new Error("Could not read the IQ session signature history.", { cause: indexFailure });
+    }
     requireValid(remaining === 0, "The IQ session history is missing a chunk.");
     return chunks.join("");
   }
@@ -212,7 +250,7 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
   }
 
   return {
-    isSignature, readWorkspaceRows,
+    isSignature, historyConnection, signaturePage, readWorkspaceRows,
     async read(signature) {
       requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
       const finalize = instructions(await transaction(signature), (name) => FINALIZE.has(name))[0];

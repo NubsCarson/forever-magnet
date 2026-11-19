@@ -89,3 +89,28 @@ pure def lawUnverifiedRowStaysHidden(row: WorkspaceRow): bool =
 ### Pagination tracks scanned signatures
 
 The browser scans up to 50 signatures per page, retrieves transactions for successful entries, and preserves the RPC scan order. Failed or unrelated transactions do not count as links and do not stop pagination. The browser continues from the last scanned signature and finishes once it finds the signed creation of this table. When a provider cannot serve a needed transaction or its index ends before creation, the browser reports incomplete history. The RPC supplies the signature index and transaction availability.
+
+### An archival index must cover the workspace continuation
+
+If the live index cannot fill a page, the browser can continue on a same-genesis archival index. When the browser has scanned a signature, the archive must contain that exact signature and slot before it can continue to older records. When the live index supplies no starting page, the archive's head block time must be later than the IQ table account's last update. The archival index then remains the source of the cursor until the table creation is found. The model assumes that a configured provider indexes every covered slot and supplies the correct genesis hash, block time and signature order. The browser reports an error when it cannot establish coverage.
+
+```quint
+type WorkspaceHistory = { sameGenesis: bool, hasAnchor: bool, overlaps: bool, coversLatestWrite: bool }
+pure val coveredHistory: WorkspaceHistory =
+  { sameGenesis: true, hasAnchor: true, overlaps: true, coversLatestWrite: false }
+pure val historyValues = Set(
+  coveredHistory,
+  { ...coveredHistory, sameGenesis: false },
+  { ...coveredHistory, overlaps: false },
+  { ...coveredHistory, hasAnchor: false, overlaps: false },
+  { ...coveredHistory, hasAnchor: false, overlaps: false, coversLatestWrite: true }
+)
+
+pure def canContinueOnArchive(history: WorkspaceHistory): bool =
+  history.sameGenesis and ((history.hasAnchor and history.overlaps) or
+    (not(history.hasAnchor) and history.coversLatestWrite))
+
+pure def lawArchiveContinuationRequiresCoverage(history: WorkspaceHistory): bool =
+  canContinueOnArchive(history) implies
+    (history.sameGenesis and (if (history.hasAnchor) history.overlaps else history.coversLatestWrite))
+```
