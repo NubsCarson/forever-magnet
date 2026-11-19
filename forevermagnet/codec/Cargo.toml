@@ -1,0 +1,13 @@
+[package]
+name = "forevermagnet-codec"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+brotli = "9"
+flate2 = "1"
+zstd = { version = "0.14", default-features = false }

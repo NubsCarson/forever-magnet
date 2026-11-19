@@ -1,0 +1,7 @@
+# Forever Seed
+
+Publish files and existing public BitTorrent v1 torrents as Solana IQ-backed seeds. Direct uploads use lossless WebAssembly compression in the browser. Before publication, the app estimates the SOL cost. A BitTorrent peer can serve the original bytes from the archive.
+
+[Setup and usage](forevermagnet/README.md) · [Product spec](spec/index.md)
+
+This downstream project starts from the Apache-2.0 ForeverMagnet snapshot from the original project. It changes the product branding, service-fee configuration, and development workflow. See [LICENSE](LICENSE).

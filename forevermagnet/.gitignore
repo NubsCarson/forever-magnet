@@ -1,0 +1,6 @@
+/target/
+/web/.next/
+/web/public/forevermagnet-codec.wasm
+/web/node_modules/
+/web/.env.local
+/.localnet/
