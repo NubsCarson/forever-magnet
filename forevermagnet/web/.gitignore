@@ -1,2 +1,4 @@
 /dist/
+/dist-mainnet-rehearsal/
+/.env.mainnet-rehearsal.local
 /public/forevermagnet-codec.wasm.gz

@@ -12,12 +12,11 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 
 ## Mainnet rehearsal for archives and workspaces
 
-1. Record the dedicated HTTPS origin, live and archival RPC endpoints, and the IQ workspace root and owner. Build with the Mainnet genesis hash pinned in `VITE_FM_GENESIS_HASH`. Use browser-safe HTTPS RPC URLs and a WSS URL when the provider needs a separate socket endpoint. For an inscription-hosted site, pin the reviewed site manifest at the host. See the [build settings](forevermagnet/web/HOSTING.md).
-2. Run the read-only preflight from `forevermagnet/web`. Supply `FM_REHEARSAL_LIVE_RPC` and `FM_REHEARSAL_ARCHIVE_RPC` in the process environment. Pick an archived transaction and an address with enough indexed history for two pages. Use an older `--before` cursor when the head of the index would only test recent records.
+1. Fill in the [local Mainnet profile](forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile) and check it offline. Use browser-safe HTTPS RPC URLs and a WSS URL when the provider needs a separate socket endpoint. Build in `mainnet-rehearsal` mode with the Mainnet genesis hash pinned. For an inscription-hosted site, pin the reviewed site manifest at the host.
+2. Run the read-only preflight from `forevermagnet/web`. Pick an archived transaction and an address with enough indexed history for two pages. Use an older `--before` cursor when the head of the index would only test recent records.
 
    ```sh
-   node scripts/check-rehearsal-rpc.mjs \
-     --origin https://archives.example.org \
+   node --env-file=.env.mainnet-rehearsal.local scripts/check-rehearsal-rpc.mjs \
      --address "$PUBLIC_INDEXED_ADDRESS" \
      --signature "$ARCHIVED_TRANSACTION" \
      --before "$HISTORICAL_CURSOR"

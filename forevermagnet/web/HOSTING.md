@@ -52,6 +52,26 @@ For a Pages build, test recent and old transactions, the workspace signature ind
 
 The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archives-and-workspaces) covers the HTTPS origin, archival RPC preflight, wallet approval, confirmed fee split, and wallet-free recovery.
 
+### Local Mainnet rehearsal profile
+
+Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env.mainnet-rehearsal.local` in `forevermagnet/web`. The file is ignored by Git. Keep the Surfpool configuration in its existing profile. The template pins Mainnet and supplies PublicNode as a live RPC candidate. Set the archive URL after selecting an endpoint with address-index and transaction history.
+
+- Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-seed/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
+- Set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. Check the matching on-chain root and its table fee before any wallet approval.
+- Record a disposable wallet's public address in `FM_REHEARSAL_TEST_WALLET` and the total rehearsal budget in `FM_REHEARSAL_MAX_SPEND_LAMPORTS`. The budget is an operator limit. Keep wallet credentials in the wallet.
+
+Run the profile check from `forevermagnet/web` without network requests. It validates the configuration and derives the workspace root PDA locally.
+
+```sh
+node --env-file=.env.mainnet-rehearsal.local scripts/check-rehearsal-rpc.mjs --config-only
+```
+
+When preparing the reviewed artifact, keep the output separate from the Surfpool build.
+
+```sh
+npm run build -- --mode mainnet-rehearsal --outDir dist-mainnet-rehearsal
+```
+
 Surfpool signatures exist only on the local simulated ledger. Use an archive RPC serving that same ledger for local fallback tests. Old Faithful's public archives contain Solana mainnet data.
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.

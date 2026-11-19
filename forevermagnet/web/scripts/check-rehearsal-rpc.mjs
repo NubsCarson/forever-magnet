@@ -11,19 +11,66 @@ const preflightHeaders = Object.keys(postHeaders);
 
 const usage = `Read-only Mainnet RPC preflight
 
-Set FM_REHEARSAL_LIVE_RPC and FM_REHEARSAL_ARCHIVE_RPC to the proposed HTTPS endpoints.
+To check the local profile without making network requests:
+node --env-file=.env.mainnet-rehearsal.local scripts/check-rehearsal-rpc.mjs --config-only
 
+For RPC checks, pass the origin and HTTPS endpoints explicitly or load the local profile.
+FM_REHEARSAL_LIVE_RPC and FM_REHEARSAL_ARCHIVE_RPC override the build endpoints when set.
 node scripts/check-rehearsal-rpc.mjs --origin HTTPS_ORIGIN --address PUBLIC_KEY --signature OLDER_TX_SIGNATURE [--before ADDRESS_HISTORY_CURSOR]
 `;
 
-function httpsUrl(input, label) {
+function secureUrl(input, label, protocol = "https:") {
+  const scheme = protocol.slice(0, -1).toUpperCase();
   let url;
   try { url = new URL(input); }
-  catch { throw new Error(`${label} must be a valid HTTPS URL.`); }
-  if (url.protocol !== "https:" || url.username || url.password || url.hash) {
-    throw new Error(`${label} must use HTTPS without login credentials or a fragment.`);
+  catch { throw new Error(`${label} must be a valid ${scheme} URL.`); }
+  if (url.protocol !== protocol || url.username || url.password || url.hash) {
+    throw new Error(`${label} must use ${scheme} without login credentials or a fragment.`);
   }
   return url;
+}
+
+function siteOrigin(input) {
+  const site = secureUrl(input, "Site origin");
+  if (site.pathname !== "/" || site.search) throw new Error("Pass the HTTPS site origin without a path or query.");
+  return site.origin;
+}
+
+async function checkLocalConfig() {
+  const settings = [
+    "VITE_FM_GENESIS_HASH", "VITE_FM_RPC_URL", "VITE_FM_HISTORY_RPC_URL", "VITE_FM_WORKSPACE_ROOT",
+    "VITE_FM_WORKSPACE_OWNER", "FM_REHEARSAL_ORIGIN", "FM_REHEARSAL_TEST_WALLET", "FM_REHEARSAL_MAX_SPEND_LAMPORTS",
+  ];
+  const missing = settings.filter((key) => !process.env[key]?.trim());
+  if (missing.length) throw new Error(`Set these local rehearsal settings before checking the profile: ${missing.join(", ")}.`);
+  if (process.env.VITE_FM_GENESIS_HASH.trim() !== mainnetGenesis) {
+    throw new Error("VITE_FM_GENESIS_HASH must pin Solana Mainnet.");
+  }
+  const origin = siteOrigin(process.env.FM_REHEARSAL_ORIGIN);
+  secureUrl(process.env.VITE_FM_RPC_URL, "VITE_FM_RPC_URL");
+  secureUrl(process.env.VITE_FM_HISTORY_RPC_URL, "VITE_FM_HISTORY_RPC_URL");
+  if (process.env.VITE_FM_RPC_WS_URL?.trim()) secureUrl(process.env.VITE_FM_RPC_WS_URL, "VITE_FM_RPC_WS_URL", "wss:");
+
+  const [{ getDbRootPda }, { toSeedBytes }, { PublicKey }] = await Promise.all([
+    import("@iqlabs-official/solana-sdk/contract"), import("@iqlabs-official/solana-sdk/utils"), import("@solana/web3.js"),
+  ]);
+  for (const key of ["VITE_FM_WORKSPACE_OWNER", "FM_REHEARSAL_TEST_WALLET"]) {
+    const input = process.env[key].trim();
+    try {
+      const address = new PublicKey(input);
+      if (address.equals(PublicKey.default) || address.toBase58() !== input) throw new Error("Noncanonical address");
+    } catch { throw new Error(`${key} must be a public Solana address.`); }
+  }
+  const rootId = process.env.VITE_FM_WORKSPACE_ROOT.trim();
+  let root;
+  try { root = getDbRootPda(toSeedBytes(rootId)).toBase58(); }
+  catch { throw new Error("VITE_FM_WORKSPACE_ROOT must contain the original IQ database root ID."); }
+  const budget = process.env.FM_REHEARSAL_MAX_SPEND_LAMPORTS.trim();
+  if (!/^[1-9][0-9]{0,19}$/.test(budget) || BigInt(budget) > 18_446_744_073_709_551_615n) {
+    throw new Error("FM_REHEARSAL_MAX_SPEND_LAMPORTS must be a positive whole number of lamports.");
+  }
+  console.log(JSON.stringify({ scope: "Local configuration only", origin, workspaceRootPda: root, maxSpendLamports: budget }, null, 2));
+  console.log("Run the RPC preflight and verify the workspace root and fee before a wallet rehearsal.");
 }
 
 async function checkedFetch(url, options, label) {
@@ -93,19 +140,18 @@ async function main() {
   try {
     ({ values } = parseArgs({ options: {
       origin: { type: "string" }, address: { type: "string" }, signature: { type: "string" },
-      before: { type: "string" }, help: { type: "boolean" },
+      before: { type: "string" }, "config-only": { type: "boolean" }, help: { type: "boolean" },
     } }));
   } catch { throw new Error("Unexpected command arguments. Use --help."); }
   if (values.help) { console.log(usage); return; }
-  const site = httpsUrl(values.origin, "Site origin");
-  if (site.pathname !== "/" || site.search) throw new Error("Pass the HTTPS site origin without a path or query.");
+  if (values["config-only"]) { await checkLocalConfig(); return; }
+  const origin = siteOrigin(values.origin ?? process.env.FM_REHEARSAL_ORIGIN);
   if (!publicKey.test(values.address ?? "")) throw new Error("Pass the public history address with --address.");
   if (!signature.test(values.signature ?? "")) throw new Error("Pass an older confirmed transaction signature with --signature.");
   if (values.before !== undefined && !signature.test(values.before)) throw new Error("Pass a valid history cursor with --before.");
 
-  const live = httpsUrl(process.env.FM_REHEARSAL_LIVE_RPC, "FM_REHEARSAL_LIVE_RPC");
-  const archive = httpsUrl(process.env.FM_REHEARSAL_ARCHIVE_RPC, "FM_REHEARSAL_ARCHIVE_RPC");
-  const origin = site.origin;
+  const live = secureUrl(process.env.FM_REHEARSAL_LIVE_RPC?.trim() || process.env.VITE_FM_RPC_URL, "Live RPC");
+  const archive = secureUrl(process.env.FM_REHEARSAL_ARCHIVE_RPC?.trim() || process.env.VITE_FM_HISTORY_RPC_URL, "Archive RPC");
   const liveAccess = await checkCors(live, origin, "Live RPC");
   const archiveAccess = await checkCors(archive, origin, "Archive RPC");
   for (const [label, endpoint] of [["Live RPC", live], ["Archive RPC", archive]]) {
