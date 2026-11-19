@@ -3,7 +3,7 @@ import ClientIcon from "./client-icon.jsx";
 
 const donationAddress = (import.meta.env.VITE_FM_DONATION_ADDRESS || "").trim();
 
-export default function SiteHeader({ archive, busy, copied, addFile, openInscription, copy }) {
+export default function SiteHeader({ archive, busy, copied, addFile, openInscription, openWorkspaces, copy }) {
   const about = useRef(null);
   return (
     <header className="client-header">
@@ -16,6 +16,9 @@ export default function SiteHeader({ archive, busy, copied, addFile, openInscrip
       <div className="toolbar" role="group" aria-label="Archive controls">
         <button type="button" disabled={busy} onClick={addFile}><ClientIcon name="add" size={22} /> Add file</button>
         <button type="button" disabled={busy} onClick={openInscription}><ClientIcon name="open" size={22} /> Open inscription</button>
+        <button type="button" disabled={busy} onClick={openWorkspaces}>
+          <ClientIcon name="list" size={22} /> Workspaces
+        </button>
         <span className="toolbar-rule" aria-hidden="true" />
         <button type="button" className="archive-action" title="Copy magnet" disabled={!archive}
           onClick={() => copy(archive.magnet, "magnet")}>

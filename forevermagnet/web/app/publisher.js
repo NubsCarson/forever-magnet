@@ -136,15 +136,13 @@ export async function connectWallet() {
   return { provider, address };
 }
 
-async function connectSdk(wallet, signal) {
+export async function connectIqRpc(signal) {
   const rpc = checkedEndpoint(RPC_URL);
   const wsEndpoint = RPC_WS_URL ? checkedEndpoint(RPC_WS_URL, true) : undefined;
   // The Code-In SDK uses Buffer in code shared with its Node build.
   globalThis.Buffer ??= Buffer;
-  const [{ Connection, PublicKey }, { codeIn }, { readCodeIn }, { setRpcUrl }] = await Promise.all([
+  const [{ Connection }, { setRpcUrl }] = await Promise.all([
     import("@solana/web3.js"),
-    import("@iqlabs-official/solana-sdk/writer"),
-    import("@iqlabs-official/solana-sdk/reader"),
     import("@iqlabs-official/solana-sdk"),
   ]);
   const connection = new Connection(rpc, { commitment: "confirmed", wsEndpoint });
@@ -163,6 +161,14 @@ async function connectSdk(wallet, signal) {
   if (!legacyLocal && config?.genesisHash !== genesisHash) {
     throw new Error("The Solana RPC and IQ Gateway must use the same network.");
   }
+  setRpcUrl(rpc);
+  return connection;
+}
+
+export async function connectSdk(wallet, signal) {
+  const [connection, { PublicKey }] = await Promise.all([
+    connectIqRpc(signal), import("@solana/web3.js"),
+  ]);
   function assertSelectedAccount() {
     signal.throwIfAborted();
     const selected = wallet.provider.publicKey;
@@ -183,12 +189,15 @@ async function connectSdk(wallet, signal) {
       return wallet.provider.signAllTransactions(transactions);
     };
   }
-  setRpcUrl(rpc);
-  return { connection, signer, codeIn, readCodeIn };
+  return { connection, signer };
 }
 
 export async function publishArchive(plan, wallet, receipts, signal, onProgress) {
-  const { connection, signer, codeIn, readCodeIn } = await connectSdk(wallet, signal);
+  const [{ connection, signer }, { codeIn }, { readCodeIn }] = await Promise.all([
+    connectSdk(wallet, signal),
+    import("@iqlabs-official/solana-sdk/writer"),
+    import("@iqlabs-official/solana-sdk/reader"),
+  ]);
   const total = plan.blocks.length + 1;
   async function inscribe(bytes, index, filename) {
     signal.throwIfAborted();

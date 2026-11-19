@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.jsx";
 import ClientIcon from "./client-icon.jsx";
-import { loadArchive, size, validSignature } from "./gateway.js";
+import WorkspacePanel from "./workspace-panel.jsx";
+import { loadArchive, parseArchiveInput, size, validSignature } from "./gateway.js";
 import { connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, RPC_URL } from "./publisher.js";
 
 const HISTORY_KEY = "forever-seed:recent-archives";
@@ -31,17 +32,6 @@ function recentArchives() {
   }
 }
 
-function inscriptionFrom(value) {
-  const input = value.trim();
-  if (validSignature(input)) return input;
-  try {
-    const url = new URL(input);
-    const id = url.searchParams.get("id");
-    if (["https:", "http:"].includes(url.protocol) && validSignature(id)) return id;
-  } catch { /* The input can be a bare signature. */ }
-  return input;
-}
-
 export default function Home() {
   const picker = useRef(null);
   const torrentPicker = useRef(null);
@@ -63,7 +53,10 @@ export default function Home() {
   const [recent, setRecent] = useState(recentArchives);
   const [copied, setCopied] = useState("");
   const [drag, setDrag] = useState(false);
-  const [pane, setPane] = useState("draft");
+  const [pane, setPane] = useState(() => {
+    const query = new URLSearchParams(window.location.search);
+    return query.has("workspace") && !validSignature(query.get("id")) ? "workspace" : "draft";
+  });
   const [tab, setTab] = useState("General");
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -191,7 +184,6 @@ export default function Home() {
 
   const openArchive = useCallback(async (value) => {
     if (active.current) return;
-    const id = inscriptionFrom(value);
     pendingLookup.current?.abort();
     const control = new AbortController();
     pendingLookup.current = control;
@@ -199,12 +191,21 @@ export default function Home() {
     setPane("lookup");
     setLookup({ busy: true, error: "" });
     setCopied("");
+    let parsed;
     try {
-      const archive = await loadArchive(id, control.signal);
+      parsed = parseArchiveInput(value);
+      if (parsed.kind === "external") {
+        setLookup({ busy: false, error: "", external: parsed });
+        return;
+      }
+      const archive = await loadArchive(parsed.id, control.signal);
+      if (parsed.expectedHash && archive.info_hash !== parsed.expectedHash) {
+        throw new Error("The magnet does not match the verified archive’s infohash.");
+      }
       if (!control.signal.aborted) showArchive(archive);
     } catch (failure) {
       if (!control.signal.aborted) {
-        setLookup({ busy: false, error: failure.message });
+        setLookup({ busy: false, error: failure.message, external: parsed?.external });
       }
     } finally {
       if (pendingLookup.current === control) pendingLookup.current = null;
@@ -273,7 +274,14 @@ export default function Home() {
   return (
     <div className="client-window">
       <SiteHeader archive={activeArchive} busy={busy} copied={copied} addFile={addFile} copy={copy}
-        openInscription={() => { setPane("lookup"); setCopied(""); }} />
+        openInscription={() => { setPane("lookup"); setCopied(""); }}
+        openWorkspaces={() => {
+          pendingLookup.current?.abort();
+          setLookup({ busy: false, error: "" });
+          setError("");
+          setCopied("");
+          setPane("workspace");
+        }} />
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
@@ -281,13 +289,19 @@ export default function Home() {
           <h2>Archives</h2>
           <div className="filter-list">
             {categories.map(({ value, label, icon }) => (
-              <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+              <button type="button" key={value} aria-pressed={pane !== "workspace" && filter === value}
+                onClick={() => {
+                  setFilter(value);
+                  if (pane === "workspace") setPane(asset && value !== "drafts" ? "archive" : "draft");
+                }}>
                 <ClientIcon name={icon} /><span>{label}</span><span className="filter-count">{counts[value]}</span>
               </button>
             ))}
           </div>
         </aside>
-        <div className="main-pane">
+        {pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
+          archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={error} />
+          : <div className="main-pane">
           <section className="transfer-list" aria-labelledby="transfer-title">
             <div className="list-bar">
               <h1 id="transfer-title">Transfers</h1>
@@ -431,16 +445,24 @@ export default function Home() {
                 event.preventDefault();
                 void openArchive(signature);
               }}>
-                <h2>Open a Code-In inscription</h2>
-                <label htmlFor="signature">IQ inscription signature</label>
+                <h2>Open an archive or torrent</h2>
+                <label htmlFor="signature">Archive or torrent link</label>
                 <div className="open-row">
-                  <input id="signature" value={signature} onChange={(event) => setSignature(event.target.value)}
-                    placeholder="Paste a signature or share link" spellCheck={false} autoFocus />
+                  <input id="signature" value={signature} onChange={(event) => {
+                    pendingLookup.current?.abort();
+                    setSignature(event.target.value);
+                    setLookup({ busy: false, error: "" });
+                  }}
+                    placeholder="Signature, share URL, magnet, or .torrent URL" spellCheck={false} autoFocus />
                   <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
                 </div>
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
+                {lookup.external && <p className="link-actions">
+                  <a href={lookup.external.href} target={lookup.external.href.startsWith("magnet:") ? undefined : "_blank"}
+                    rel="noreferrer">{lookup.external.label}</a>
+                </p>}
               </form>}
               {activeArchive && <div className="archive-details">
                 <div className="archive-heading">
@@ -471,12 +493,13 @@ export default function Home() {
               </div>}
             </div>
           </section>
-        </div>
+        </div>}
       </main>
       <footer className="statusbar">
         <span>{Number(hasDraft)} draft · {recent.length} {recent.length === 1 ? "archive" : "archives"}</span>
         <span aria-live="polite">{copied === "magnet" ? "Magnet copied" : copied === "share" ? "Share link copied"
           : copied === "donation" ? "Donation address copied"
+            : copied === "workspace" ? "Workspace link copied"
             : copied === "failure" ? "Clipboard unavailable. Select the text to copy it." : "Built by the IQ Labs community"}</span>
         <span title={wallet?.address}><i className={wallet ? "connected" : ""} aria-hidden="true" />
           {wallet ? `Wallet ${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : "Wallet disconnected"}</span>

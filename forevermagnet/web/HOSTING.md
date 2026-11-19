@@ -16,6 +16,24 @@ The frontend uses same-origin IQ Gateway by default. Set `VITE_FM_API_URL` at bu
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
 
+## Shared workspaces on Surfpool
+
+Start the existing [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the workspace proof with an archive signature that IQ Gateway can already open.
+
+```sh
+node scripts/test-local-workspace.mjs --archive SIGNATURE --report /path/to/workspace-proof.json
+```
+
+The test creates a disposable app database root with a 3,000,000-lamport table fee. A separate wallet opens a workspace. The test records the confirmed transfers, changes to both recipient balances, rent, and network fee. It also adds a reference with the invited editor and simulates a write from an unauthorized wallet.
+
+Use `root.id` and `root.creator` from the report as `VITE_FM_WORKSPACE_ROOT` and `VITE_FM_WORKSPACE_OWNER` when building the local preview. Set `VITE_FM_API_URL=http://127.0.0.1:19112` for a preview served on a different port than IQ Gateway. Open **Workspaces** and use the workspace ID in the report, or append it as `?workspace=<id>` to the preview URL.
+
+Creation requires a configured on-chain table fee override. The app checks the database root owner and the fee before and after wallet approval. The current table instruction does not take a maximum-fee argument. The table lists existing Code-In archives, and viewers can open the share link without a wallet. The workspace creator can add one optional editor at creation.
+
+To add an archive from a torrent link, paste the link in **Open inscription**, then return to **Workspaces** and select **Add selected archive**. A Forever Seed torrent URL or matching magnet opens the verified archive. Other magnets and .torrent URLs offer an external open action.
+
+## Local site inscription
+
 With offline Surfpool on port 19109 and the local IQ Gateway on port 19112, inscribe and verify the static export.
 
 ```sh

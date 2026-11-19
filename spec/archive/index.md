@@ -8,6 +8,10 @@
 
 The workspace stores up to eight recently resolved archives in this browser. Each row shows the archive name, size, and piece count reported by IQ Gateway. Opening a row resolves its inscription again. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
 
+### Pasted torrent links keep the archive verification boundary
+
+The lookup accepts magnets and .torrent URLs. A Forever Seed link resolves through the configured IQ Gateway. A magnet's v1 infohash must match the archive before the app shows it as verified. Other accepted links are offered as explicit external actions, without an automatic fetch or a workspace entry. This behavior is checked through the browser.
+
 ### The transfer list shows archive state
 
 The list shows local drafts and recent archives. Draft progress comes from preparation or Code-In publishing. Selecting an archive opens its metadata, available files, and sharing links. Archive actions apply to the selected archive.
