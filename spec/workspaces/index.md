@@ -10,6 +10,8 @@ Forever Seed checks the configured database root owner and reads its table fee b
 
 The browser validates the name and collaborator address before quoting the fee. After wallet approval and the final fee check, it saves the pending workspace ID in the current tab before submitting the transaction. The workspace view retains that receipt across reloads or readback failure so the user can check the existing workspace. Transaction submission, confirmation and subsequent reads are independent observations from Surfpool or the configured Solana RPC.
 
+The create-table instruction reads the fee from on-chain state at execution. The browser checks the quote around signing, but the instruction has no maximum-fee parameter to enforce that quote after submission.
+
 ```quint
 type WorkspaceQuote = { appOwner: int, rootOwner: int, quotedFee: int, liveFee: int, approved: bool }
 pure val approvedWorkspace: WorkspaceQuote =

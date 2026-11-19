@@ -10,7 +10,7 @@ The browser reads archive objects and workspace rows through Solana RPC. It chec
 
 ### Connection overrides keep the site's network
 
-The settings dialog stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash with the configured pin. An optional archive RPC must report the live RPC's genesis hash. An optional IQ Gateway must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests.
+The settings dialog stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. If supplied, an archive RPC must report the live RPC's genesis hash and an IQ Gateway must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.
 
 ```quint
 type ConnectionOverride = { liveVerified: bool, onPinnedNetwork: bool, archiveVerified: bool, gatewayReachable: bool }
