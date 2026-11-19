@@ -57,6 +57,8 @@ The new magnet and `.torrent` include a ForeverMagnet tracker that directs clien
 
 The gateway inscribes lossless storage blocks. A final IQ inscription records the ordered block signatures, codecs, SHA-1 and SHA-256 digests, filename, byte length, MIME type, and full file digest. BitTorrent piece hashes are calculated from the original bytes. The Rust IQ client signs both legacy and v1 transactions and selects v1 when the RPC reports its feature active.
 
+The reader accepts inline, session, and linked-list Code-In objects. For linked-list objects from the IQLabs SDK it follows the confirmed chunk transactions to the Genesis pointer, checks each chunk's writer and the declared count, then decodes the reconstructed object in write order. The RPC needs transaction history for every linked chunk.
+
 The share page encodes the IQ signature in its URL. The magnet's tracker URL also carries the signature, so a freshly started gateway can read the manifest when the first client announces. The tracker returns the gateway's TCP peer address. The peer supplies the standard BitTorrent metadata extension and serves verified blocks. A `.torrent` created from a direct file upload also includes an HTTP web seed supporting byte ranges. The upload workspace is temporary, and the seeding caches can be discarded. Reconstruction reads the manifest and all data blocks from the same Solana ledger.
 
 The localnet links address the local machine. Distribution to other devices requires a reachable HTTPS gateway URL, a reachable TCP seed address, and a Solana RPC that retains the inscription transactions. For the same ledger and signature, another gateway can generate the same torrent infohash and advertise its own tracker and web-seed URLs. A gateway must remain reachable for clients that have no other peers, and the RPC must retain the full history for rebuilding the seed.
@@ -77,6 +79,7 @@ The localnet links address the local machine. Distribution to other devices requ
 | `FM_SEED_DIR` | `.localnet/iq-seeds`, local info hash index for the selected ledger |
 | `FM_TORRENT_PORT` | `6890`, TCP listening port for workspace BitTorrent peers |
 | `FM_TORRENT_DHT` | `1`, set to `0` to disable DHT and LAN discovery |
+| `FM_TORRENT_WORKSPACE` | `1`, set to `0` to run the archive peer without the download workspace and its listener |
 | `NEXT_PUBLIC_FM_API_URL` | `http://127.0.0.1:8686`, set when building or running the Next.js UI |
 
 The BitTorrent protocol behavior follows [BEP 3](https://www.bittorrent.org/beps/bep_0003.html), [BEP 9](https://www.bittorrent.org/beps/bep_0009.html), [BEP 10](https://www.bittorrent.org/beps/bep_0010.html), and [BEP 19](https://www.bittorrent.org/beps/bep_0019.html). IQ instruction layouts follow the [Code In IDL](https://github.com/IQCoreTeam/iqlabs-solana-sdk/blob/main/idl/code_in.json).

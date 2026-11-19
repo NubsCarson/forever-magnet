@@ -251,7 +251,7 @@ async fn main() -> Result<()> {
     .await?;
     let origin = HeaderValue::from_str(&setting("FM_UI_ORIGIN", "http://127.0.0.1:3000"))?;
     let use_dht = setting("FM_TORRENT_DHT", "1") != "0";
-    let workspace = if address.ip().is_loopback() {
+    let workspace = if address.ip().is_loopback() && setting("FM_TORRENT_WORKSPACE", "1") != "0" {
         Some(
             workspace::Workspace::start(
                 setting("FM_TORRENT_DIR", ".localnet/torrents").into(),

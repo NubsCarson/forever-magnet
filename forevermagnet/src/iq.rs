@@ -1,5 +1,10 @@
-// Modified for Forever Seed to make the application service fee opt-in.
-use std::{collections::BTreeMap, env, path::Path, time::Duration};
+// Modified for Forever Seed to make the application service fee opt-in and read linked Code-In objects.
+use std::{
+    collections::{BTreeMap, HashSet},
+    env,
+    path::Path,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -19,7 +24,10 @@ const INITIALIZE: [u8; 8] = [223, 157, 253, 44, 62, 158, 83, 137];
 const CREATE: [u8; 8] = [242, 193, 143, 179, 150, 25, 122, 227];
 const POST: [u8; 8] = [209, 8, 101, 123, 165, 205, 108, 54];
 const FINALIZE: [u8; 8] = [81, 177, 5, 122, 213, 125, 21, 238];
+const SEND_CODE: [u8; 8] = [239, 129, 35, 208, 62, 168, 110, 201];
+const LINKED_GENESIS: &str = "Genesis";
 pub const OBJECT_LIMIT: usize = 512 * 1024;
+const ENCODED_OBJECT_LIMIT: usize = OBJECT_LIMIT.div_ceil(3) * 4;
 
 #[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq)]
 enum ObjectShape {
@@ -736,7 +744,7 @@ impl Iq {
     async fn transaction(&self, signature: &str) -> Result<Value> {
         let tx = self.rpc("getTransaction", json!([signature,{"encoding":"json","maxSupportedTransactionVersion":1,"commitment":"confirmed"}])).await?;
         ensure!(
-            !tx.is_null() && tx["meta"]["err"].is_null(),
+            tx["meta"].get("err").is_some_and(Value::is_null),
             "IQ transaction unavailable or failed"
         );
         Ok(tx)
@@ -749,8 +757,7 @@ impl Iq {
         );
         let tx = self.transaction(signature).await?;
         let message = &tx["transaction"]["message"];
-        let writer = text(&message["accountKeys"][0])?;
-        let finalized = instructions(message, &FINALIZE)?
+        let (finalize_instruction, finalized) = instructions(message, &FINALIZE)?
             .into_iter()
             .next()
             .context("IQ inscription not found")?;
@@ -758,15 +765,76 @@ impl Iq {
         let path = std::str::from_utf8(pop_string(&mut fields)?)?;
         let metadata: Value = serde_json::from_slice(pop_string(&mut fields)?)?;
         if path.is_empty() {
-            let bytes = STANDARD.decode(text(&metadata["data"])?)?;
-            ensure!(bytes.len() <= OBJECT_LIMIT, "IQ object exceeds size limit");
-            return Ok(bytes);
+            return decode_object(text(&metadata["data"])?.as_bytes());
         }
 
         let count = metadata["total_chunks"]
             .as_u64()
-            .context("Missing IQ chunk count")? as usize;
+            .context("Missing IQ chunk count")?;
         ensure!((1..=1024).contains(&count), "Invalid IQ chunk count");
+        let path_size = bs58::decode(path)
+            .onto(&mut [0; 64])
+            .context("Invalid IQ history path")?;
+        match path_size {
+            64 => {
+                let writer = instruction_signer(message, finalize_instruction)?;
+                self.get_linked(path, count as usize, writer).await
+            }
+            32 => {
+                let writer = text(&message["accountKeys"][0])?;
+                self.get_session(signature, path, count as usize, writer)
+                    .await
+            }
+            _ => bail!("Invalid IQ history path"),
+        }
+    }
+
+    async fn get_linked(&self, tail: &str, count: usize, writer: &str) -> Result<Vec<u8>> {
+        let mut cursor = tail.to_owned();
+        let mut visited = HashSet::with_capacity(count);
+        let mut chunks = Vec::with_capacity(count);
+        let mut encoded_size = 0;
+        while cursor != LINKED_GENESIS {
+            ensure!(
+                visited.insert(cursor.clone()),
+                "IQ linked history contains a cycle"
+            );
+            ensure!(
+                chunks.len() < count,
+                "IQ linked history exceeds its chunk count"
+            );
+            ensure!(
+                bs58::decode(&cursor).onto(&mut [0; 64]).ok() == Some(64),
+                "Invalid IQ linked transaction signature"
+            );
+            let tx = self.transaction(&cursor).await?;
+            let (payload, previous) = linked_chunk(&tx["transaction"]["message"], writer)?;
+            encoded_size += payload.len();
+            ensure!(
+                encoded_size <= ENCODED_OBJECT_LIMIT,
+                "IQ object exceeds size limit"
+            );
+            chunks.push(payload);
+            cursor = previous;
+        }
+        ensure!(
+            chunks.len() == count,
+            "IQ linked history ended before its declared chunk count"
+        );
+        let mut encoded = Vec::with_capacity(encoded_size);
+        for chunk in chunks.into_iter().rev() {
+            encoded.extend(chunk);
+        }
+        decode_object(&encoded)
+    }
+
+    async fn get_session(
+        &self,
+        signature: &str,
+        path: &str,
+        count: usize,
+        writer: &str,
+    ) -> Result<Vec<u8>> {
         let session = account_data(&self.account(path).await?)?;
         ensure!(
             session.get(13) == Some(&1)
@@ -816,7 +884,7 @@ impl Iq {
             if message["accountKeys"][0].as_str() != Some(writer) {
                 continue;
             }
-            for instruction in instructions(message, &POST)? {
+            for (_, instruction) in instructions(message, &POST)? {
                 let mut fields = &instruction[8..];
                 let index = u32::from_le_bytes(take(&mut fields, 4)?.try_into()?) as usize;
                 if let Some(chunk) = chunks.get_mut(index)
@@ -825,7 +893,7 @@ impl Iq {
                     let payload = pop_string(&mut fields)?;
                     encoded_size += payload.len();
                     ensure!(
-                        encoded_size <= OBJECT_LIMIT.div_ceil(3) * 4,
+                        encoded_size <= ENCODED_OBJECT_LIMIT,
                         "IQ object exceeds size limit"
                     );
                     *chunk = Some(payload.to_vec());
@@ -841,9 +909,7 @@ impl Iq {
         for chunk in chunks {
             encoded.extend(chunk.context("IQ history is missing a verified chunk")?);
         }
-        let bytes = STANDARD.decode(encoded)?;
-        ensure!(bytes.len() <= OBJECT_LIMIT, "IQ object exceeds size limit");
-        Ok(bytes)
+        decode_object(&encoded)
     }
 }
 
@@ -889,11 +955,50 @@ fn push_string(output: &mut Vec<u8>, data: &[u8]) {
     output.extend(data);
 }
 
-fn instructions(message: &Value, tag: &[u8]) -> Result<Vec<Vec<u8>>> {
+fn decode_object(encoded: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        encoded.len() <= ENCODED_OBJECT_LIMIT,
+        "IQ object exceeds size limit"
+    );
+    let bytes = STANDARD.decode(encoded)?;
+    ensure!(bytes.len() <= OBJECT_LIMIT, "IQ object exceeds size limit");
+    Ok(bytes)
+}
+
+fn instruction_signer<'a>(message: &'a Value, instruction: &Value) -> Result<&'a str> {
+    let index = instruction["accounts"][0]
+        .as_u64()
+        .context("Missing IQ instruction writer")?;
+    let signers = message["header"]["numRequiredSignatures"]
+        .as_u64()
+        .context("Missing Solana signature count")?;
+    ensure!(index < signers, "IQ instruction writer did not sign");
+    text(&message["accountKeys"][index as usize])
+}
+
+fn linked_chunk(message: &Value, writer: &str) -> Result<(Vec<u8>, String)> {
+    let chunks = instructions(message, &SEND_CODE)?;
+    let [(instruction, data)] = chunks.as_slice() else {
+        bail!("Expected one IQ send_code instruction");
+    };
+    ensure!(
+        instruction_signer(message, instruction)? == writer,
+        "IQ linked chunk belongs to another writer"
+    );
+    let mut fields = &data[SEND_CODE.len()..];
+    let payload = pop_string(&mut fields)?.to_vec();
+    let previous = std::str::from_utf8(pop_string(&mut fields)?)?.to_owned();
+    // The SDK appends one byte each for method and decode_break.
+    ensure!(fields.len() == 2, "Malformed IQ send_code instruction");
+    Ok((payload, previous))
+}
+
+fn instructions<'a>(message: &'a Value, tag: &[u8]) -> Result<Vec<(&'a Value, Vec<u8>)>> {
     let mut result = Vec::new();
     let keys = message["accountKeys"]
         .as_array()
         .context("Missing Solana transaction keys")?;
+    let program = PROGRAM.to_string();
     for instruction in message["instructions"]
         .as_array()
         .context("Missing Solana instructions")?
@@ -901,10 +1006,10 @@ fn instructions(message: &Value, tag: &[u8]) -> Result<Vec<Vec<u8>>> {
         let Some(index) = instruction["programIdIndex"].as_u64() else {
             continue;
         };
-        if keys.get(index as usize).and_then(Value::as_str) == Some(&PROGRAM.to_string()) {
+        if keys.get(index as usize).and_then(Value::as_str) == Some(program.as_str()) {
             let data = bs58::decode(text(&instruction["data"])?).into_vec()?;
             if data.starts_with(tag) {
-                result.push(data);
+                result.push((instruction, data));
             }
         }
     }
@@ -1028,6 +1133,97 @@ fn sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn linked_code_in_reads_verified_chunks_in_order_and_rejects_bad_history() -> Result<()> {
+        use axum::{Json, Router, extract::State, routing::post};
+
+        fn transaction_for(writer: &str, data: &[u8]) -> Value {
+            json!({
+                "meta": { "err": null },
+                "transaction": { "message": {
+                    "header": { "numRequiredSignatures": 1 },
+                    "accountKeys": [writer, PROGRAM.to_string()],
+                    "instructions": [{
+                        "programIdIndex": 1,
+                        "accounts": [0],
+                        "data": bs58::encode(data).into_string()
+                    }]
+                }}
+            })
+        }
+
+        fn chunk_for(writer: &str, chunk: &str, previous: &str) -> Value {
+            let mut data = SEND_CODE.to_vec();
+            push_string(&mut data, chunk.as_bytes());
+            push_string(&mut data, previous.as_bytes());
+            data.extend([0, 0]);
+            transaction_for(writer, &data)
+        }
+
+        fn finalize_for(writer: &str, tail: &str, count: usize) -> Value {
+            let mut data = FINALIZE.to_vec();
+            push_string(&mut data, tail.as_bytes());
+            push_string(
+                &mut data,
+                json!({ "total_chunks": count }).to_string().as_bytes(),
+            );
+            data.push(0);
+            transaction_for(writer, &data)
+        }
+
+        async fn rpc(
+            State(txs): State<BTreeMap<String, Value>>,
+            Json(request): Json<Value>,
+        ) -> Json<Value> {
+            assert_eq!(request["method"], "getTransaction");
+            let result = request["params"][0]
+                .as_str()
+                .and_then(|signature| txs.get(signature));
+            Json(json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }))
+        }
+
+        let sig = |id| bs58::encode([id; 64]).into_string();
+        let writer = Pubkey::new_from_array([1; 32]).to_string();
+        let stranger = Pubkey::new_from_array([2; 32]).to_string();
+        let txs = BTreeMap::from([
+            (sig(1), chunk_for(&writer, "YWJ", LINKED_GENESIS)),
+            (sig(2), chunk_for(&writer, "jZA==", &sig(1))),
+            (sig(3), chunk_for(&writer, "YWJ", &sig(3))),
+            (sig(4), chunk_for(&stranger, "YWJjZA==", LINKED_GENESIS)),
+            (sig(5), finalize_for(&writer, &sig(2), 2)),
+            (sig(6), finalize_for(&writer, &sig(2), 1)),
+            (sig(7), finalize_for(&writer, &sig(2), 3)),
+            (sig(8), finalize_for(&writer, &sig(3), 2)),
+            (sig(9), finalize_for(&writer, &sig(4), 1)),
+            (sig(10), finalize_for(&writer, &sig(11), 1)),
+        ]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let iq = Iq {
+            rpc: format!("http://{}", listener.local_addr()?),
+            http: reqwest::Client::new(),
+            signer: None,
+            service_fee_recipient: None,
+            write_lock: Mutex::new(()),
+            v1: false,
+        };
+        let app = Router::new().route("/", post(rpc)).with_state(txs);
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+        assert_eq!(iq.get(&sig(5)).await?, b"abcd");
+        for (id, expected) in [
+            (6, "exceeds its chunk count"),
+            (7, "ended before its declared chunk count"),
+            (8, "contains a cycle"),
+            (9, "belongs to another writer"),
+            (10, "transaction unavailable"),
+        ] {
+            let error = iq.get(&sig(id)).await.unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+        server.abort();
+        Ok(())
+    }
 
     #[test]
     fn service_fee_scales_with_original_size_and_funds_the_wallet_once() -> Result<()> {

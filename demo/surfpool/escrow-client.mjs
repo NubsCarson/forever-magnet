@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import iq, { setRpcUrl } from '@iqlabs-official/solana-sdk';
+import {
+  Connection, Ed25519Program, Keypair, PublicKey, SystemProgram,
+  SYSVAR_CLOCK_PUBKEY, SYSVAR_INSTRUCTIONS_PUBKEY, Transaction, TransactionInstruction,
+} from '@solana/web3.js';
+
+export const RPC = 'http://127.0.0.1:19109';
+export const SCHEMA = 'torrent-seed-availability/v1';
+export const STATE_LEN = 209;
+export const PAYOUT = 1_000_000;
+export const DAY = 86_400;
+export const connection = new Connection(RPC, {
+  commitment: 'confirmed', wsEndpoint: 'ws://127.0.0.1:19110',
+});
+
+export const sha256 = (...fields) => createHash('sha256').update(Buffer.concat(fields)).digest();
+const keyBytes = (key) => new PublicKey(key).toBuffer();
+const meta = (pubkey, isWritable = false, isSigner = false) => ({ pubkey, isWritable, isSigner });
+
+function int64(value) {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigInt64LE(BigInt(value));
+  return bytes;
+}
+
+export async function surfpoolRpc(method, params = []) {
+  const response = await fetch(RPC, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`${method} returned HTTP ${response.status}`);
+  const { error, result } = await response.json();
+  if (error) throw new Error(`${method} failed: ${error.message}`);
+  return result;
+}
+
+export async function currentDay() {
+  const clock = await connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY);
+  assert(clock && clock.data.length >= 40, 'Surfpool clock is unavailable');
+  return Math.floor(Number(clock.data.readBigInt64LE(32)) / DAY);
+}
+
+export function reportDigest(manifest, hash, day) {
+  return sha256(
+    Buffer.from(SCHEMA), keyBytes(manifest.program), keyBytes(manifest.campaign),
+    keyBytes(manifest.genesis), hash, keyBytes(manifest.seed.recipient), int64(day),
+  );
+}
+
+export async function configureEscrow(programId) {
+  await surfpoolRpc('surfnet_getSurfnetInfo');
+  const genesis = await connection.getGenesisHash();
+  assert((await connection.getAccountInfo(programId))?.executable, 'Escrow program is unavailable');
+  setRpcUrl(RPC);
+  return genesis;
+}
+
+async function submit(transaction, sponsor, signers = []) {
+  // Get a fresh blockhash even after the local clock is moved forward for testing.
+  const latest = await connection.getLatestBlockhash();
+  transaction.feePayer = sponsor.publicKey;
+  transaction.recentBlockhash = latest.blockhash;
+  transaction.sign(sponsor, ...signers);
+  const signature = await connection.sendRawTransaction(transaction.serialize(), {
+    preflightCommitment: 'confirmed',
+  });
+  const { value } = await connection.confirmTransaction({ signature, ...latest }, 'confirmed');
+  if (value.err) throw new Error(`Transaction ${signature} failed: ${JSON.stringify(value.err)}`);
+  return signature;
+}
+
+export async function publishCampaign(sponsor, {
+  genesis, programId, name, torrent, archiveInscription, seeder, verifierKeys, fundedDays,
+}) {
+  const campaign = Keypair.generate();
+  const recipient = Keypair.generate().publicKey;
+  const manifest = {
+    schema: SCHEMA,
+    genesis,
+    program: programId.toBase58(),
+    campaign: campaign.publicKey.toBase58(),
+    name,
+    infoHashV1: seeder.infoHash,
+    ...(archiveInscription ? { archiveInscription } : {}),
+    torrentSha256: sha256(torrent).toString('hex'),
+    // Large piece tables travel to the probes over IPC. Their hash stays in Code-In.
+    ...(torrent.length <= 8 * 1024 ? { torrentBase64: torrent.toString('base64') } : {}),
+    seed: { host: seeder.host, port: seeder.port, recipient: recipient.toBase58() },
+    verifierKeys,
+    quorum: 2,
+    lamportsPerUtcDay: PAYOUT,
+  };
+  const text = JSON.stringify(manifest);
+  const manifestHash = sha256(Buffer.from(text));
+  const inscription = await iq.writer.codeIn(
+    { connection, signer: sponsor }, text, 'torrent-manifest.json', 0, 'text/plain',
+  );
+  assert.equal((await iq.reader.readCodeIn(inscription)).data, text, 'Code-In readback differs');
+
+  const rent = await connection.getMinimumBalanceForRentExemption(STATE_LEN);
+  const initialization = new Transaction().add(
+    SystemProgram.createAccount({
+      fromPubkey: sponsor.publicKey, newAccountPubkey: campaign.publicKey,
+      space: STATE_LEN, lamports: rent + PAYOUT * fundedDays, programId,
+    }),
+    new TransactionInstruction({
+      programId,
+      keys: [meta(campaign.publicKey, true, true)],
+      data: Buffer.concat([
+        Buffer.of(0), manifestHash, keyBytes(genesis), recipient.toBuffer(),
+        ...verifierKeys.map(keyBytes), int64(PAYOUT),
+      ]),
+    }),
+  );
+  const initTx = await submit(initialization, sponsor, [campaign]);
+  const stored = await connection.getAccountInfo(campaign.publicKey);
+  assert.deepEqual(stored?.data.subarray(1, 33), manifestHash, 'Escrow manifest hash differs');
+  return { manifest, manifestHash, inscription, initTx, rent };
+}
+
+export async function settleClaim(sponsor, { manifest, manifestHash }, day, attestations) {
+  const message = reportDigest(manifest, manifestHash, day);
+  const signatures = attestations.slice(0, manifest.quorum).map(({ key, signature }) =>
+    Ed25519Program.createInstructionWithPublicKey({
+      publicKey: keyBytes(key), message, signature: Buffer.from(signature, 'base64'),
+    }));
+  return submit(new Transaction().add(...signatures, new TransactionInstruction({
+    programId: new PublicKey(manifest.program),
+    keys: [
+      meta(new PublicKey(manifest.campaign), true),
+      meta(new PublicKey(manifest.seed.recipient), true),
+      meta(SYSVAR_INSTRUCTIONS_PUBKEY),
+    ],
+    data: Buffer.concat([Buffer.of(1), int64(day)]),
+  })), sponsor);
+}

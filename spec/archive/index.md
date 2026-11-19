@@ -4,6 +4,61 @@
 
 > As a publisher, I want a seed to reconstruct the original file bytes and torrent identity from IQ history so a new peer can serve the same torrent.
 
+### A linked-list object reconstructs only from its complete, verified chunk chain
+
+The gateway follows transaction signatures from the tail in the finalization instruction back to `Genesis`. It accepts exactly the declared number of chunks. Every link is unique and contains one Code-In chunk instruction signed by the same publisher as the finalization. The gateway assembles chunks in the original write order, checks both size limits, and requires successful Base64 decoding. The model takes instruction decoding, signer authentication, and observations of the link traversal and assembled bytes as facts from the reader and Solana transaction history.
+
+```quint
+type LinkCheck = {
+  declaredChunks: int, foundChunks: int, chainStartsAtTail: bool, chainEndsAtGenesis: bool,
+  linksAreContinuous: bool, linksAreUnique: bool, chunksMatchPublisher: bool,
+  writeOrderMatches: bool, base64IsValid: bool, encodedLength: int, decodedLength: int
+}
+
+pure val validChain: LinkCheck = {
+  declaredChunks: 2, foundChunks: 2, chainStartsAtTail: true, chainEndsAtGenesis: true,
+  linksAreContinuous: true, linksAreUnique: true, chunksMatchPublisher: true,
+  writeOrderMatches: true, base64IsValid: true, encodedLength: 344, decodedLength: 256
+}
+
+pure val chainValues = Set(
+  validChain,
+  { ...validChain, declaredChunks: 0, foundChunks: 0 },
+  { ...validChain, foundChunks: 1 },
+  { ...validChain, foundChunks: 3 },
+  { ...validChain, chainStartsAtTail: false },
+  { ...validChain, chainEndsAtGenesis: false },
+  { ...validChain, linksAreContinuous: false },
+  { ...validChain, linksAreUnique: false },
+  { ...validChain, chunksMatchPublisher: false },
+  { ...validChain, writeOrderMatches: false },
+  { ...validChain, base64IsValid: false },
+  { ...validChain, encodedLength: 699053 },
+  { ...validChain, decodedLength: 524289 }
+)
+
+pure def chainIsVerified(chain: LinkCheck): bool =
+  chain.declaredChunks > 0 and chain.declaredChunks <= 1024 and
+  chain.foundChunks == chain.declaredChunks and
+  chain.chainStartsAtTail and chain.chainEndsAtGenesis and
+  chain.linksAreContinuous and chain.linksAreUnique and chain.chunksMatchPublisher and
+  chain.writeOrderMatches and chain.base64IsValid and
+  chain.encodedLength >= 0 and chain.encodedLength <= 699052 and
+  chain.decodedLength >= 0 and chain.decodedLength <= 524288
+
+pure def lawIncompleteOrCyclicChainRejects(chain: LinkCheck): bool =
+  (chain.foundChunks != chain.declaredChunks or not(chain.chainStartsAtTail) or
+   not(chain.chainEndsAtGenesis) or not(chain.linksAreContinuous) or not(chain.linksAreUnique))
+  implies not(chainIsVerified(chain))
+
+pure def lawWrongPublisherOrOrderRejects(chain: LinkCheck): bool =
+  (not(chain.chunksMatchPublisher) or not(chain.writeOrderMatches)) implies not(chainIsVerified(chain))
+
+pure def lawInvalidEncodingOrSizeRejects(chain: LinkCheck): bool =
+  (not(chain.base64IsValid) or chain.encodedLength > 699052 or chain.decodedLength > 524288)
+  implies not(chainIsVerified(chain))
+```
+
 ### A storage block must match its declared length and both digests
 
 The gateway decompresses a stored block and verifies it before serving its bytes. Cryptography and decoded length come from the reader. This rule models how the reader combines those results.
