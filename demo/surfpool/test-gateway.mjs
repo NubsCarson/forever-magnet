@@ -7,7 +7,7 @@ import { brotliCompressSync, constants } from 'node:zlib';
 import iq from '@iqlabs-official/solana-sdk';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import bencode from 'bencode';
-import { configureLocalRpc, connection, RPC } from './escrow-client.mjs';
+import { configureLocalRpc, connection, RPC, surfpoolRpc } from './escrow-client.mjs';
 import { probeTorrent, readTorrent } from './torrent.mjs';
 
 const ARCHIVE_BLOCK_SIZE = 256 * 1024;
@@ -84,9 +84,10 @@ async function linkedListLayout(signature) {
   const chunks = JSON.parse(metadata).total_chunks;
   assert(Number.isSafeInteger(chunks) && chunks > 1, 'Fixture did not exercise a multi-chunk upload');
   assert.match(onChainPath, /^[1-9A-HJ-NP-Za-km-z]{80,88}$/, 'Expected a linked-list tail transaction');
-  const tail = await connection.getTransaction(onChainPath, {
-    commitment: 'confirmed', maxSupportedTransactionVersion: 1,
-  });
+  // Read through the local JSON RPC to cover v1 receipts alongside legacy uploads.
+  const tail = await surfpoolRpc('getTransaction', [onChainPath, {
+    encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1,
+  }]);
   assert(tail?.meta && !tail.meta.err, 'Linked-list tail transaction was unavailable or failed');
   assert.equal(tail.transaction.signatures[0], onChainPath, 'Unexpected linked-list tail signature');
   return { signature, tail: onChainPath, chunks };
@@ -198,7 +199,9 @@ async function main() {
   assert.equal(payout.day, claimed.campaign.lastProbeAttempt.day);
   assert.equal(payout.lamports, claimed.campaign.lamportsPerUtcDay);
   const [receipt, vaultAfter, recipientAfter] = await Promise.all([
-    connection.getTransaction(payout.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 1 }),
+    surfpoolRpc('getTransaction', [payout.signature, {
+      encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1,
+    }]),
     connection.getBalance(vault), connection.getBalance(recipient),
   ]);
   assert(receipt?.meta && !receipt.meta.err, 'On-chain payout transaction was unavailable or failed');
