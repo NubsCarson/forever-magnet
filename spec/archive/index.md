@@ -14,7 +14,11 @@ The lookup accepts magnets and .torrent URLs that identify a Forever Seed inscri
 
 ### The transfer list shows archive state
 
-The list shows local drafts and recent archives. Draft progress comes from preparation or Code-In publishing. Selecting an archive opens its metadata, available files, and sharing links. Archive actions apply to the selected archive.
+The transfer list sorts local drafts and recent archives together. Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks. The status filters reflect actual downloads in the current browser session. Stop cancels the active download. Selecting an archive opens its file list, sharing link, and Code-In block signatures and codecs. A download reaches Completed after payload verification and handoff to the browser.
+
+### Share links open the selected item
+
+Archive and workspace share links identify a single item on the current frontend. Back and Forward restore the selected view. Closing the file chooser preserves the current view. An invalid replacement preserves the earlier draft. Starting a new file replacement clears the earlier torrent attachment.
 
 ## Story: Download an archive from Solana
 
@@ -23,6 +27,8 @@ The list shows local drafts and recent archives. Draft progress comes from prepa
 ### The browser saves only verified payload bytes
 
 The browser reads the manifest and ordered objects from the configured Solana RPC and decodes storage blocks locally. It checks the length and digests of every block and the SHA-256 of the complete payload before offering a file. When the manifest includes original metadata, the browser checks the infohash, file layout, and torrent piece hashes. The browser offers individual files for multi-file archives. Browser verification supplies the observations for this model.
+
+When the primary RPC cannot return a transaction, the browser can ask a configured archive RPC. It verifies the archive RPC genesis hash against the pinned network or the primary RPC before requesting transaction history. The same Code-In and payload checks apply to fallback data.
 
 ```quint
 type BrowserRead = { manifestVerified: bool, blocksVerified: bool, payloadVerified: bool, layoutVerified: bool }
@@ -53,7 +59,9 @@ pure def lawInvalidArchiveCannotDownload(read: BrowserRead): bool =
 
 The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published objects and opens the on-chain manifest before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
 
-The browser compares the gateway and publishing RPC genesis hashes before the first wallet signature. A legacy `localnet` gateway without a genesis hash is accepted only when the browser, RPC, gateway, and any configured WebSocket endpoint use loopback.
+Preparation and recovery share the same torrent filename and attribute validation. The publisher reuses a recorded Code-In receipt if verification needs to be retried.
+
+The browser compares the publishing RPC genesis hash with a configured network hash or the gateway's hash before the first wallet signature. A legacy `localnet` gateway without a genesis hash is accepted only when the browser, RPC, gateway, and any configured WebSocket endpoint use loopback.
 
 ```quint
 type BrowserWrite = { connected: bool, matchingNetwork: bool, approved: bool, archiveVerified: bool }

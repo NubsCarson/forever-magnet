@@ -1,0 +1,221 @@
+.client-header { min-width: 0; }
+
+.commandbar-title, .commandbar-dialog-title {
+  color: #202020;
+  background: #f3f3f3;
+  border-bottom: 1px solid #dadada;
+}
+
+.commandbar-title {
+  display: flex;
+  align-items: center;
+  min-height: 29px;
+  padding: 3px 8px;
+}
+
+.commandbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: inherit;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.commandbar-brand img { flex: none; }
+
+.commandbar-menus {
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  min-height: 24px;
+  background: #f7f7f7;
+  border-bottom: 1px solid #ddd;
+}
+
+.commandbar-menu { position: relative; }
+
+.commandbar-menu > button {
+  min-height: 24px;
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  line-height: 1.2;
+}
+
+.commandbar-menu > button:hover,
+.commandbar-menu > button[aria-expanded="true"],
+.commandbar-popup button:not([aria-disabled="true"]):hover,
+.commandbar-popup button:focus-visible {
+  border-color: #9ac9f2;
+  background: #dceeff;
+}
+
+.commandbar-popup {
+  position: absolute;
+  z-index: 4;
+  top: 100%;
+  left: 0;
+  display: grid;
+  min-width: 172px;
+  padding: 2px;
+  border: 1px solid #a9a9a9;
+  background: #fbfbfb;
+  box-shadow: 2px 3px 6px #0002;
+}
+
+.commandbar-popup[hidden] { display: none; }
+
+.commandbar-popup button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 26px;
+  padding: 3px 15px 3px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.commandbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 41px;
+  padding: 3px 6px;
+  border-bottom: 1px solid #bcbcbc;
+  background: linear-gradient(#fafafa, #ececec);
+}
+
+.commandbar-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 33px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  padding: 3px 5px;
+  background: transparent;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.commandbar-tools button svg { flex: none; }
+
+.commandbar-tools .commandbar-filter {
+  width: 194px;
+  min-height: 25px;
+  margin-inline-start: auto;
+  padding: 3px 6px;
+}
+
+.commandbar-tools button[data-command="save"],
+.commandbar-tools button[data-command="list"],
+.commandbar-tools button[data-command="help"] {
+  margin-inline-start: 6px;
+}
+
+.commandbar-tools button:enabled:hover,
+.commandbar-tools button[data-command="save"]:enabled {
+  border-color: #a2c5e5;
+  background: linear-gradient(#f2f8fe, #d9ebfb);
+}
+
+.commandbar-tools button:enabled:active,
+.commandbar-tools button[data-command="save"]:enabled:hover {
+  border-color: #75a9d5;
+  background: #cde8ff;
+}
+
+.commandbar-tools button:disabled svg,
+.commandbar-popup button[aria-disabled="true"] svg {
+  filter: grayscale(1);
+  opacity: .46;
+}
+
+.commandbar-popup button[aria-disabled="true"],
+.commandbar-dialog-body button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+
+.commandbar-dialog {
+  width: min(450px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 0;
+  color: var(--ink);
+  border: 1px solid #999;
+  background: #f3f3f3;
+  box-shadow: 2px 5px 15px #0004;
+}
+
+.commandbar-dialog::backdrop { background: #23232372; }
+.commandbar-dialog-title { padding: 7px 10px; }
+.commandbar-dialog-title h2 { font-size: 13px; }
+
+.commandbar-dialog-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.commandbar-dialog-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.commandbar-dialog-brand strong { display: block; font-size: 17px; }
+.commandbar-dialog-brand span { display: block; margin-top: 2px; color: var(--muted); }
+
+.commandbar-dialog-body button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid #aaa;
+  border-radius: 2px;
+  background: linear-gradient(#fff, #e7e7e7);
+}
+
+.commandbar-dialog-body button:hover {
+  border-color: #86b6e0;
+  background: #e2f1ff;
+}
+
+.commandbar-donation {
+  display: grid;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid #ccc;
+  background: #fafafa;
+}
+
+.commandbar-donation > div { display: flex; gap: 5px; }
+
+.commandbar-donation input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font: 11px var(--mono);
+}
+
+.commandbar-donation button { flex: none; }
+.commandbar-dialog-actions { display: flex; justify-content: end; }
+
+@media (max-width: 480px) {
+  .commandbar-tools { flex-wrap: wrap; padding-inline: 3px; }
+
+  .commandbar-tools .commandbar-filter { flex: 1 1 100%; }
+
+  .commandbar-tools button {
+    min-width: 29px;
+    padding-inline: 3px;
+  }
+
+  .commandbar-tools button svg { width: 20px; height: 20px; }
+
+  .commandbar-tools button[data-command="save"],
+  .commandbar-tools button[data-command="list"],
+  .commandbar-tools button[data-command="help"] {
+    margin-inline-start: 3px;
+  }
+}

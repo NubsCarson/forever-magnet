@@ -4,16 +4,17 @@ import ClientIcon from "./client-icon.jsx";
 import WorkspacePanel from "./workspace-panel.jsx";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
 import { parseArchiveInput, size, validSignature } from "./gateway.js";
-import { connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, RPC_URL } from "./publisher.js";
+import { shareUrl } from "./navigation.js";
+import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, RPC_URL } from "./publisher.js";
 
 const HISTORY_KEY = "forever-seed:recent-archives";
 const HISTORY_LIMIT = 8;
-const categories = [
-  { value: "all", label: "All items", icon: "list" },
-  { value: "drafts", label: "Drafts", icon: "draft" },
-  { value: "archives", label: "Archives", icon: "archive" },
-];
-const archiveTabs = ["General", "Content", "Links"];
+const statusLabels = {
+  all: "All", downloading: "Downloading", completed: "Completed", stopped: "Stopped",
+  errored: "Errored", drafts: "Drafts",
+};
+const archiveTabs = ["General", "Content", "Blocks", "Links"];
+const codecs = ["Raw", "DEFLATE", "Zstandard", "Brotli"];
 
 function Meter({ value, label }) {
   return <div className="meter">
@@ -36,13 +37,19 @@ function recentArchives() {
 export default function Home() {
   const picker = useRef(null);
   const torrentPicker = useRef(null);
+  const lookupField = useRef(null);
   const active = useRef(null);
   const pendingLookup = useRef(null);
+  const workspaceWrite = useRef(false);
+  const displayedUrl = useRef(window.location.href);
   const receipts = useRef([]);
   const details = useRef(null);
   const splitterDrag = useRef(null);
   const [wallet, setWallet] = useState(null);
   const [connecting, setConnecting] = useState(false);
+  const [walletError, setWalletError] = useState("");
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [workspaceSeed, setWorkspaceSeed] = useState(() => new URLSearchParams(window.location.search).get("workspace"));
   const [file, setFile] = useState(null);
   const [metainfo, setMetainfo] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -52,13 +59,14 @@ export default function Home() {
   const [lookup, setLookup] = useState({ busy: false, error: "" });
   const [asset, setAsset] = useState(null);
   const [download, setDownload] = useState(null);
-  const [downloadError, setDownloadError] = useState("");
+  const [downloadResults, setDownloadResults] = useState({});
   const [recent, setRecent] = useState(recentArchives);
   const [copied, setCopied] = useState("");
   const [drag, setDrag] = useState(false);
   const [pane, setPane] = useState(() => {
     const query = new URLSearchParams(window.location.search);
-    return query.has("workspace") && !validSignature(query.get("id")) ? "workspace" : "draft";
+    if (query.has("id") || query.get("view") === "add-link") return "lookup";
+    return query.has("workspace") || query.get("view") === "workspaces" ? "workspace" : "draft";
   });
   const [tab, setTab] = useState("General");
   const [filter, setFilter] = useState("all");
@@ -66,7 +74,22 @@ export default function Home() {
   const [sort, setSort] = useState(null);
   const [detailHeight, setDetailHeight] = useState(null);
   const writing = stage?.phase === "preparing" || stage?.phase === "publishing";
-  const busy = writing || Boolean(download);
+  const busy = writing || Boolean(download) || workspaceBusy;
+
+  const navigate = useCallback((url) => {
+    if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
+    displayedUrl.current = window.location.href;
+  }, []);
+
+  const openWorkspaceRoute = useCallback((seed) => {
+    setWorkspaceSeed(seed);
+    navigate(shareUrl("workspace", seed));
+  }, [navigate]);
+
+  const onWriteBusy = useCallback((value) => {
+    workspaceWrite.current = value;
+    setWorkspaceBusy(value);
+  }, []);
 
   useEffect(() => {
     try { localStorage.setItem(HISTORY_KEY, JSON.stringify(recent)); }
@@ -75,19 +98,15 @@ export default function Home() {
 
   const showArchive = useCallback((archive) => {
     const { signature: id, name, bytes, pieces } = archive;
-    const url = new URL(window.location.href);
-    url.searchParams.set("id", id);
-    window.history.replaceState(window.history.state, "", url);
+    if (new URLSearchParams(window.location.search).get("id") !== id) navigate(shareUrl("id", id));
     setAsset(archive);
-    setDownloadError("");
     setSignature(id);
     setPane("archive");
     setTab("General");
     setLookup({ busy: false, error: "" });
-    setFilter((current) => current === "drafts" ? "archives" : current);
     setRecent((entries) => [{ signature: id, name, bytes, pieces },
       ...entries.filter((entry) => entry.signature !== id)].slice(0, HISTORY_LIMIT));
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     const provider = wallet?.provider;
@@ -110,24 +129,25 @@ export default function Home() {
   }
 
   function select(candidate) {
-    if (!candidate || active.current) return;
-    setPane("draft");
-    setFilter((current) => current === "archives" ? "all" : current);
+    if (!candidate || active.current || workspaceWrite.current) return;
+    inspectDraft();
+    setFilter((current) => current === "drafts" ? current : "all");
+    setSearch("");
     if (!candidate.size || candidate.size > MAX_FILE_BYTES) {
-      setFile(null);
-      clearPlan();
       setError("Choose a nonempty file up to 100 MiB.");
       return;
     }
+    if (file) setMetainfo(null);
     setFile(candidate);
     clearPlan();
   }
 
   async function connect() {
-    setError("");
+    if (connecting) return;
+    setWalletError("");
     setConnecting(true);
     try { setWallet(await connectWallet()); }
-    catch (failure) { setError(failure.message); }
+    catch (failure) { setWalletError(failure.message); }
     finally { setConnecting(false); }
   }
 
@@ -162,7 +182,6 @@ export default function Home() {
     active.current = control;
     setError("");
     setCopied("");
-    setAsset(null);
     setStage({ phase: "publishing", done: 0, total: plan.blocks.length + 1, percent: 0 });
     try {
       const id = await publishArchive(plan, wallet, receipts.current, control.signal, (progress) =>
@@ -177,6 +196,12 @@ export default function Home() {
       }
       showArchive(archive);
       setStage({ phase: "ready" });
+      setFile(null);
+      setMetainfo(null);
+      setPlan(null);
+      receipts.current = [];
+      setFilter("all");
+      setSearch("");
     } catch (failure) {
       if (!control.signal.aborted) {
         setError(failure.message);
@@ -188,7 +213,7 @@ export default function Home() {
   }
 
   const openArchive = useCallback(async (value) => {
-    if (active.current) return;
+    if (active.current || workspaceWrite.current) return;
     pendingLookup.current?.abort();
     const control = new AbortController();
     pendingLookup.current = control;
@@ -214,13 +239,45 @@ export default function Home() {
   }, [showArchive]);
 
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("id");
-    if (validSignature(id)) void openArchive(id);
+    function restoreLocation() {
+      if (active.current || workspaceWrite.current) {
+        window.history.pushState(window.history.state, "", displayedUrl.current);
+        return;
+      }
+      displayedUrl.current = window.location.href;
+      pendingLookup.current?.abort();
+      setLookup({ busy: false, error: "" });
+      setCopied("");
+      setFilter("all");
+      setSearch("");
+      const query = new URLSearchParams(window.location.search);
+      const id = query.get("id");
+      if (query.has("id")) {
+        if (query.has("workspace")) setWorkspaceSeed(query.get("workspace"));
+        void openArchive(id);
+      } else if (query.has("workspace") || query.get("view") === "workspaces") {
+        setWorkspaceSeed(query.get("workspace"));
+        setPane("workspace");
+      } else {
+        setSignature("");
+        setPane(query.get("view") === "add-link" ? "lookup" : "draft");
+      }
+    }
+    restoreLocation();
+    window.addEventListener("popstate", restoreLocation);
     return () => {
+      window.removeEventListener("popstate", restoreLocation);
       pendingLookup.current?.abort();
       active.current?.abort();
     };
   }, [openArchive]);
+
+  useEffect(() => {
+    if (stage?.phase !== "publishing" && !workspaceBusy) return;
+    function confirmLeave(event) { event.preventDefault(); event.returnValue = true; }
+    window.addEventListener("beforeunload", confirmLeave);
+    return () => window.removeEventListener("beforeunload", confirmLeave);
+  }, [stage?.phase, workspaceBusy]);
 
   async function downloadFromSolana(entry) {
     if (!asset || active.current) return;
@@ -230,26 +287,35 @@ export default function Home() {
     }
     const control = new AbortController();
     active.current = control;
-    setDownloadError("");
-    setDownload({ done: 0, total: asset.pieces });
+    const signature = asset.signature;
+    setCopied("");
+    setDownload({ signature, done: 0, total: Math.ceil(asset.bytes / BLOCK_SIZE), status: "downloading" });
+    let result;
     try {
-      const blob = await downloadChainFile(asset, entry, { signal: control.signal, onProgress: setDownload });
+      const blob = await downloadChainFile(asset, entry, {
+        signal: control.signal,
+        onProgress: (progress) => setDownload({ signature, ...progress, status: "downloading" }),
+      });
       control.signal.throwIfAborted();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
       link.download = entry.name.split("/").at(-1);
       document.body.append(link);
-      try { link.click(); }
+      try {
+        link.click();
+        result = { status: "completed", name: entry.name };
+      }
       finally {
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30_000);
       }
     } catch (failure) {
-      if (!control.signal.aborted) setDownloadError(failure.message);
+      result = control.signal.aborted ? { status: "stopped" } : { status: "errored", error: failure.message };
     } finally {
       active.current = null;
       setDownload(null);
+      if (result) setDownloadResults((current) => ({ ...current, [signature]: result }));
     }
   }
 
@@ -257,8 +323,11 @@ export default function Home() {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
+      return true;
     } catch {
       setCopied("failure");
+      if (kind === "share") setTab("Links");
+      return false;
     }
   }
 
@@ -267,89 +336,129 @@ export default function Home() {
     : stage?.progress;
   const hasDraft = Boolean(file && stage?.phase !== "ready");
   const activeArchive = pane === "archive" ? asset : null;
+  const downloadPercent = download ? Math.round(download.done * 100 / download.total) : 0;
+  const downloadResult = activeArchive && downloadResults[activeArchive.signature];
   const term = search.trim().toLowerCase();
-  const visibleDraft = filter !== "archives" && hasDraft && file.name.toLowerCase().includes(term);
-  const visibleArchives = filter === "drafts" ? [] : recent.filter((entry) =>
-    entry.name.toLowerCase().includes(term) || entry.signature.toLowerCase().includes(term));
+  const rows = recent.map((entry) => ({ ...entry,
+    status: download?.signature === entry.signature ? download.status : downloadResults[entry.signature]?.status,
+  }));
+  if (hasDraft) rows.unshift({ status: "drafts", name: file.name, bytes: file.size, pieces: plan?.blocks.length });
+  const visibleRows = rows.filter((entry) => (filter === "all" || entry.status === filter)
+    && (entry.name.toLowerCase().includes(term) || entry.signature?.toLowerCase().includes(term)));
   if (sort) {
-    visibleArchives.sort((left, right) => {
+    visibleRows.sort((left, right) => {
+      if (left[sort.key] == null || right[sort.key] == null) {
+        return Number(left[sort.key] == null) - Number(right[sort.key] == null);
+      }
       const order = sort.key === "name" ? left.name.localeCompare(right.name) : left[sort.key] - right[sort.key];
       return sort.descending ? -order : order;
     });
   }
-  const counts = { all: recent.length + Number(hasDraft), drafts: Number(hasDraft), archives: recent.length };
+  const counts = { all: rows.length };
+  for (const { status } of rows) {
+    if (status) counts[status] = (counts[status] ?? 0) + 1;
+  }
   const draftStatus = stage?.phase === "preparing" ? "Preparing" : stage?.phase === "publishing" ? "Publishing"
     : stage?.phase === "prepared" ? "Prepared" : "Draft";
   const draftPercent = writing ? Math.min(100, Math.max(0, percent ?? 0)) : plan ? 100 : 0;
+  const archiveLink = activeArchive ? shareUrl("id", activeArchive.signature).href : undefined;
 
   function sortColumn(key) {
     setSort((current) => ({ key, descending: current?.key === key ? !current.descending : false }));
   }
 
   function addFile() {
-    inspectDraft();
-    picker.current?.click();
+    if (!busy && !active.current && !workspaceWrite.current) picker.current?.click();
   }
 
   function inspectDraft() {
-    if (busy) return;
+    if (busy || active.current || workspaceWrite.current) return;
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
+    navigate(shareUrl());
     setPane("draft");
+  }
+
+  function openInscription() {
+    if (busy || active.current || workspaceWrite.current) return;
+    pendingLookup.current?.abort();
+    setLookup({ busy: false, error: "" });
+    setSignature("");
+    setSearch("");
+    setFilter("all");
+    setCopied("");
+    navigate(shareUrl("view", "add-link"));
+    setPane("lookup");
+    lookupField.current?.focus();
+  }
+
+  function openWorkspaces() {
+    if (busy || active.current || workspaceWrite.current) return;
+    pendingLookup.current?.abort();
+    setLookup({ busy: false, error: "" });
+    setCopied("");
+    navigate(workspaceSeed ? shareUrl("workspace", workspaceSeed) : shareUrl("view", "workspaces"));
+    setPane("workspace");
   }
 
   function resizeDetails(height) {
     setDetailHeight(Math.min(Math.max(132, window.innerHeight - 275), Math.max(132, height)));
   }
 
+  function selectStatus(value) {
+    if (workspaceWrite.current) return;
+    if (value === "drafts" || (pane === "workspace" && !asset)) inspectDraft();
+    else if (pane === "workspace") showArchive(asset);
+    setFilter(value);
+  }
+
   return (
     <div className="client-window">
-      <SiteHeader archive={activeArchive} busy={busy} copied={copied} addFile={addFile} copy={copy}
+      <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} addFile={addFile} copy={copy} goHome={inspectDraft}
+        filter={pane === "workspace" ? undefined : { value: search, onChange: setSearch }}
         downloadArchive={() => void downloadFromSolana(asset.singleFile ? asset.files[0] : null)}
-        openInscription={() => { setPane("lookup"); setCopied(""); }}
-        openWorkspaces={() => {
-          pendingLookup.current?.abort();
-          setLookup({ busy: false, error: "" });
-          setError("");
-          setCopied("");
-          setPane("workspace");
-        }} />
+        stopDownload={download ? () => active.current?.abort() : undefined}
+        openInscription={openInscription}
+        openWorkspaces={openWorkspaces} />
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
         <aside className="filters" aria-label="Transfer filters">
-          <h2>Archives</h2>
+          <h2>Status</h2>
           <div className="filter-list">
-            {categories.map(({ value, label, icon }) => (
+            {Object.entries(statusLabels).map(([value, label]) => (
               <button type="button" key={value} aria-pressed={pane !== "workspace" && filter === value}
-                onClick={() => {
-                  setFilter(value);
-                  if (pane === "workspace") setPane(asset && value !== "drafts" ? "archive" : "draft");
-                }}>
-                <ClientIcon name={icon} /><span>{label}</span><span className="filter-count">{counts[value]}</span>
+                disabled={workspaceBusy || (value === "drafts" && busy)} onClick={() => selectStatus(value)}>
+                <span className="status-icon" data-status={value} aria-hidden="true" />
+                <span>{label}</span><span className="filter-count">{counts[value] ?? 0}</span>
               </button>
             ))}
           </div>
+          <div className="rail-workspace">
+            <h2>Categories</h2>
+            <button type="button" aria-pressed={pane === "workspace"} disabled={busy} onClick={openWorkspaces}>
+              <ClientIcon name="list" /><span>Shared workspaces</span>
+            </button>
+          </div>
         </aside>
         {pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
-          archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={error} />
+          archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={walletError}
+          routeSeed={workspaceSeed} onWorkspaceOpen={openWorkspaceRoute} onWriteBusy={onWriteBusy} />
           : <div className="main-pane">
           <section className="transfer-list" aria-labelledby="transfer-title">
             <div className="list-bar">
-              <h1 id="transfer-title">Transfers</h1>
-              <label className="visually-hidden" htmlFor="archive-filter">Filter transfers</label>
-              <input id="archive-filter" type="search" value={search}
-                onChange={(event) => setSearch(event.target.value)} placeholder="Filter transfers…" />
+              <h1 id="transfer-title">Transfers ({visibleRows.length})</h1>
             </div>
             <div className="transfer-scroll">
               <table className="transfer-table">
                 <colgroup><col className="transfer-name" /><col className="transfer-size" />
-                  <col className="transfer-progress" /><col className="transfer-status" /><col className="transfer-pieces" />
+                  <col className="transfer-progress" /><col className="transfer-status" /><col className="transfer-downloaded" />
+                  <col className="transfer-pieces" />
                 </colgroup>
                 <thead><tr>
                   {[
                     { key: "name", label: "Name" }, { key: "bytes", label: "Size" },
-                    { label: "Progress" }, { label: "Status" }, { key: "pieces", label: "Blocks" },
+                    { label: "Progress" }, { label: "Status" }, { label: "Downloaded" }, { key: "pieces", label: "Blocks" },
                   ].map(({ key, label }) => (
                     <th key={label} scope="col" aria-sort={key && sort?.key === key
                       ? sort.descending ? "descending" : "ascending" : undefined}>
@@ -360,31 +469,34 @@ export default function Home() {
                   ))}
                 </tr></thead>
                 <tbody>
-                  {visibleDraft && <tr className={pane === "draft" ? "selected" : ""} onClick={inspectDraft}>
-                    <th scope="row"><button type="button" className="transfer-label" title={file.name}>
-                      <ClientIcon name="draft" /><span>{file.name}</span>
-                    </button></th>
-                    <td>{size(file.size)}</td>
-                    <td><Meter value={draftPercent} label="Draft progress" /></td>
-                    <td>{draftStatus}</td><td>—</td>
-                  </tr>}
-                  {visibleArchives.map((entry) => {
-                    const selected = activeArchive?.signature === entry.signature;
-                    return <tr key={entry.signature} className={selected ? "selected" : ""}
-                      onClick={() => openArchive(entry.signature)}>
+                  {visibleRows.map((entry) => {
+                    const draft = entry.status === "drafts";
+                    const selected = draft ? pane === "draft" : activeArchive?.signature === entry.signature;
+                    const downloading = entry.status === "downloading";
+                    const completed = entry.status === "completed";
+                    const downloadedBytes = downloading ? Math.min(entry.bytes, download.done * BLOCK_SIZE)
+                      : completed ? entry.bytes : 0;
+                    return <tr key={entry.signature ?? "draft"} className={selected ? "selected" : ""}
+                      onClick={() => {
+                        if (busy || selected) return;
+                        if (draft) inspectDraft();
+                        else void openArchive(entry.signature);
+                      }}>
                       <th scope="row"><button type="button" className="transfer-label" title={entry.name}
                         aria-current={selected ? "true" : undefined} disabled={busy}>
-                        <ClientIcon name="archive" /><span>{entry.name}</span>
+                        <ClientIcon name={draft ? "draft" : "archive"} /><span>{entry.name}</span>
                       </button></th>
                       <td>{size(entry.bytes)}</td>
-                      <td><Meter value={100} label="Archive published" /></td>
-                      <td>Published</td><td>{entry.pieces}</td>
+                      <td><Meter value={draft ? draftPercent : downloading ? downloadPercent : completed ? 100 : 0}
+                        label={draft ? "Draft progress" : "Download progress"} /></td>
+                      <td>{draft ? draftStatus : statusLabels[entry.status] ?? "Ready"}</td>
+                      <td>{draft ? "—" : size(downloadedBytes)}</td><td>{entry.pieces ?? "—"}</td>
                     </tr>;
                   })}
-                  {!visibleDraft && !visibleArchives.length && (
-                    <tr><td colSpan={5} className="empty-list">
+                  {!visibleRows.length && (
+                    <tr><td colSpan={6} className="empty-list">
                       {term ? "No transfers match this filter." : filter === "drafts" ? "No draft selected."
-                        : filter === "archives" ? "No archives opened in this browser."
+                        : filter !== "all" ? "No transfers with this status."
                           : "Add a file to publish or open an existing inscription."}
                     </td></tr>
                   )}
@@ -396,7 +508,7 @@ export default function Home() {
             {activeArchive && <div className="pane-splitter" role="separator" aria-label="Resize transfer details"
               aria-orientation="horizontal" aria-controls="transfer-details" tabIndex={0}
               aria-valuemin={132} aria-valuemax={Math.max(205, window.innerHeight - 275)}
-              aria-valuenow={detailHeight ?? 205}
+              aria-valuenow={detailHeight ?? Math.min(360, Math.max(244, Math.round(window.innerHeight * 0.35)))}
               onPointerDown={(event) => {
                 if (event.button !== 0) return;
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -408,15 +520,15 @@ export default function Home() {
               }}
               onLostPointerCapture={() => { splitterDrag.current = null; }}
               onKeyDown={(event) => {
-                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                const height = details.current.clientHeight;
+                const targets = { ArrowUp: height + 24, ArrowDown: height - 24, Home: 132, End: window.innerHeight };
+                if (!Object.hasOwn(targets, event.key)) return;
                 event.preventDefault();
-                resizeDetails(details.current.clientHeight + (event.key === "ArrowUp" ? 24 : -24));
+                resizeDetails(targets[event.key]);
               }} />}
-            <div className="pane-tabs" role="group" aria-label="Details view">
-              {activeArchive ? archiveTabs.map((label) => (
-                <button key={label} type="button" aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>
-              )) : <span className="pane-tab">{pane === "lookup" ? "Open inscription" : "Publish"}</span>}
-            </div>
+            {!activeArchive && <div className="pane-tabs">
+              <span className="pane-tab">{pane === "lookup" ? "Add Link" : "Publish"}</span>
+            </div>}
             <div className={activeArchive && detailHeight ? "pane-body pane-resized" : "pane-body"}
               id="transfer-details" ref={details} style={activeArchive && detailHeight ? { height: detailHeight } : undefined}>
               {pane === "draft" && <form onSubmit={prepare} className="draft-form">
@@ -448,7 +560,7 @@ export default function Home() {
                     onClick={() => torrentPicker.current?.click()}>Attach .torrent…</button>}
                 </div>
                 {!RPC_URL && <p className="muted">Publishing requires a configured Solana RPC.</p>}
-                {error && <p className="error" role="alert">{error}</p>}
+                {(error || (!wallet && walletError)) && <p className="error" role="alert">{error || walletError}</p>}
                 {plan && <div className="prepared">
                   <h3>Prepared archive</h3>
                   <dl className="properties">
@@ -477,15 +589,16 @@ export default function Home() {
                 event.preventDefault();
                 void openArchive(signature);
               }}>
-                <h2>Open an on-chain archive</h2>
+                <h2>Add Link</h2>
                 <label htmlFor="signature">Archive link or inscription signature</label>
                 <div className="open-row">
-                  <input id="signature" value={signature} onChange={(event) => {
+                  <input id="signature" ref={lookupField} value={signature} onChange={(event) => {
                     pendingLookup.current?.abort();
                     setSignature(event.target.value);
                     setLookup({ busy: false, error: "" });
                   }}
-                    placeholder="Signature, share link, or Forever Seed torrent link" spellCheck={false} autoFocus />
+                    placeholder="Signature, share link, or Forever Seed torrent link" spellCheck={false}
+                    autoFocus={new URLSearchParams(window.location.search).get("view") === "add-link"} />
                   <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
@@ -495,19 +608,23 @@ export default function Home() {
               {activeArchive && <div className="archive-details">
                 <div className="archive-heading">
                   <ClientIcon name="archive" size={24} />
-                  <div><h2>Ready to share</h2><p>{asset.name}</p></div>
+                  <div><h2>{asset.name}</h2><p>Ready to share</p></div>
                 </div>
                 {download && <div className="progress-status" role="status">
-                  <span>Verifying Solana blocks · {download.done}/{download.total}</span>
-                  <Meter value={Math.round(download.done * 100 / download.total)} label="Download verification progress" />
+                  <span>Checking blocks · {download.done}/{download.total}</span>
+                  <Meter value={downloadPercent} label="Download verification progress" />
                 </div>}
-                {downloadError && <p className="error" role="alert">{downloadError}</p>}
+                {!download && downloadResult?.status === "completed" &&
+                  <p className="download-verified" role="status">✓ Verified download · {downloadResult.name}</p>}
+                {!download && downloadResult?.status === "stopped" && <p className="muted" role="status">Download stopped.</p>}
+                {!download && downloadResult?.status === "errored" && <p className="error" role="alert">{downloadResult.error}</p>}
                 {tab === "General" && <dl className="properties">
                   <dt>Size</dt><dd>{size(asset.bytes)}</dd>
                   <dt>Storage blocks</dt><dd>{asset.pieces}</dd>
                   <dt>Source</dt><dd>Solana Code-In</dd>
                   {asset.mime && <><dt>Content type</dt><dd>{asset.mime}</dd></>}
-                  <dt>Infohash</dt><dd className="digest">{asset.info_hash}</dd>
+                  <dt>Info Hash v1</dt><dd className="digest">{asset.info_hash}</dd>
+                  <dt>SHA-256</dt><dd className="digest">{asset.sha256}</dd>
                   <dt>Inscription</dt><dd className="digest">{asset.signature}</dd>
                 </dl>}
                 {tab === "Content" && <table className="content-table">
@@ -518,21 +635,33 @@ export default function Home() {
                     </td>
                   </tr>)}</tbody>
                 </table>}
+                {tab === "Blocks" && <table className="content-table block-table">
+                  <thead><tr><th scope="col">Block</th><th scope="col">Codec</th><th scope="col">Code-In signature</th></tr></thead>
+                  <tbody>{asset.blocks.map(({ signature, codec }, index) => <tr key={index}>
+                    <th scope="row">{index + 1}</th><td>{codecs[codec]}</td><td className="digest">{signature}</td>
+                  </tr>)}</tbody>
+                </table>}
                 {tab === "Links" && <div className="link-pane">
                   <label htmlFor="archive-link">Archive share link</label>
-                  <input id="archive-link" value={window.location.href} readOnly onFocus={(event) => event.target.select()} />
+                  <input id="archive-link" value={archiveLink} readOnly onFocus={(event) => event.target.select()} />
                 </div>}
               </div>}
             </div>
+            {activeArchive && <div className="pane-tabs pane-tabs-bottom" role="group" aria-label="Details view">
+              {archiveTabs.map((label) => (
+                <button key={label} type="button" aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>
+              ))}
+            </div>}
           </section>
         </div>}
       </main>
       <footer className="statusbar">
-        <span>{Number(hasDraft)} draft · {recent.length} {recent.length === 1 ? "archive" : "archives"}</span>
+        <span>{hasDraft ? "1 draft" : "0 drafts"} · {recent.length} {recent.length === 1 ? "archive" : "archives"}</span>
         <span aria-live="polite">{copied === "share" ? "Share link copied"
           : copied === "donation" ? "Donation address copied"
             : copied === "workspace" ? "Workspace link copied"
-            : copied === "failure" ? "Clipboard unavailable. Select the text to copy it." : "Built by the IQ Labs community"}</span>
+            : copied === "failure" ? "Clipboard unavailable. Select the text to copy it."
+              : download ? `Solana download · ${downloadPercent}%` : "Built by the IQ Labs community"}</span>
         <span title={wallet?.address}><i className={wallet ? "connected" : ""} aria-hidden="true" />
           {wallet ? `Wallet ${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : "Wallet disconnected"}</span>
       </footer>

@@ -64,4 +64,4 @@ pure def lawChangedAssetRequiresNewWrite(reuse: ReuseCheck): bool =
 
 ### Donation is a separate action
 
-About shows the optional public donation address only when one is set for the build. The action copies that address to the clipboard. Code-In publishing uses the regular SDK transaction instructions.
+About shows the optional public donation address only when one is set for the build. The action copies that address to the clipboard. Clipboard feedback belongs to the current About dialog. If copying fails, the dialog selects the address for manual copying. Code-In publishing uses the regular SDK transaction instructions.

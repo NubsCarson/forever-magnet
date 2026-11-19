@@ -8,6 +8,8 @@
 
 Forever Seed checks the configured database root owner and reads its table fee before showing a quote. It checks both again before constructing the table transaction. The user's wallet pays the table fee, account funding, and network fees. The model observes the configured root, its on-chain owner, the approved quote, and the live fee.
 
+The browser validates the name and collaborator address before quoting the fee. After wallet approval and the final fee check, it saves the pending workspace ID in the current tab before submitting the transaction. The workspace view retains that receipt across reloads or readback failure so the user can check the existing workspace. Transaction submission, confirmation and subsequent reads are independent observations from Surfpool or the configured Solana RPC.
+
 ```quint
 type WorkspaceQuote = { appOwner: int, rootOwner: int, quotedFee: int, liveFee: int, approved: bool }
 pure val approvedWorkspace: WorkspaceQuote =
@@ -57,4 +59,4 @@ pure def lawVerifiedSplitCreditsAppCreator(receipt: FeeReceipt): bool =
 
 ### Anyone can read archive references and the table enforces who can write
 
-The collection stores Code-In inscription signatures and references existing archives. Opening a reference uses the normal archive lookup. The creator and invited editor are the table's writers. The browser exercises public reading, adding an entry, and reopening the same collection.
+The collection stores Code-In inscription signatures and references existing archives. Opening a reference uses the normal archive lookup. The creator and invited editor are the table's writers. The browser shows the selected archive by name, checks the latest links immediately before requesting a write, and offers a workspace refresh if confirmation is uncertain. The browser exercises public reading, adding an entry, and reopening the same collection.

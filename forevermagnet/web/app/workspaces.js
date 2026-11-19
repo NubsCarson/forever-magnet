@@ -65,7 +65,26 @@ async function currentQuote(connection, accounts, signal) {
   };
 }
 
-export async function quoteWorkspace(signal) {
+async function workspaceDraft({ name, editor }) {
+  const title = name.trim();
+  if (!title || new TextEncoder().encode(title).length > 64 || /[\x00-\x1f\x7f]/.test(title)) {
+    throw new Error("Enter a workspace name between 1 and 64 UTF-8 bytes.");
+  }
+  const address = editor?.trim();
+  if (!address) return { title, invited: null };
+  if (address.length < 32 || address.length > 44) throw new Error("Enter a valid collaborator wallet address.");
+  const { PublicKey } = await import("@solana/web3.js");
+  let invited;
+  try { invited = new PublicKey(address); }
+  catch { throw new Error("Enter a valid collaborator wallet address."); }
+  if (invited.equals(PublicKey.default) || invited.toBase58() !== address) {
+    throw new Error("Enter a valid collaborator wallet address.");
+  }
+  return { title, invited };
+}
+
+export async function quoteWorkspace(draft, signal) {
+  await workspaceDraft(draft);
   const [connection, accounts] = await Promise.all([connectIqRpc(signal), workspaceAccounts()]);
   return currentQuote(connection, accounts, signal);
 }
@@ -121,28 +140,16 @@ export async function loadWorkspaceRows(seed, cursor, signal) {
   return archiveRows(accounts.table.toBase58(), cursor, signal);
 }
 
-export async function createWorkspace({ name, editor, quote }, wallet, signal) {
-  const title = name.trim();
-  if (!title || new TextEncoder().encode(title).length > 64 || /[\x00-\x1f\x7f]/.test(title)) {
-    throw new Error("Enter a workspace name between 1 and 64 UTF-8 bytes.");
-  }
+export async function createWorkspace({ name, editor, quote, onSubmission }, wallet, signal) {
+  const { title, invited } = await workspaceDraft({ name, editor });
   const seed = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
-  const [{ connection, signer }, accounts, { PublicKey }, { createTable }] = await Promise.all([
+  const [{ connection, signer }, accounts, { createTable }] = await Promise.all([
     connectSdk(wallet, signal),
     workspaceAccounts(seed),
-    import("@solana/web3.js"),
     import("@iqlabs-official/solana-sdk/writer"),
   ]);
   const writers = [signer.publicKey];
-  if (editor?.trim()) {
-    let invited;
-    try { invited = new PublicKey(editor.trim()); }
-    catch { throw new Error("Enter a valid editor wallet address."); }
-    if (invited.equals(PublicKey.default) || invited.toBase58() !== editor.trim()) {
-      throw new Error("Enter a valid editor wallet address.");
-    }
-    if (!invited.equals(signer.publicKey)) writers.push(invited);
-  }
+  if (invited && !invited.equals(signer.publicKey)) writers.push(invited);
   if (!quote || quote.owner !== accounts.owner.toBase58() || !Number.isSafeInteger(quote.feeLamports)) {
     throw new Error("Get a current table fee quote before creating the workspace.");
   }
@@ -169,6 +176,7 @@ export async function createWorkspace({ name, editor, quote }, wallet, signal) {
       await verifyFee();
       const signed = await signer.signTransaction(transaction);
       await verifyFee();
+      if (!mayBeSubmitted) onSubmission({ seed, address, pending: true });
       mayBeSubmitted = true;
       return signed;
     },
@@ -179,11 +187,7 @@ export async function createWorkspace({ name, editor, quote }, wallet, signal) {
     return { seed, address, signature };
   } catch (failure) {
     if (!mayBeSubmitted) throw failure;
-    const error = new Error("Workspace creation could not be confirmed. Check its link before trying again.",
-      { cause: failure });
-    error.workspaceSeed = seed;
-    error.workspaceAddress = address;
-    throw error;
+    throw new Error("Workspace creation could not be confirmed. Check its link before trying again.", { cause: failure });
   }
 }
 
@@ -199,5 +203,26 @@ export async function addWorkspaceArchive(seed, archiveSignature, wallet, signal
     throw new Error("This wallet is not an editor of the workspace.");
   }
   await loadChainArchive(archiveSignature, signal);
-  return writeRow(connection, signer, WORKSPACE_ROOT, seed, JSON.stringify({ signature: archiveSignature }));
+  const address = accounts.table.toBase58();
+  const linked = async () => (await archiveRows(address, null, signal)).archives
+    .some(({ signature }) => signature === archiveSignature);
+  if (await linked()) return false;
+  let mayBeSubmitted = false;
+  const checkedSigner = {
+    ...signer,
+    async signTransaction(transaction) {
+      const signed = await signer.signTransaction(transaction);
+      signal.throwIfAborted();
+      mayBeSubmitted = true;
+      return signed;
+    },
+  };
+  try {
+    await writeRow(connection, checkedSigner, WORKSPACE_ROOT, seed, JSON.stringify({ signature: archiveSignature }));
+    return true;
+  } catch (failure) {
+    if (!mayBeSubmitted) throw failure;
+    if (await linked().catch(() => false)) return true;
+    throw new Error("The archive link could not be confirmed. Refresh the workspace before retrying.", { cause: failure });
+  }
 }

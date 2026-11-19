@@ -1,7 +1,54 @@
+import { Buffer } from "buffer";
+
 export const API = (import.meta.env?.VITE_FM_API_URL || "").replace(/\/+$/, "");
+export const RPC_URL = import.meta.env?.VITE_FM_RPC_URL || "";
+export const RPC_WS_URL = import.meta.env?.VITE_FM_RPC_WS_URL || "";
+export const GENESIS_HASH = (import.meta.env?.VITE_FM_GENESIS_HASH || "").trim();
+const HISTORY_RPC_URL = (import.meta.env?.VITE_FM_HISTORY_RPC_URL || "").trim();
+
+export function isLoopback(host) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(host);
+}
+
+function checkedEndpoint(value, websocket = false) {
+  let endpoint;
+  try { endpoint = new URL(value); }
+  catch { throw new Error("A valid Solana RPC endpoint is required."); }
+  const secure = websocket ? "wss:" : "https:";
+  const local = websocket ? "ws:" : "http:";
+  if (endpoint.protocol !== secure && !(isLoopback(endpoint.hostname) && endpoint.protocol === local)) {
+    throw new Error("The Solana RPC must use HTTPS, with WSS for a configured WebSocket.");
+  }
+  return endpoint.href;
+}
+
+export async function connectArchiveRpc(signal, endpoint = RPC_URL) {
+  const rpc = checkedEndpoint(endpoint);
+  const wsEndpoint = endpoint === RPC_URL && RPC_WS_URL ? checkedEndpoint(RPC_WS_URL, true) : undefined;
+  // The Code-In SDK uses Buffer in code shared with its Node build.
+  globalThis.Buffer ??= Buffer;
+  const { Connection } = await import("@solana/web3.js");
+  signal.throwIfAborted();
+  return new Connection(rpc, {
+    commitment: "confirmed", wsEndpoint,
+    fetch: (url, options) => fetch(url, {
+      ...options, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+    }),
+  });
+}
+
+export async function connectHistoryRpc(primary, signal) {
+  if (!HISTORY_RPC_URL || checkedEndpoint(HISTORY_RPC_URL) === primary.rpcEndpoint) return null;
+  const history = await connectArchiveRpc(signal, HISTORY_RPC_URL);
+  const [expected, observed] = await Promise.all([GENESIS_HASH || primary.getGenesisHash(), history.getGenesisHash()]);
+  signal.throwIfAborted();
+  if (expected !== observed) throw new Error("The archive RPC is on a different Solana network.");
+  return history;
+}
 
 export function validSignature(value) {
-  return typeof value === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(value);
+  return typeof value === "string" && value.length >= 64 && value.length <= 88
+    && !/[^1-9A-HJ-NP-Za-km-z]/.test(value);
 }
 
 function webUrl(value) {
@@ -57,7 +104,8 @@ export function parseArchiveInput(value) {
     }
   }
 
-  const url = webUrl(input);
+  const relative = /^(?:\?(?=.)|\/(?!\/))/.test(input) && !/[\\\x00-\x1f\x7f]/.test(input);
+  const url = relative ? new URL(input, "https://forever-seed.invalid/") : webUrl(input);
   if (url) {
     const route = url.pathname.match(/^\/api\/seed\/([^/]+)(?:\/(?:torrent|file(?:\/.*)?))?\/?$/);
     const id = route?.[1] ?? url.pathname.match(/^\/announce\/([^/]+)\/?$/)?.[1];

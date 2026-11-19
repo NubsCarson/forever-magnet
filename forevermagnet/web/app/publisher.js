@@ -2,21 +2,16 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { API } from "./gateway.js";
-import { matchTorrent } from "./metainfo.js";
+import { openCodeInReader } from "./chain-archive.js";
+import { API, connectArchiveRpc, GENESIS_HASH, isLoopback, RPC_WS_URL } from "./gateway.js";
+import { BLOCK_SIZE, directInfoHash, matchTorrent, safeName } from "./metainfo.js";
+
+export { RPC_URL } from "./gateway.js";
+export { BLOCK_SIZE } from "./metainfo.js";
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
-export const RPC_URL = import.meta.env?.VITE_FM_RPC_URL || "";
-const RPC_WS_URL = import.meta.env?.VITE_FM_RPC_WS_URL || "";
-export const BLOCK_SIZE = 256 * 1024;
 const PACK_HEADER_SIZE = 12;
 const FRAME_HEADER_SIZE = 5;
-
-export function safeName(value) {
-  return Array.from(value).slice(0, 120)
-    .map((character) => /[\p{Alphabetic}\p{Number} ._-]/u.test(character) ? character : "_")
-    .join("").replace(/^[ .]+|[ .]+$/g, "") || "file";
-}
 
 export function safeMime(value) {
   return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(value)
@@ -45,16 +40,6 @@ function packFile(file, onProgress, signal) {
     worker.onmessageerror = () => finish(new Error("Could not read the browser compressor response."));
     worker.postMessage(file);
   });
-}
-
-export function directInfoHash(name, bytes, blocks) {
-  const pieceHashes = Buffer.concat(blocks.map((block) => Buffer.from(block.sha1, "hex")));
-  const info = Buffer.concat([
-    Buffer.from(`d6:lengthi${bytes}e4:name${Buffer.byteLength(name)}:${name}12:piece lengthi${BLOCK_SIZE}e6:pieces${pieceHashes.length}:`),
-    pieceHashes,
-    Buffer.from("e"),
-  ]);
-  return bytesToHex(sha1(info));
 }
 
 export async function prepareArchive(file, signal, onProgress, metainfo) {
@@ -109,22 +94,6 @@ export async function prepareArchive(file, signal, onProgress, metainfo) {
   };
 }
 
-function isLoopback(host) {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(host);
-}
-
-function checkedEndpoint(value, websocket = false) {
-  let endpoint;
-  try { endpoint = new URL(value); }
-  catch { throw new Error("A valid Solana RPC endpoint is required."); }
-  const secure = websocket ? "wss:" : "https:";
-  const local = websocket ? "ws:" : "http:";
-  if (endpoint.protocol !== secure && !(isLoopback(endpoint.hostname) && endpoint.protocol === local)) {
-    throw new Error("The Solana RPC must use HTTPS, with WSS for a configured WebSocket.");
-  }
-  return endpoint.href;
-}
-
 export async function connectWallet() {
   const provider = window.phantom?.solana ?? window.solana;
   if (!provider?.connect || !provider.signTransaction) {
@@ -136,24 +105,18 @@ export async function connectWallet() {
   return { provider, address };
 }
 
-export async function connectArchiveRpc(signal) {
-  const rpc = checkedEndpoint(RPC_URL);
-  const wsEndpoint = RPC_WS_URL ? checkedEndpoint(RPC_WS_URL, true) : undefined;
-  // The Code-In SDK uses Buffer in code shared with its Node build.
-  globalThis.Buffer ??= Buffer;
-  const { Connection } = await import("@solana/web3.js");
-  signal.throwIfAborted();
-  return new Connection(rpc, {
-    commitment: "confirmed", wsEndpoint,
-    fetch: (url, options) => fetch(url, { ...options, signal }),
-  });
-}
-
 export async function connectIqRpc(signal) {
   const [connection, { setRpcUrl }] = await Promise.all([
     connectArchiveRpc(signal), import("@iqlabs-official/solana-sdk"),
   ]);
   setRpcUrl(connection.rpcEndpoint);
+  if (GENESIS_HASH) {
+    if (await connection.getGenesisHash() !== GENESIS_HASH) {
+      throw new Error("The configured Solana RPC returned the wrong genesis hash.");
+    }
+    signal.throwIfAborted();
+    return connection;
+  }
   const gateway = new URL(API + "/api/config", window.location.href);
   const [response, genesisHash] = await Promise.all([
     fetch(gateway, { cache: "no-store", redirect: "error", signal }),
@@ -200,23 +163,23 @@ export async function connectSdk(wallet, signal) {
 }
 
 export async function publishArchive(plan, wallet, receipts, signal, onProgress) {
-  const [{ connection, signer }, { codeIn }, { readCodeIn }] = await Promise.all([
+  const [{ connection, signer }, { codeIn }] = await Promise.all([
     connectSdk(wallet, signal),
     import("@iqlabs-official/solana-sdk/writer"),
-    import("@iqlabs-official/solana-sdk/reader"),
   ]);
+  const reader = await openCodeInReader(connection, signal);
   const total = plan.blocks.length + 1;
   async function inscribe(bytes, index, filename) {
     signal.throwIfAborted();
-    const encoded = Buffer.from(bytes).toString("base64");
+    const original = Buffer.from(bytes);
     if (!receipts[index]) {
       receipts[index] = await codeIn(
-        { connection, signer }, encoded, filename, 0, "text/plain",
+        { connection, signer }, original.toString("base64"), filename, 0, "text/plain",
         (percent) => onProgress({ done: index, total, percent }),
       );
     }
     signal.throwIfAborted();
-    if ((await readCodeIn(receipts[index])).data !== encoded) {
+    if (!(await reader.read(receipts[index])).equals(original)) {
       throw new Error("A Code-In object could not be verified against the local bytes.");
     }
     onProgress({ done: index + 1, total, percent: 0 });

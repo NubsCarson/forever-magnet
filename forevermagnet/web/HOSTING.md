@@ -12,7 +12,24 @@ VITE_FM_RPC_WS_URL=ws://127.0.0.1:19110 npm run build
 node scripts/publish-local-site.mjs --plan
 ```
 
-**Download from Solana** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The frontend uses same-origin IQ Gateway for app configuration and workspace listings by default. Set `VITE_FM_API_URL` at build time if that gateway lives on another origin. These build settings are visible to every browser.
+**Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The frontend uses same-origin IQ Gateway for app configuration and workspace listings by default. Set `VITE_FM_API_URL` at build time if that gateway lives on another origin. These build settings are visible to every browser.
+
+## Direct RPC configuration
+
+Serve the static export from any HTTPS origin with these build settings.
+
+| Setting | Purpose |
+| --- | --- |
+| `VITE_FM_RPC_URL` | Browser-accessible live Solana JSON-RPC for reads and wallet transactions |
+| `VITE_FM_RPC_WS_URL` | Optional browser-accessible WebSocket for transaction confirmation |
+| `VITE_FM_GENESIS_HASH` | Expected genesis hash of the selected network. When set, the writer checks the RPC directly and does not need IQ Gateway's `/api/config`. |
+| `VITE_FM_HISTORY_RPC_URL` | Optional archival JSON-RPC for missing Code-In transactions. The browser checks its genesis hash before sending it a transaction lookup. |
+
+An archive RPC fallback handles `getTransaction` only. Recovery of an older Code-In session still needs account state and indexed signature history from the live endpoint. Old Faithful can serve history through its JSON-RPC server. Configure its epoch coverage and `getGenesisHash`, using its upstream proxy if necessary. The public CAR file host serves archival data rather than JSON-RPC. See [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server).
+
+For a managed Triton endpoint, allow the exact frontend origin and use browser access without a backend token. Treat all `VITE_` values as public. Test actual `getTransaction` calls from the app origin and at the oldest slot your releases need. Solana's anonymous shared endpoint is rate-limited. See [Triton authentication](https://docs.triton.one/security/authentication#allowed-origins-frontend) and [Solana RPC selection](https://solana.com/docs/rpc/providers).
+
+This mode covers publishing and downloading individual archives. Shared workspace row listings still use IQ Gateway. If you serve the HTML and assets from an IQ site inscription, a site host is also needed to deliver the initial web page. Surfpool signatures exist only on the local simulated ledger.
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
 

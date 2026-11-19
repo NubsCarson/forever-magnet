@@ -2,9 +2,8 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { validSignature } from "./gateway.js";
-import { readMetainfo } from "./metainfo.js";
-import { BLOCK_SIZE, connectArchiveRpc, directInfoHash, safeName } from "./publisher.js";
+import { connectArchiveRpc, connectHistoryRpc, validSignature } from "./gateway.js";
+import { BLOCK_SIZE, directInfoHash, readMetainfo, safeName, torrentLayout } from "./metainfo.js";
 
 const OBJECT_LIMIT = 512 * 1024;
 const ENCODED_LIMIT = Math.ceil(OBJECT_LIMIT / 3) * 4;
@@ -25,24 +24,51 @@ function decodeObject(encoded) {
   return bytes;
 }
 
-async function openReader(signal) {
-  const [connection, { BorshAccountsCoder, BorshInstructionCoder, utils }, { IQ_IDL, PROGRAM_ID }, { PublicKey }] =
+export async function openCodeInReader(connection, signal, useHistory = false) {
+  const [{ BorshAccountsCoder, BorshInstructionCoder, utils }, { IQ_IDL, PROGRAM_ID }, { PublicKey }] =
     await Promise.all([
-      connectArchiveRpc(signal), import("@coral-xyz/anchor"),
+      import("@coral-xyz/anchor"),
       import("@iqlabs-official/solana-sdk/contract"), import("@solana/web3.js"),
     ]);
   const instructionCoder = new BorshInstructionCoder(IQ_IDL);
+  const transactionOptions = { maxSupportedTransactionVersion: 1 };
+  let history;
 
   function isSignature(value) {
     return validSignature(value) && utils.bytes.bs58.decode(value).length === 64;
   }
 
   async function transaction(signature) {
+    let tx;
+    let failed;
+    for (const delay of [0, 200, 450]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      signal.throwIfAborted();
+      try {
+        tx = await connection.getTransaction(signature, transactionOptions);
+      } catch (failure) {
+        signal.throwIfAborted();
+        failed = failure;
+        break;
+      }
+      if (tx) break;
+    }
+    if (!tx && useHistory) {
+      const archive = await (history ??= connectHistoryRpc(connection, signal));
+      if (archive) {
+        try {
+          tx = await archive.getTransaction(signature, transactionOptions);
+        } catch (failure) {
+          signal.throwIfAborted();
+          failed = failure;
+        }
+      }
+    }
     signal.throwIfAborted();
-    const tx = await connection.getTransaction(signature, { maxSupportedTransactionVersion: 1 });
-    signal.throwIfAborted();
-    requireValid(tx?.meta?.err === null && tx.transaction.signatures[0] === signature,
-      "The IQ transaction is unavailable or failed on the configured Solana RPC.");
+    if (!tx && failed) throw new Error("Could not read Solana transaction history. Try again.", { cause: failed });
+    requireValid(tx, "The IQ transaction is unavailable on this Solana network.");
+    requireValid(tx.meta?.err === null && tx.transaction.signatures[0] === signature,
+      "The IQ transaction failed on Solana or returned an unexpected signature.");
     return tx;
   }
 
@@ -134,7 +160,9 @@ async function openReader(signal) {
       const finalize = instructions(await transaction(signature), (name) => FINALIZE.has(name))[0];
       requireValid(finalize?.writer, "The transaction is missing a signed IQ Code-In inscription.");
       const { on_chain_path: path, metadata } = finalize.data;
-      const meta = JSON.parse(metadata);
+      let meta;
+      try { meta = JSON.parse(metadata); }
+      catch { throw new Error("This Code-In inscription has invalid metadata."); }
       if (path === "") return decodeObject(meta?.data);
       const count = meta?.total_chunks;
       requireValid(Number.isInteger(count) && count >= 1 && count <= MAX_CHUNKS, "Invalid IQ chunk count.");
@@ -150,7 +178,9 @@ function isHex(value, length) {
 }
 
 function parseManifest(bytes, isSignature) {
-  const manifest = JSON.parse(utf8.decode(bytes));
+  let manifest;
+  try { manifest = JSON.parse(utf8.decode(bytes)); }
+  catch { throw new Error("This inscription does not contain a Forever Seed archive manifest."); }
   requireValid(manifest && typeof manifest.name === "string" && manifest.name === safeName(manifest.name)
     && Number.isSafeInteger(manifest.bytes) && manifest.bytes > 0
     && typeof manifest.mime === "string" && /^[\x20-\x7e]+\/[\x20-\x7e]+$/.test(manifest.mime)
@@ -214,51 +244,9 @@ async function readBlock(reader, decoder, archive, index) {
   return bytes;
 }
 
-function fileName(value) {
-  requireValid(Buffer.isBuffer(value), "The archive contains an invalid file path.");
-  const name = utf8.decode(value);
-  requireValid(name && !/[\\/:\x00-\x1f\x7f]/.test(name) && name !== "." && name !== "..",
-    "The archive contains an invalid file path.");
-  return name;
-}
-
-function supportedAttributes(attr) {
-  return attr === undefined || (Buffer.isBuffer(attr) && !attr.includes(0x6c));
-}
-
-function parseTorrent(infoBytes, payloadBytes) {
-  const { info } = readMetainfo(Buffer.concat([Buffer.from("d4:info"), infoBytes, Buffer.from("e")]));
-  const pieceLength = info["piece length"];
-  requireValid(!Object.hasOwn(info, "meta version") && (info.private === undefined || info.private === 0)
-    && Number.isInteger(pieceLength) && pieceLength >= 1 && pieceLength <= 0xffffffff
-    && Buffer.isBuffer(info.pieces) && info.pieces.length === Math.ceil(payloadBytes / pieceLength) * 20,
-  "Invalid or unsupported archived torrent metadata.");
-  const rootName = fileName(info["name.utf-8"] ?? info.name);
-  const singleFile = !Object.hasOwn(info, "files");
-  const entries = singleFile ? [info] : info.files;
-  requireValid(Array.isArray(entries) && entries.length > 0 && (singleFile || !Object.hasOwn(info, "length")),
-    "The archived torrent has an invalid file list.");
-  let offset = 0;
-  const seen = new Set();
-  const files = entries.map((entry) => {
-    const path = entry?.["path.utf-8"] ?? entry?.path;
-    requireValid(Number.isSafeInteger(entry?.length) && entry.length >= 0 && supportedAttributes(entry.attr)
-      && (singleFile || (Array.isArray(path) && path.length > 0)) && entry.length <= payloadBytes - offset,
-    "The archived torrent contains an invalid file entry.");
-    const name = singleFile ? rootName : path.map(fileName).join("/");
-    requireValid(!seen.has(name), "The archived torrent contains a duplicate file path.");
-    seen.add(name);
-    const file = { name, bytes: entry.length, offset };
-    offset += file.bytes;
-    return file;
-  });
-  requireValid(offset === payloadBytes, "The archived torrent file sizes do not match the payload.");
-  return { files, singleFile, pieceLength, pieceHashes: info.pieces };
-}
-
 export async function loadChainArchive(signature, signal) {
   requireValid(validSignature(signature), "Enter a valid IQ inscription signature.");
-  const reader = await openReader(signal);
+  const reader = await openCodeInReader(await connectArchiveRpc(signal), signal, true);
   const archive = parseManifest(await reader.read(signature), reader.isSignature);
   if (!archive.torrent) {
     return { ...archive, signature, pieces: archive.blocks.length,
@@ -279,7 +267,8 @@ export async function loadChainArchive(signature, signal) {
     const infoHash = bytesToHex(sha1(info));
     requireValid(offset === info.length && infoHash === archive.torrent.info_hash,
       "The original torrent infohash failed verification.");
-    const layout = parseTorrent(info, archive.bytes);
+    const { info: torrentInfo } = readMetainfo(Buffer.concat([Buffer.from("d4:info"), info, Buffer.from("e")]));
+    const layout = torrentLayout(torrentInfo, archive.bytes);
     return { ...archive, ...layout, signature, pieces: archive.blocks.length, info_hash: infoHash };
   } finally {
     decoder.close();
@@ -288,7 +277,7 @@ export async function loadChainArchive(signature, signal) {
 
 export async function downloadChainFile(archive, file, { signal, onProgress }) {
   requireValid(archive.files.includes(file), "Select a file from the open archive.");
-  const reader = await openReader(signal);
+  const reader = await openCodeInReader(await connectArchiveRpc(signal), signal, true);
   const decoder = openDecoder(signal);
   const digest = sha256.create();
   const parts = [];
