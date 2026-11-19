@@ -4,17 +4,46 @@
 
 > As a downloader, I want to open an inscription from a signature or share URL and return to archives I opened on this device.
 
-### The local history lists successful gateway lookups
+### The local history lists successful Solana lookups
 
-The workspace stores up to eight recently resolved archives in this browser. Each row shows the archive name, size, and piece count reported by IQ Gateway. Opening a row resolves its inscription again. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
+The workspace stores up to eight recently resolved archives in this browser. Each row shows the archive name, size, and block count from its Code-In manifest. Opening a row resolves its inscription again. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
 
 ### Pasted torrent links keep the archive verification boundary
 
-The lookup accepts magnets and .torrent URLs. A Forever Seed link resolves through the configured IQ Gateway. A magnet's v1 infohash must match the archive before the app shows it as verified. Other accepted links are offered as explicit external actions, without an automatic fetch or a workspace entry. This behavior is checked through the browser.
+The lookup accepts magnets and .torrent URLs that identify a Forever Seed inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. For links without an inscription, the app asks for a Forever Seed share link. The browser does not fetch URLs embedded in pasted links.
 
 ### The transfer list shows archive state
 
 The list shows local drafts and recent archives. Draft progress comes from preparation or Code-In publishing. Selecting an archive opens its metadata, available files, and sharing links. Archive actions apply to the selected archive.
+
+## Story: Download an archive from Solana
+
+> As a downloader, I want my browser to rebuild the archived file from Code-In so I can save it without a peer, gateway download route, or wallet.
+
+### The browser saves only verified payload bytes
+
+The browser reads the manifest and ordered objects from the configured Solana RPC and decodes storage blocks locally. It checks the length and digests of every block and the SHA-256 of the complete payload before offering a file. When the manifest includes original metadata, the browser checks the infohash, file layout, and torrent piece hashes. The browser offers individual files for multi-file archives. Browser verification supplies the observations for this model.
+
+```quint
+type BrowserRead = { manifestVerified: bool, blocksVerified: bool, payloadVerified: bool, layoutVerified: bool }
+
+pure val verifiedRead: BrowserRead =
+  { manifestVerified: true, blocksVerified: true, payloadVerified: true, layoutVerified: true }
+pure val readValues = Set(
+  verifiedRead,
+  { ...verifiedRead, manifestVerified: false },
+  { ...verifiedRead, blocksVerified: false },
+  { ...verifiedRead, payloadVerified: false },
+  { ...verifiedRead, layoutVerified: false }
+)
+
+pure def downloadAllowed(read: BrowserRead): bool =
+  read.manifestVerified and read.blocksVerified and read.payloadVerified and read.layoutVerified
+
+pure def lawInvalidArchiveCannotDownload(read: BrowserRead): bool =
+  (not(read.manifestVerified) or not(read.blocksVerified) or not(read.payloadVerified) or not(read.layoutVerified))
+  implies not(downloadAllowed(read))
+```
 
 ## Story: Publish from the hosted frontend
 
@@ -22,7 +51,7 @@ The list shows local drafts and recent archives. Draft progress comes from prepa
 
 ### Code-In writes require the connected wallet and the configured network
 
-The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published archive through IQ Gateway before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
+The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published objects and opens the on-chain manifest before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
 
 The browser compares the gateway and publishing RPC genesis hashes before the first wallet signature. A legacy `localnet` gateway without a genesis hash is accepted only when the browser, RPC, gateway, and any configured WebSocket endpoint use loopback.
 
@@ -51,7 +80,7 @@ pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
 
 ### A hosted release loads its assets from its own site inscription
 
-Scripts, stylesheets, and the compression worker and WASM load beneath the site URL. IQ Gateway serves the same site's assets and archive routes. This behavior is exercised in a browser against the actual served export.
+Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. IQ Gateway serves the site's assets. The browser reads archives from the configured Solana RPC.
 
 ## Story: Recover the original torrent
 

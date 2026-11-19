@@ -89,4 +89,25 @@ mod wasm {
         frame[FRAME_HEADER..].copy_from_slice(&payload);
         size
     }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn fm_unpack(
+        codec: u32,
+        input: *const u8,
+        size: usize,
+        output: *mut u8,
+        expected: usize,
+    ) -> usize {
+        // Accept the Code-In object limit for stored bytes, including legacy compressed blocks.
+        if codec > u32::from(BROTLI) || size > 512 * 1024 || expected > BLOCK {
+            return usize::MAX;
+        }
+        // The caller supplies live, disjoint allocations of size and expected bytes.
+        let source = unsafe { std::slice::from_raw_parts(input, size) };
+        let Ok(decoded) = unpack(codec as u8, source.to_vec(), expected) else {
+            return usize::MAX;
+        };
+        unsafe { std::slice::from_raw_parts_mut(output, expected) }.copy_from_slice(&decoded);
+        expected
+    }
 }

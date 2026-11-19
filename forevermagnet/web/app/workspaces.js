@@ -1,5 +1,6 @@
 import { Buffer } from "buffer";
-import { API, loadArchive, validSignature } from "./gateway.js";
+import { loadChainArchive } from "./chain-archive.js";
+import { API, validSignature } from "./gateway.js";
 import { connectIqRpc, connectSdk } from "./publisher.js";
 
 export const WORKSPACE_ROOT = (import.meta.env?.VITE_FM_WORKSPACE_ROOT || "").trim();
@@ -197,7 +198,6 @@ export async function addWorkspaceArchive(seed, archiveSignature, wallet, signal
   if (!meta.writers.includes(signer.publicKey.toBase58())) {
     throw new Error("This wallet is not an editor of the workspace.");
   }
-  // Accept only archives that the gateway can actually open.
-  await loadArchive(archiveSignature, signal);
+  await loadChainArchive(archiveSignature, signal);
   return writeRow(connection, signer, WORKSPACE_ROOT, seed, JSON.stringify({ signature: archiveSignature }));
 }

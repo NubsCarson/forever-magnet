@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.jsx";
 import ClientIcon from "./client-icon.jsx";
 import WorkspacePanel from "./workspace-panel.jsx";
-import { loadArchive, parseArchiveInput, size, validSignature } from "./gateway.js";
+import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
+import { parseArchiveInput, size, validSignature } from "./gateway.js";
 import { connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, RPC_URL } from "./publisher.js";
 
 const HISTORY_KEY = "forever-seed:recent-archives";
@@ -50,6 +51,8 @@ export default function Home() {
   const [signature, setSignature] = useState("");
   const [lookup, setLookup] = useState({ busy: false, error: "" });
   const [asset, setAsset] = useState(null);
+  const [download, setDownload] = useState(null);
+  const [downloadError, setDownloadError] = useState("");
   const [recent, setRecent] = useState(recentArchives);
   const [copied, setCopied] = useState("");
   const [drag, setDrag] = useState(false);
@@ -62,7 +65,8 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState(null);
   const [detailHeight, setDetailHeight] = useState(null);
-  const busy = stage?.phase === "preparing" || stage?.phase === "publishing";
+  const writing = stage?.phase === "preparing" || stage?.phase === "publishing";
+  const busy = writing || Boolean(download);
 
   useEffect(() => {
     try { localStorage.setItem(HISTORY_KEY, JSON.stringify(recent)); }
@@ -75,6 +79,7 @@ export default function Home() {
     url.searchParams.set("id", id);
     window.history.replaceState(window.history.state, "", url);
     setAsset(archive);
+    setDownloadError("");
     setSignature(id);
     setPane("archive");
     setTab("General");
@@ -165,10 +170,10 @@ export default function Home() {
       control.signal.throwIfAborted();
       pendingLookup.current?.abort();
       setLookup({ busy: false, error: "" });
-      const archive = await loadArchive(id, control.signal);
+      const archive = await loadChainArchive(id, control.signal);
       control.signal.throwIfAborted();
       if (archive.sha256 !== plan.sha256 || archive.bytes !== plan.bytes || archive.info_hash !== plan.infoHash) {
-        throw new Error("The gateway returned bytes or a torrent hash that differ from the prepared archive.");
+        throw new Error("The on-chain archive manifest differs from the prepared archive.");
       }
       showArchive(archive);
       setStage({ phase: "ready" });
@@ -191,21 +196,17 @@ export default function Home() {
     setPane("lookup");
     setLookup({ busy: true, error: "" });
     setCopied("");
-    let parsed;
     try {
-      parsed = parseArchiveInput(value);
-      if (parsed.kind === "external") {
-        setLookup({ busy: false, error: "", external: parsed });
-        return;
-      }
-      const archive = await loadArchive(parsed.id, control.signal);
+      const parsed = parseArchiveInput(value);
+      if (parsed.kind === "external") throw new Error("This link has no Forever Seed inscription. Ask the uploader for its share link.");
+      const archive = await loadChainArchive(parsed.id, control.signal);
       if (parsed.expectedHash && archive.info_hash !== parsed.expectedHash) {
         throw new Error("The magnet does not match the verified archive’s infohash.");
       }
       if (!control.signal.aborted) showArchive(archive);
     } catch (failure) {
       if (!control.signal.aborted) {
-        setLookup({ busy: false, error: failure.message, external: parsed?.external });
+        setLookup({ busy: false, error: failure.message });
       }
     } finally {
       if (pendingLookup.current === control) pendingLookup.current = null;
@@ -220,6 +221,37 @@ export default function Home() {
       active.current?.abort();
     };
   }, [openArchive]);
+
+  async function downloadFromSolana(entry) {
+    if (!asset || active.current) return;
+    if (!entry) {
+      setTab("Content");
+      return;
+    }
+    const control = new AbortController();
+    active.current = control;
+    setDownloadError("");
+    setDownload({ done: 0, total: asset.pieces });
+    try {
+      const blob = await downloadChainFile(asset, entry, { signal: control.signal, onProgress: setDownload });
+      control.signal.throwIfAborted();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = entry.name.split("/").at(-1);
+      document.body.append(link);
+      try { link.click(); }
+      finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      }
+    } catch (failure) {
+      if (!control.signal.aborted) setDownloadError(failure.message);
+    } finally {
+      active.current = null;
+      setDownload(null);
+    }
+  }
 
   async function copy(value, kind) {
     try {
@@ -248,7 +280,7 @@ export default function Home() {
   const counts = { all: recent.length + Number(hasDraft), drafts: Number(hasDraft), archives: recent.length };
   const draftStatus = stage?.phase === "preparing" ? "Preparing" : stage?.phase === "publishing" ? "Publishing"
     : stage?.phase === "prepared" ? "Prepared" : "Draft";
-  const draftPercent = busy ? Math.min(100, Math.max(0, percent ?? 0)) : plan ? 100 : 0;
+  const draftPercent = writing ? Math.min(100, Math.max(0, percent ?? 0)) : plan ? 100 : 0;
 
   function sortColumn(key) {
     setSort((current) => ({ key, descending: current?.key === key ? !current.descending : false }));
@@ -260,10 +292,9 @@ export default function Home() {
   }
 
   function inspectDraft() {
-    if (!busy) {
-      pendingLookup.current?.abort();
-      setLookup({ busy: false, error: "" });
-    }
+    if (busy) return;
+    pendingLookup.current?.abort();
+    setLookup({ busy: false, error: "" });
     setPane("draft");
   }
 
@@ -274,6 +305,7 @@ export default function Home() {
   return (
     <div className="client-window">
       <SiteHeader archive={activeArchive} busy={busy} copied={copied} addFile={addFile} copy={copy}
+        downloadArchive={() => void downloadFromSolana(asset.singleFile ? asset.files[0] : null)}
         openInscription={() => { setPane("lookup"); setCopied(""); }}
         openWorkspaces={() => {
           pendingLookup.current?.abort();
@@ -317,7 +349,7 @@ export default function Home() {
                 <thead><tr>
                   {[
                     { key: "name", label: "Name" }, { key: "bytes", label: "Size" },
-                    { label: "Progress" }, { label: "Status" }, { key: "pieces", label: "Pieces" },
+                    { label: "Progress" }, { label: "Status" }, { key: "pieces", label: "Blocks" },
                   ].map(({ key, label }) => (
                     <th key={label} scope="col" aria-sort={key && sort?.key === key
                       ? sort.descending ? "descending" : "ascending" : undefined}>
@@ -427,7 +459,7 @@ export default function Home() {
                   </dl>
                   <p className="muted">Your wallet approves the Code-In transactions and pays the fees.</p>
                 </div>}
-                {busy && <div className="progress-status" role="status">
+                {writing && <div className="progress-status" role="status">
                   <span>{stage.phase === "publishing" ? `Writing on IQ · ${stage.done}/${stage.total} verified` : "Preparing in this browser"}</span>
                   <Meter value={draftPercent} label="Preparation or publication progress" />
                 </div>}
@@ -445,50 +477,50 @@ export default function Home() {
                 event.preventDefault();
                 void openArchive(signature);
               }}>
-                <h2>Open an archive or torrent</h2>
-                <label htmlFor="signature">Archive or torrent link</label>
+                <h2>Open an on-chain archive</h2>
+                <label htmlFor="signature">Archive link or inscription signature</label>
                 <div className="open-row">
                   <input id="signature" value={signature} onChange={(event) => {
                     pendingLookup.current?.abort();
                     setSignature(event.target.value);
                     setLookup({ busy: false, error: "" });
                   }}
-                    placeholder="Signature, share URL, magnet, or .torrent URL" spellCheck={false} autoFocus />
+                    placeholder="Signature, share link, or Forever Seed torrent link" spellCheck={false} autoFocus />
                   <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
                 </div>
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
-                {lookup.external && <p className="link-actions">
-                  <a href={lookup.external.href} target={lookup.external.href.startsWith("magnet:") ? undefined : "_blank"}
-                    rel="noreferrer">{lookup.external.label}</a>
-                </p>}
               </form>}
               {activeArchive && <div className="archive-details">
                 <div className="archive-heading">
                   <ClientIcon name="archive" size={24} />
                   <div><h2>Ready to share</h2><p>{asset.name}</p></div>
                 </div>
+                {download && <div className="progress-status" role="status">
+                  <span>Verifying Solana blocks · {download.done}/{download.total}</span>
+                  <Meter value={Math.round(download.done * 100 / download.total)} label="Download verification progress" />
+                </div>}
+                {downloadError && <p className="error" role="alert">{downloadError}</p>}
                 {tab === "General" && <dl className="properties">
                   <dt>Size</dt><dd>{size(asset.bytes)}</dd>
-                  <dt>Pieces</dt><dd>{asset.pieces}</dd>
+                  <dt>Storage blocks</dt><dd>{asset.pieces}</dd>
+                  <dt>Source</dt><dd>Solana Code-In</dd>
                   {asset.mime && <><dt>Content type</dt><dd>{asset.mime}</dd></>}
                   <dt>Infohash</dt><dd className="digest">{asset.info_hash}</dd>
                   <dt>Inscription</dt><dd className="digest">{asset.signature}</dd>
                 </dl>}
-                {tab === "Content" && (asset.files.length ? <table className="content-table">
+                {tab === "Content" && <table className="content-table">
                   <thead><tr><th scope="col">File</th><th scope="col">Size</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
-                  <tbody>{asset.files.map((entry) => <tr key={entry.url}>
-                    <th scope="row">{entry.name}</th><td>{size(entry.bytes)}</td><td><a href={entry.url}>Download file</a></td>
+                  <tbody>{asset.files.map((entry) => <tr key={entry.name}>
+                    <th scope="row">{entry.name}</th><td>{size(entry.bytes)}</td><td>
+                      <button type="button" disabled={busy} onClick={() => void downloadFromSolana(entry)}>Download</button>
+                    </td>
                   </tr>)}</tbody>
-                </table> : <p className="muted">Open the magnet or save the .torrent to view its files in a BitTorrent client.</p>)}
+                </table>}
                 {tab === "Links" && <div className="link-pane">
-                  <label htmlFor="magnet">Magnet link</label>
-                  <input id="magnet" value={asset.magnet} readOnly onFocus={(event) => event.target.select()} />
-                  <div className="link-actions">
-                    <a href={asset.magnet}>Open magnet</a><a href={asset.torrent}>Download .torrent</a>
-                    {asset.file && <a href={asset.file}>Download file</a>}
-                  </div>
+                  <label htmlFor="archive-link">Archive share link</label>
+                  <input id="archive-link" value={window.location.href} readOnly onFocus={(event) => event.target.select()} />
                 </div>}
               </div>}
             </div>
@@ -497,7 +529,7 @@ export default function Home() {
       </main>
       <footer className="statusbar">
         <span>{Number(hasDraft)} draft · {recent.length} {recent.length === 1 ? "archive" : "archives"}</span>
-        <span aria-live="polite">{copied === "magnet" ? "Magnet copied" : copied === "share" ? "Share link copied"
+        <span aria-live="polite">{copied === "share" ? "Share link copied"
           : copied === "donation" ? "Donation address copied"
             : copied === "workspace" ? "Workspace link copied"
             : copied === "failure" ? "Clipboard unavailable. Select the text to copy it." : "Built by the IQ Labs community"}</span>

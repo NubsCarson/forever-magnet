@@ -2,7 +2,7 @@
 
 ## Rehearse on Surfpool
 
-Use the [static frontend build and site verifier](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Verify every served asset against the export. Reopen a published archive without a wallet, approve a new archive with a disposable browser wallet, and compare the torrent infohash and every payload byte obtained from IQ Gateway.
+Use the [static frontend build and site verifier](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Verify every served asset against the export. Approve a new archive with a disposable browser wallet. Reopen it in a browser without a wallet, block the gateway archive routes, and compare the download from Solana with the original payload.
 
 Run the Rust gateway tests, the demo smoke checks, the IQ Gateway tests, and the Vibestack checks for the [application](spec/index.md), the [demo](demo/surfpool/spec/index.md), and the IQ Gateway checkout. Review the spec changes before accepting them. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
 

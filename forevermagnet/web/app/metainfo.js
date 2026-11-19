@@ -6,7 +6,7 @@ const MAX_METAINFO_BYTES = 4 * 1024 * 1024;
 const READ_SIZE = 256 * 1024;
 
 // Keep the actual bencoded info dictionary. Re-encoding it would change some infohashes.
-function readMetainfo(bytes) {
+export function readMetainfo(bytes) {
   let cursor = 0;
   let infoBytes;
 

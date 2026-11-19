@@ -1,6 +1,6 @@
 # Forever Seed
 
-Publish files and existing public BitTorrent v1 torrents as Solana IQ-backed seeds. Direct uploads use lossless WebAssembly compression in the browser. Before publication, the app estimates the SOL cost. A BitTorrent peer can serve the original bytes from the archive.
+Publish files to Solana through IQLabs Code-In. The browser compresses uploads with WebAssembly and reconstructs downloads from Solana transaction history. A share link lets anyone with access to the same ledger download and verify the original bytes without a wallet.
 
 [Browser build and local hosting](forevermagnet/web/HOSTING.md) · [Surfpool probe demo](demo/surfpool/README.md) · [Product spec](spec/index.md) · [Release checks](RELEASING.md) · [Archive format and Rust reference](forevermagnet/README.md)
 

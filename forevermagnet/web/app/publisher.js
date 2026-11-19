@@ -8,17 +8,17 @@ import { matchTorrent } from "./metainfo.js";
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const RPC_URL = import.meta.env?.VITE_FM_RPC_URL || "";
 const RPC_WS_URL = import.meta.env?.VITE_FM_RPC_WS_URL || "";
-const BLOCK_SIZE = 256 * 1024;
+export const BLOCK_SIZE = 256 * 1024;
 const PACK_HEADER_SIZE = 12;
 const FRAME_HEADER_SIZE = 5;
 
-function safeName(value) {
+export function safeName(value) {
   return Array.from(value).slice(0, 120)
-    .map((character) => /[\p{L}\p{N} ._-]/u.test(character) ? character : "_")
+    .map((character) => /[\p{Alphabetic}\p{Number} ._-]/u.test(character) ? character : "_")
     .join("").replace(/^[ .]+|[ .]+$/g, "") || "file";
 }
 
-function safeMime(value) {
+export function safeMime(value) {
   return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(value)
     ? value
     : "application/octet-stream";
@@ -47,7 +47,7 @@ function packFile(file, onProgress, signal) {
   });
 }
 
-function directInfoHash(name, bytes, blocks) {
+export function directInfoHash(name, bytes, blocks) {
   const pieceHashes = Buffer.concat(blocks.map((block) => Buffer.from(block.sha1, "hex")));
   const info = Buffer.concat([
     Buffer.from(`d6:lengthi${bytes}e4:name${Buffer.byteLength(name)}:${name}12:piece lengthi${BLOCK_SIZE}e6:pieces${pieceHashes.length}:`),
@@ -116,7 +116,7 @@ function isLoopback(host) {
 function checkedEndpoint(value, websocket = false) {
   let endpoint;
   try { endpoint = new URL(value); }
-  catch { throw new Error("A valid Solana RPC URL is required to publish."); }
+  catch { throw new Error("A valid Solana RPC endpoint is required."); }
   const secure = websocket ? "wss:" : "https:";
   const local = websocket ? "ws:" : "http:";
   if (endpoint.protocol !== secure && !(isLoopback(endpoint.hostname) && endpoint.protocol === local)) {
@@ -136,16 +136,24 @@ export async function connectWallet() {
   return { provider, address };
 }
 
-export async function connectIqRpc(signal) {
+export async function connectArchiveRpc(signal) {
   const rpc = checkedEndpoint(RPC_URL);
   const wsEndpoint = RPC_WS_URL ? checkedEndpoint(RPC_WS_URL, true) : undefined;
   // The Code-In SDK uses Buffer in code shared with its Node build.
   globalThis.Buffer ??= Buffer;
-  const [{ Connection }, { setRpcUrl }] = await Promise.all([
-    import("@solana/web3.js"),
-    import("@iqlabs-official/solana-sdk"),
+  const { Connection } = await import("@solana/web3.js");
+  signal.throwIfAborted();
+  return new Connection(rpc, {
+    commitment: "confirmed", wsEndpoint,
+    fetch: (url, options) => fetch(url, { ...options, signal }),
+  });
+}
+
+export async function connectIqRpc(signal) {
+  const [connection, { setRpcUrl }] = await Promise.all([
+    connectArchiveRpc(signal), import("@iqlabs-official/solana-sdk"),
   ]);
-  const connection = new Connection(rpc, { commitment: "confirmed", wsEndpoint });
+  setRpcUrl(connection.rpcEndpoint);
   const gateway = new URL(API + "/api/config", window.location.href);
   const [response, genesisHash] = await Promise.all([
     fetch(gateway, { cache: "no-store", redirect: "error", signal }),
@@ -156,12 +164,11 @@ export async function connectIqRpc(signal) {
   const config = await response.json();
   // Older Surfpool gateways identify localnet but do not expose a genesis hash.
   const legacyLocal = config?.genesisHash === undefined && config?.cluster === "localnet"
-    && [window.location.hostname, gateway.hostname, new URL(rpc).hostname].every(isLoopback)
-    && (!wsEndpoint || isLoopback(new URL(wsEndpoint).hostname));
+    && [window.location.hostname, gateway.hostname, new URL(connection.rpcEndpoint).hostname].every(isLoopback)
+    && (!RPC_WS_URL || isLoopback(new URL(RPC_WS_URL).hostname));
   if (!legacyLocal && config?.genesisHash !== genesisHash) {
     throw new Error("The Solana RPC and IQ Gateway must use the same network.");
   }
-  setRpcUrl(rpc);
   return connection;
 }
 

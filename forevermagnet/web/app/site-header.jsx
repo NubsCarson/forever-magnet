@@ -3,7 +3,7 @@ import ClientIcon from "./client-icon.jsx";
 
 const donationAddress = (import.meta.env.VITE_FM_DONATION_ADDRESS || "").trim();
 
-export default function SiteHeader({ archive, busy, copied, addFile, openInscription, openWorkspaces, copy }) {
+export default function SiteHeader({ archive, busy, copied, addFile, openInscription, openWorkspaces, downloadArchive, copy }) {
   const about = useRef(null);
   return (
     <header className="client-header">
@@ -11,7 +11,7 @@ export default function SiteHeader({ archive, busy, copied, addFile, openInscrip
         <a className="brand" href="./" aria-label="Forever Seed home">
           <img src="./forever-seed.svg" width="21" height="21" alt="" />Forever Seed
         </a>
-        <span className="title-network">Solana / BitTorrent v1</span>
+        <span className="title-network">Solana / Code-In</span>
       </div>
       <div className="toolbar" role="group" aria-label="Archive controls">
         <button type="button" disabled={busy} onClick={addFile}><ClientIcon name="add" size={22} /> Add file</button>
@@ -20,15 +20,9 @@ export default function SiteHeader({ archive, busy, copied, addFile, openInscrip
           <ClientIcon name="list" size={22} /> Workspaces
         </button>
         <span className="toolbar-rule" aria-hidden="true" />
-        <button type="button" className="archive-action" title="Copy magnet" disabled={!archive}
-          onClick={() => copy(archive.magnet, "magnet")}>
-          <ClientIcon name="magnet" size={21} /><span>{copied === "magnet" ? "Magnet copied" : "Copy magnet"}</span>
+        <button type="button" className="download-action" disabled={!archive || busy} onClick={downloadArchive}>
+          <ClientIcon name="save" size={21} /><span>{archive && !archive.singleFile ? "Download files from Solana" : "Download from Solana"}</span>
         </button>
-        {archive ? <a className="archive-action" title="Save .torrent" href={archive.torrent}>
-          <ClientIcon name="save" size={21} /><span>Save .torrent</span>
-        </a> : <button type="button" className="archive-action" title="Save .torrent" disabled>
-          <ClientIcon name="save" size={21} /><span>Save .torrent</span>
-        </button>}
         <button type="button" className="archive-action" title="Copy share link" disabled={!archive}
           onClick={() => copy(window.location.href, "share")}>
           <ClientIcon name="link" size={21} /><span>{copied === "share" ? "Link copied" : "Copy share link"}</span>
@@ -40,7 +34,7 @@ export default function SiteHeader({ archive, busy, copied, addFile, openInscrip
         <div className="about-titlebar"><h2 id="about-title">About Forever Seed</h2></div>
         <div className="about-body">
           <div className="about-brand"><img src="./forever-seed.svg" width="40" height="40" alt="" />
-            <div><strong>Forever Seed</strong><span>BitTorrent archives on Solana</span></div>
+            <div><strong>Forever Seed</strong><span>Archives on Solana</span></div>
           </div>
           <p>Built in the IQ Labs community for people who keep torrents alive.</p>
           <p><a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noreferrer">Apache License 2.0</a></p>

@@ -2,9 +2,9 @@
 
 > Modified for Forever Seed to use wallet-signed browser publication and make the reference Rust gateway fee opt-in.
 
-The [static frontend](web/HOSTING.md) compresses a local file with WebAssembly and uses the connected wallet to publish its archive through the IQLabs SDK. IQ Gateway reads and serves the archived bytes. Start with the [Surfpool demo](../demo/surfpool/README.md) for local testing.
+The [static frontend](web/HOSTING.md) compresses a local file with WebAssembly and uses the connected wallet to publish its archive through the IQLabs SDK. Open a share URL or Code-In signature and select **Download from Solana** to reconstruct and save the original file in the browser. Start with the [Surfpool demo](../demo/surfpool/README.md) for local testing.
 
-The browser can create a v1 torrent from a local file. It also accepts a matching public single-file v1 .torrent and verifies its original pieces before signing, preserving its infohash. The archive reader serves existing multi-file archives as well. Open an archive by its Code-In signature to get its magnet and torrent links.
+The optional .torrent attachment preserves the infohash of a matching public single-file v1 torrent. Open **Content** to download individual files from older multi-file archives.
 
 ## Reference Rust gateway
 

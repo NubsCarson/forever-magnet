@@ -12,7 +12,7 @@ VITE_FM_RPC_WS_URL=ws://127.0.0.1:19110 npm run build
 node scripts/publish-local-site.mjs --plan
 ```
 
-The frontend uses same-origin IQ Gateway by default. Set `VITE_FM_API_URL` at build time only if the gateway lives on a different origin. These build settings are visible to every browser.
+**Download from Solana** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The frontend uses same-origin IQ Gateway for app configuration and workspace listings by default. Set `VITE_FM_API_URL` at build time if that gateway lives on another origin. These build settings are visible to every browser.
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
 
@@ -30,7 +30,7 @@ Use `root.id` and `root.creator` from the report as `VITE_FM_WORKSPACE_ROOT` and
 
 Creation requires a configured on-chain table fee override. The app checks the database root owner and the fee before and after wallet approval. The current table instruction does not take a maximum-fee argument. The table lists existing Code-In archives, and viewers can open the share link without a wallet. The workspace creator can add one optional editor at creation.
 
-To add an archive from a torrent link, paste the link in **Open inscription**, then return to **Workspaces** and select **Add selected archive**. A Forever Seed torrent URL or matching magnet opens the verified archive. Other magnets and .torrent URLs offer an external open action.
+To add an archive from a link, paste it in **Open inscription**, then return to **Workspaces** and select **Add selected archive**. A legacy Forever Seed torrent URL or matching magnet can identify its existing inscription.
 
 ## Local site inscription
 
