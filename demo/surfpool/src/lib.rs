@@ -7,10 +7,7 @@ use solana_program::{
     program_error::ProgramError,
     pubkey::Pubkey,
     rent::Rent,
-    sysvar::{
-        instructions::{get_instruction_relative, load_current_index_checked},
-        Sysvar,
-    },
+    sysvar::{instructions::get_instruction_relative, Sysvar},
 };
 
 entrypoint!(process_instruction);
@@ -88,12 +85,11 @@ fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) 
             check_quorum(instructions, program, message.as_ref(), &config[PROBES])?;
 
             let reward = read_u64(&config[REWARD]);
+            let minimum_balance = Rent::get()?.minimum_balance(STATE_LEN);
             let remaining = campaign
                 .lamports()
                 .checked_sub(reward)
-                .filter(|balance| {
-                    *balance >= Rent::get().map_or(u64::MAX, |rent| rent.minimum_balance(STATE_LEN))
-                })
+                .filter(|balance| *balance >= minimum_balance)
                 .ok_or(ProgramError::InsufficientFunds)?;
             let recipient_balance = recipient
                 .lamports()
@@ -114,7 +110,6 @@ fn check_quorum(
     message: &[u8],
     probes: &[u8],
 ) -> ProgramResult {
-    load_current_index_checked(instructions)?;
     if get_instruction_relative(0, instructions)?.program_id != *program {
         return Err(BAD_QUORUM);
     }
@@ -133,13 +128,11 @@ fn check_quorum(
         {
             return Err(BAD_QUORUM);
         }
-        let key = &data[16..48];
-        if previous == Some(<[u8; 32]>::try_from(key).unwrap())
-            || !probes.chunks_exact(32).any(|probe| probe == key)
-        {
+        let key: [u8; 32] = data[16..48].try_into().unwrap();
+        if previous == Some(key) || !probes.chunks_exact(32).any(|probe| probe == key) {
             return Err(BAD_QUORUM);
         }
-        previous = Some(key.try_into().unwrap());
+        previous = Some(key);
     }
     Ok(())
 }

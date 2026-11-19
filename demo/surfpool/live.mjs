@@ -13,7 +13,7 @@ import {
   settleClaim, STATE_LEN, surfpoolRpc,
 } from './escrow-client.mjs';
 import { gatewayHttp, loadGatewayArchive, warmGatewayArchive } from './gateway-archive.mjs';
-import { createFixture, seedTorrent } from './torrent.mjs';
+import { createFixture, MAX_METAINFO_BYTES, seedTorrent } from './torrent.mjs';
 
 const directory = new URL('./run/live/', import.meta.url);
 const host = '127.0.0.1';
@@ -21,7 +21,6 @@ const port = 19111;
 const endpoint = `http://${host}:${port}`;
 const workerPath = fileURLToPath(new URL('./probe-worker.mjs', import.meta.url));
 const runFile = promisify(execFile);
-const MAX_METAINFO = 4 * 1024 * 1024;
 const FUNDED_DAYS = 30;
 
 async function startProbe() {
@@ -81,9 +80,9 @@ async function localPath(path, label) {
 async function readTorrentInput({ torrentPath, dataPath }) {
   const file = await localPath(torrentPath, 'Torrent file');
   const info = await stat(file);
-  assert(info.isFile() && info.size <= MAX_METAINFO, 'Provide a .torrent file up to 4 MiB');
+  assert(info.isFile() && info.size <= MAX_METAINFO_BYTES, 'Provide a .torrent file up to 4 MiB');
   const torrent = await readFile(file);
-  assert(torrent.length <= MAX_METAINFO, 'Torrent file exceeds 4 MiB');
+  assert(torrent.length <= MAX_METAINFO_BYTES, 'Torrent file exceeds 4 MiB');
   return { torrent, dataPath: await localPath(dataPath, 'Payload file or directory') };
 }
 
@@ -144,7 +143,7 @@ async function activate(input) {
   let published;
   try {
     published = await publishCampaign(sponsor, {
-      genesis, programId, name: seeder.name,
+      genesis, programId,
       torrent: input.torrent, archiveInscription: input.archiveInscription,
       seeder, verifierKeys: probes.map(({ key }) => key), fundedDays: FUNDED_DAYS,
     });

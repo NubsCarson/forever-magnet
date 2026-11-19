@@ -13,6 +13,10 @@ from real Code-In readback and BitTorrent piece downloads. The model does not
 implement those operations or prove their cryptography, the Rust program, or
 continuous or complete torrent availability.
 
+The prototype uses simulated SOL. The model assumes the controller's generated
+recipient and probe keys. It specifies daily claims and leaves custody, refund,
+and close behavior outside the scope of this local demonstration.
+
 ## Domain
 
 ### An escrow records one campaign, three probe keys, and its payout history
@@ -171,33 +175,45 @@ pure def sometimesPaidOnMultipleDays(vault: Vault): bool =
 
 ### A gateway campaign binds an archive inscription to matching metainfo and a loopback peer
 
-The controller requests the archive details and original torrent metainfo from
-the gateway. The v1 infohash parsed from the metainfo must equal the infohash
-reported for that archive. The controller publishes the archive inscription and
+The controller requests details for the selected inscription and original
+torrent metainfo from the gateway. The reply must identify the same inscription.
+The v1 infohash and payload length parsed from the metainfo must match the
+reported archive. The controller publishes the archive inscription and
 the configured loopback BitTorrent endpoint in the campaign manifest, whose
 digest the escrow binds. It asks the gateway to load that archive before each
 claim. The model relies on the controller for parsing the metainfo and comparing
 it with the gateway's response.
 
 ```quint
-type GatewaySource = { archiveInfoHash: int, torrentInfoHash: int, isLoopback: bool, peerPort: int }
+type GatewaySource = {
+  requestedInscription: int, returnedInscription: int,
+  archiveInfoHash: int, torrentInfoHash: int, archiveBytes: int, torrentBytes: int,
+  isLoopback: bool, peerPort: int
+}
 
-pure val validGatewaySource: GatewaySource =
-  { archiveInfoHash: 19, torrentInfoHash: 19, isLoopback: true, peerPort: 16889 }
+pure val validGatewaySource: GatewaySource = {
+  requestedInscription: 17, returnedInscription: 17,
+  archiveInfoHash: 19, torrentInfoHash: 19, archiveBytes: 65536, torrentBytes: 65536,
+  isLoopback: true, peerPort: 16889
+}
 pure val sourceValues = Set(
   validGatewaySource,
+  { ...validGatewaySource, returnedInscription: 18 },
   { ...validGatewaySource, torrentInfoHash: 20 },
+  { ...validGatewaySource, torrentBytes: 32768 },
   { ...validGatewaySource, isLoopback: false },
   { ...validGatewaySource, peerPort: 0 },
   { ...validGatewaySource, peerPort: 65536 }
 )
 
 pure def gatewaySourceIsVerified(source: GatewaySource): bool =
-  source.archiveInfoHash == source.torrentInfoHash and source.isLoopback and
+  source.requestedInscription == source.returnedInscription and
+  source.archiveInfoHash == source.torrentInfoHash and source.archiveBytes == source.torrentBytes and source.isLoopback and
   source.peerPort > 0 and source.peerPort <= 65535
 
 pure def lawWrongArchiveOrPeerRejects(source: GatewaySource): bool =
-  (source.archiveInfoHash != source.torrentInfoHash or not(source.isLoopback) or
+  (source.requestedInscription != source.returnedInscription or source.archiveInfoHash != source.torrentInfoHash or
+   source.archiveBytes != source.torrentBytes or not(source.isLoopback) or
    source.peerPort <= 0 or source.peerPort > 65535) implies not(gatewaySourceIsVerified(source))
 ```
 
@@ -219,12 +235,33 @@ type SampleEvidence = {
   escrowTermsMatch: bool, sameUtcDay: bool, pieceCount: int, allPieceHashesMatch: bool
 }
 
+pure val validEvidence: SampleEvidence = {
+  escrowManifestDigest: 7, observedManifestDigest: 7,
+  manifestTorrentDigest: 11, observedTorrentDigest: 11,
+  manifestInfoHash: 19, observedInfoHash: 19,
+  escrowTermsMatch: true, sameUtcDay: true, pieceCount: 1, allPieceHashesMatch: true
+}
+
+pure val evidenceValues = Set(
+  validEvidence,
+  { ...validEvidence, observedManifestDigest: 8 },
+  { ...validEvidence, observedTorrentDigest: 12 },
+  { ...validEvidence, observedInfoHash: 20 },
+  { ...validEvidence, escrowTermsMatch: false },
+  { ...validEvidence, sameUtcDay: false },
+  { ...validEvidence, pieceCount: 0 },
+  { ...validEvidence, allPieceHashesMatch: false }
+)
+
 pure def sampleMatchesCommitment(evidence: SampleEvidence): bool =
   evidence.escrowManifestDigest == evidence.observedManifestDigest and
   evidence.manifestTorrentDigest == evidence.observedTorrentDigest and
   evidence.manifestInfoHash == evidence.observedInfoHash and
   evidence.escrowTermsMatch and evidence.sameUtcDay and
   evidence.pieceCount > 0 and evidence.allPieceHashesMatch
+
+pure def lawEmptyOrInvalidSampleDoesNotPass(evidence: SampleEvidence): bool =
+  (evidence.pieceCount <= 0 or not(evidence.allPieceHashesMatch)) implies not(sampleMatchesCommitment(evidence))
 ```
 
 Code-In stores the campaign manifest. It can carry small metainfo inline and

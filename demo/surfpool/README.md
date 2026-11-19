@@ -18,18 +18,18 @@ For a single-file torrent, `--data` is the payload file. For a multi-file torren
 
 `load` publishes a new manifest with Code-In and makes it the active campaign without restarting Surfpool or the probes. Metainfo up to 8 KiB is embedded in the inscription. Larger files are committed by SHA-256 and delivered locally to the probes for verification. `claim` asks all three processes to probe the active seeder and submits a payout using two passing signatures. `status` shows the PIDs, probe results, campaign details, and payout signatures.
 
-## Test a Code-In archive through the gateway
+## Test a Code-In archive through IQ Gateway
 
-Build the Forever Seed gateway with `cargo build --locked` in the repository's `forevermagnet/` directory. Start the live demo from Bash with the path to that binary. The launcher runs the gateway in read-only mode on the same offline ledger as the probes. Its HTTP and BitTorrent ports default to 18686 and 16889 and bind to loopback.
+Run the IQ Gateway checkout with Forever Seed enabled against the same offline Surfpool ledger. For the local gateway using HTTP port 19112 and BitTorrent port 19113, configure the probes as follows.
 
 ```sh
-FOREVER_SEED_GATEWAY_BIN=/absolute/path/to/forevermagnet bash start-live.sh
+FOREVER_SEED_GATEWAY_HTTP_PORT=19112 FOREVER_SEED_GATEWAY_PEER_PORT=19113 bash start-live.sh
 ```
 
 From another terminal, run the end-to-end test.
 
 ```sh
-node test-gateway.mjs
+node test-gateway.mjs --gateway-port 19112
 ```
 
 To use an archive that is already on this Surfpool ledger, load its inscription and claim.
@@ -41,7 +41,7 @@ node live-cli.mjs claim
 
 `test-gateway.mjs` publishes a synthetic archive using the IQLabs SDK's default string upload, checks the linked-list history, downloads the full payload through the gateway's BitTorrent peer, and tests the three live probes and the daily escrow. It leaves the tested archive selected and saves receipts in `run/live/gateway-proof.json`. `load-gateway` checks that the gateway's .torrent has the archive's v1 infohash. The campaign inscription commits the archive signature, torrent metadata, and gateway peer endpoint.
 
-`FOREVER_SEED_GATEWAY_HTTP_PORT` and `FOREVER_SEED_GATEWAY_PEER_PORT` override the loopback ports. With an independently started gateway, set the same variables on the demo launcher. Use `node test-gateway.mjs --gateway-port PORT` if the HTTP port differs.
+`FOREVER_SEED_GATEWAY_HTTP_PORT` and `FOREVER_SEED_GATEWAY_PEER_PORT` must match the gateway's loopback ports. For testing the reference Rust peer separately, `FOREVER_SEED_GATEWAY_BIN` still accepts its binary and defaults to ports 18686 and 16889.
 
 ## Advance a simulated day or reload the fixture
 
@@ -81,6 +81,8 @@ solana --url https://api.mainnet-beta.solana.com program dump \
 
 Set `SURFPOOL_BIN` to an alternate Surfpool executable or `ESCROW_SO` to a prebuilt escrow ELF if needed. By default the launcher builds the escrow if its ELF is missing. After editing Rust, rebuild with `cargo build-sbf --sbf-out-dir target/deploy -- --locked`.
 
+Run `SURFPOOL_TX_V1=1 bash run-local.sh` to exercise the same settlement checks with transaction version 1 enabled on the offline ledger.
+
 Both launchers start a fresh offline chain on ports 19109 and 19110, load the Code-In binary through a Surfpool test RPC, and deploy the escrow with the Solana CLI. They print the temporary directory containing the local SQLite chain and Surfpool log. The one-shot launcher stops the chain when its checks finish. Its fixture and receipts are in `run/`.
 
 Set `SURFPOOL_RESUME_DIR` to a stopped live demo's printed runtime directory to reopen its SQLite ledger with the same escrow program and sponsor wallet. The controller starts with three fresh probe keys and a new campaign.
@@ -89,6 +91,8 @@ Set `SURFPOOL_RESUME_DIR` to a stopped live demo's printed runtime directory to 
 
 The escrow stores the manifest SHA-256, the chain identifier, one payout wallet, three distinct probe keys, the reward, and the last paid UTC day. Probes sign a SHA-256 digest over the report version, program, escrow account, chain identifier, manifest hash, payout wallet, and day. Solana verifies two Ed25519 instructions. The escrow checks that both instructions verified the expected report with distinct authorized keys, then uses Solana's clock to enforce one payment per UTC day.
 
-The demo verifies byte-for-byte Code-In readback and settles two payments on consecutive simulated days. It also checks rejected claims for insufficient quorum, duplicate and unknown probe keys, an altered report, an invalid signature, a wrong recipient, a replay, and out-of-period claims. The third key participates in the next-day payout. A separate probe after shutdown verifies that an offline seeder earns no attestation.
+The demo verifies byte-for-byte Code-In readback and settles two payments on consecutive simulated days. It also checks rejected claims for insufficient quorum, duplicate and unknown probe keys, an altered report, an invalid signature, a wrong recipient, a replay, out-of-period claims, and a vault with only rent remaining. The third key participates in the next-day payout. A separate probe after shutdown verifies that an offline seeder earns no attestation.
 
 The one-shot regression harness runs its probe clients in-process. The live launcher starts one process per key. All three live processes run on this machine and measure sampled availability from loopback.
+
+Keep these escrow fixtures on Surfpool with simulated SOL. The controller generates fresh probe keys each run and does not retain the demo recipient keypair. The vault has no refund or close instruction. A real-funded reward system needs a controlled recipient, persistent independent probes, and a reviewed recovery or refund policy. Archive publishing and seeding through IQ Gateway work independently of the reward demo.

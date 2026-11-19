@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { readTorrent } from './torrent.mjs';
+import { MAX_METAINFO_BYTES, readTorrent } from './torrent.mjs';
 
 const host = '127.0.0.1';
-const MAX_METAINFO = 4 * 1024 * 1024;
 
 function localPort(name, fallback) {
   const raw = process.env[name] ?? String(fallback);
@@ -45,7 +44,7 @@ export async function warmGatewayArchive(inscription, expectedInfoHash) {
 
 export async function loadGatewayArchive(inscription) {
   const details = await warmGatewayArchive(inscription);
-  const torrent = await gatewayGet(`/api/seed/${inscription}/torrent`, MAX_METAINFO);
+  const torrent = await gatewayGet(`/api/seed/${inscription}/torrent`, MAX_METAINFO_BYTES);
   const { name, length, infoHash } = readTorrent(torrent);
   assert.equal(infoHash, details.info_hash, 'Gateway metainfo does not match its archive');
   assert.equal(length, details.bytes, 'Gateway metainfo has a different payload size');

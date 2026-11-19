@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import iq, { setRpcUrl } from '@iqlabs-official/solana-sdk';
+import iq from '@iqlabs-official/solana-sdk';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import nacl from 'tweetnacl';
-import { connection, currentDay, reportDigest, RPC, SCHEMA, sha256 } from './escrow-client.mjs';
+import { connection, currentDay, escrowConfig, pinCodeInRpc, reportDigest, RPC, SCHEMA, sha256, STATE_LEN }
+  from './escrow-client.mjs';
 import { probeTorrent } from './torrent.mjs';
 
 assert(process.send, 'Start this probe worker with a Node IPC channel');
-setRpcUrl(RPC);
+pinCodeInRpc();
 
 const wallet = Keypair.generate();
 const key = wallet.publicKey.toBase58();
@@ -44,17 +45,10 @@ async function attest(request) {
 
   const reward = manifest.lamportsPerUtcDay;
   assert(Number.isSafeInteger(reward) && reward > 0, 'Invalid reward');
-  const rewardBytes = Buffer.alloc(8);
-  rewardBytes.writeBigUInt64LE(BigInt(reward));
-  const expectedConfig = Buffer.concat([
-    Buffer.of(1), manifestHash, new PublicKey(manifest.genesis).toBuffer(),
-    new PublicKey(manifest.seed.recipient).toBuffer(),
-    ...manifest.verifierKeys.map((verifier) => new PublicKey(verifier).toBuffer()),
-    rewardBytes,
-  ]);
+  const expectedConfig = Buffer.concat([Buffer.of(1), escrowConfig(manifest, manifestHash)]);
   const escrow = await connection.getAccountInfo(new PublicKey(campaign));
   assert(escrow?.owner.equals(new PublicKey(program)), 'Invalid escrow account owner');
-  assert.equal(escrow.data.length, expectedConfig.length + 8, 'Invalid escrow account size');
+  assert.equal(escrow.data.length, STATE_LEN, 'Invalid escrow account size');
   assert(escrow.data.subarray(0, expectedConfig.length).equals(expectedConfig),
     'Escrow account configuration differs from the published manifest');
 

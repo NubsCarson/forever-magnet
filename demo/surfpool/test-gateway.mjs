@@ -4,10 +4,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { brotliCompressSync, constants } from 'node:zlib';
-import iq, { setRpcUrl } from '@iqlabs-official/solana-sdk';
+import iq from '@iqlabs-official/solana-sdk';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import bencode from 'bencode';
-import { connection, RPC, surfpoolRpc } from './escrow-client.mjs';
+import { configureLocalRpc, connection, RPC } from './escrow-client.mjs';
 import { probeTorrent, readTorrent } from './torrent.mjs';
 
 const ARCHIVE_BLOCK_SIZE = 256 * 1024;
@@ -136,11 +136,7 @@ async function main() {
     && start.probes.every((probe) => probe.running)
     && new Set(start.probes.map((probe) => probe.pid)).size === 3, 'Expected three running probe processes');
   await requireOk(await request(gateway, '/api/config'), 'Gateway config');
-  await surfpoolRpc('surfnet_getSurfnetInfo');
-  setRpcUrl(RPC);
-  // The SDK uses these freshness-specific endpoints for linked chunk lookups.
-  process.env.FRESH_RPC_URL = RPC;
-  process.env.RECENT_RPC_URL = RPC;
+  await configureLocalRpc();
 
   const signer = Keypair.generate();
   await fund(signer);

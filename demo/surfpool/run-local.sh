@@ -9,7 +9,6 @@ case "${1:-}" in
 esac
 
 rpc=http://127.0.0.1:19109
-export FRESH_RPC_URL="$rpc" RECENT_RPC_URL="$rpc"
 surfpool_bin=${SURFPOOL_BIN:-surfpool}
 surfpool_bin=$(realpath -- "$(command -v "$surfpool_bin")")
 escrow_so=${ESCROW_SO:-target/deploy/torrent_seed_escrow.so}
@@ -18,6 +17,10 @@ resume=${SURFPOOL_RESUME_DIR:-}
 gateway_bin=${FOREVER_SEED_GATEWAY_BIN:-}
 gateway_http_port=${FOREVER_SEED_GATEWAY_HTTP_PORT:-18686}
 gateway_peer_port=${FOREVER_SEED_GATEWAY_PEER_PORT:-16889}
+surfpool_features=()
+if [[ "${SURFPOOL_TX_V1:-0}" == "1" ]]; then
+  surfpool_features+=(--feature txv1aq4pp281K9um3tnPgkfX8UqtFT6wcVW3hNezGLL)
+fi
 if [[ -n "$resume" && "$live" != true ]]; then
   echo "SURFPOOL_RESUME_DIR is available in live mode" >&2
   exit 2
@@ -87,7 +90,7 @@ trap 'exit 143' TERM
   cd "$runtime"
   exec "$surfpool_bin" start --offline --host 127.0.0.1 --port 19109 --ws-port 19110 \
     --no-deploy --no-tui --no-studio --slot-time 200 --airdrop-amount 0 \
-    --db "$runtime/chain.sqlite"
+    --db "$runtime/chain.sqlite" "${surfpool_features[@]}"
 ) >"$runtime/surfpool.log" 2>&1 &
 surfpool_pid=$!
 ready=false

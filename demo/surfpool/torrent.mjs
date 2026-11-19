@@ -10,6 +10,7 @@ import Wire from 'bittorrent-protocol';
 const BLOCK_SIZE = 16 * 1024;
 const HASH_SIZE = 20;
 const HOST = '127.0.0.1';
+export const MAX_METAINFO_BYTES = 4 * 1024 * 1024;
 const sha1 = (bytes) => createHash('sha1').update(bytes).digest();
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -89,6 +90,7 @@ function decodeMetainfo(torrent) {
 }
 
 export function readTorrent(torrent) {
+  assert(torrent.byteLength > 0 && torrent.byteLength <= MAX_METAINFO_BYTES, 'Provide a .torrent file up to 4 MiB');
   const { info, infoBytes } = decodeMetainfo(torrent);
   const pieceHashes = info.pieces;
   assert(Buffer.isBuffer(pieceHashes), 'This .torrent needs BitTorrent v1 metadata. Hybrid v1/v2 is supported.');

@@ -51,15 +51,41 @@ export function reportDigest(manifest, hash, day) {
   );
 }
 
-export async function configureEscrow(programId) {
+export function escrowConfig(manifest, manifestHash) {
+  const reward = Buffer.alloc(8);
+  reward.writeBigUInt64LE(BigInt(manifest.lamportsPerUtcDay));
+  return Buffer.concat([
+    manifestHash, keyBytes(manifest.genesis), keyBytes(manifest.seed.recipient),
+    ...manifest.verifierKeys.map(keyBytes), reward,
+  ]);
+}
+
+export function pinCodeInRpc() {
+  // Code-In's freshness-specific history reads must use the local ledger too.
+  process.env.FRESH_RPC_URL = RPC;
+  process.env.RECENT_RPC_URL = RPC;
+  setRpcUrl(RPC);
+}
+
+export async function configureLocalRpc() {
   await surfpoolRpc('surfnet_getSurfnetInfo');
   const genesis = await connection.getGenesisHash();
-  assert((await connection.getAccountInfo(programId))?.executable, 'Escrow program is unavailable');
-  setRpcUrl(RPC);
+  assert(![
+    '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+    'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+    '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
+  ].includes(genesis), 'The demo requires a local ledger');
+  pinCodeInRpc();
   return genesis;
 }
 
-async function submit(transaction, sponsor, signers = []) {
+export async function configureEscrow(programId) {
+  const genesis = await configureLocalRpc();
+  assert((await connection.getAccountInfo(programId))?.executable, 'Escrow program is unavailable');
+  return genesis;
+}
+
+export async function submit(transaction, sponsor, ...signers) {
   // Get a fresh blockhash even after the local clock is moved forward for testing.
   const latest = await connection.getLatestBlockhash();
   transaction.feePayer = sponsor.publicKey;
@@ -74,7 +100,7 @@ async function submit(transaction, sponsor, signers = []) {
 }
 
 export async function publishCampaign(sponsor, {
-  genesis, programId, name, torrent, archiveInscription, seeder, verifierKeys, fundedDays,
+  genesis, programId, torrent, archiveInscription, seeder, verifierKeys, fundedDays,
 }) {
   const campaign = Keypair.generate();
   const recipient = Keypair.generate().publicKey;
@@ -83,7 +109,7 @@ export async function publishCampaign(sponsor, {
     genesis,
     program: programId.toBase58(),
     campaign: campaign.publicKey.toBase58(),
-    name,
+    name: seeder.name,
     infoHashV1: seeder.infoHash,
     ...(archiveInscription ? { archiveInscription } : {}),
     torrentSha256: sha256(torrent).toString('hex'),
@@ -96,6 +122,7 @@ export async function publishCampaign(sponsor, {
   };
   const text = JSON.stringify(manifest);
   const manifestHash = sha256(Buffer.from(text));
+  const config = escrowConfig(manifest, manifestHash);
   const inscription = await iq.writer.codeIn(
     { connection, signer: sponsor }, text, 'torrent-manifest.json', 0, 'text/plain',
   );
@@ -110,16 +137,26 @@ export async function publishCampaign(sponsor, {
     new TransactionInstruction({
       programId,
       keys: [meta(campaign.publicKey, true, true)],
-      data: Buffer.concat([
-        Buffer.of(0), manifestHash, keyBytes(genesis), recipient.toBuffer(),
-        ...verifierKeys.map(keyBytes), int64(PAYOUT),
-      ]),
+      data: Buffer.concat([Buffer.of(0), config]),
     }),
   );
-  const initTx = await submit(initialization, sponsor, [campaign]);
+  const initTx = await submit(initialization, sponsor, campaign);
   const stored = await connection.getAccountInfo(campaign.publicKey);
-  assert.deepEqual(stored?.data.subarray(1, 33), manifestHash, 'Escrow manifest hash differs');
+  assert.deepEqual(stored?.data.subarray(0, STATE_LEN - 8),
+    Buffer.concat([Buffer.of(1), config]), 'Escrow configuration differs');
   return { manifest, manifestHash, inscription, initTx, rent };
+}
+
+export function claimInstruction(manifest, day) {
+  return new TransactionInstruction({
+    programId: new PublicKey(manifest.program),
+    keys: [
+      meta(new PublicKey(manifest.campaign), true),
+      meta(new PublicKey(manifest.seed.recipient), true),
+      meta(SYSVAR_INSTRUCTIONS_PUBKEY),
+    ],
+    data: Buffer.concat([Buffer.of(1), int64(day)]),
+  });
 }
 
 export async function settleClaim(sponsor, { manifest, manifestHash }, day, attestations) {
@@ -128,13 +165,5 @@ export async function settleClaim(sponsor, { manifest, manifestHash }, day, atte
     Ed25519Program.createInstructionWithPublicKey({
       publicKey: keyBytes(key), message, signature: Buffer.from(signature, 'base64'),
     }));
-  return submit(new Transaction().add(...signatures, new TransactionInstruction({
-    programId: new PublicKey(manifest.program),
-    keys: [
-      meta(new PublicKey(manifest.campaign), true),
-      meta(new PublicKey(manifest.seed.recipient), true),
-      meta(SYSVAR_INSTRUCTIONS_PUBKEY),
-    ],
-    data: Buffer.concat([Buffer.of(1), int64(day)]),
-  })), sponsor);
+  return submit(new Transaction().add(...signatures, claimInstruction(manifest, day)), sponsor);
 }
