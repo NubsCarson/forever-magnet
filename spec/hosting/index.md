@@ -32,6 +32,45 @@ pure def lawOverrideRequiresTheConfiguredNetwork(settings: ConnectionOverride): 
   not(settings.onPinnedNetwork) implies not(overrideCanApply(settings))
 ```
 
+## Story: Rehearse archives and workspaces from the intended HTTPS origin
+
+> As a release reviewer, I want a read-only Mainnet transport check before approving a wallet rehearsal.
+
+### The transport check requires both RPCs and the older samples
+
+The preflight checks the proposed HTTPS origin against both RPCs and their Mainnet genesis hashes. It reads an older transaction and two distinct cursor pages from the archival address index. The model takes URL validation, CORS headers, genesis hashes, transaction status, and indexed history as observations of the configured endpoints. An unrelated public sample establishes transport coverage. The workspace account, signed writes, and archive content still need their own rehearsal evidence.
+
+```quint
+type RehearsalTransport = {
+  secureOrigin: bool, liveNetworkMatches: bool, archiveNetworkMatches: bool,
+  liveOriginAllowed: bool, archiveOriginAllowed: bool, historicalTransaction: bool, indexedHistory: bool
+}
+
+pure val verifiedTransport: RehearsalTransport = {
+  secureOrigin: true, liveNetworkMatches: true, archiveNetworkMatches: true,
+  liveOriginAllowed: true, archiveOriginAllowed: true, historicalTransaction: true, indexedHistory: true
+}
+pure val transportValues = Set(
+  verifiedTransport,
+  { ...verifiedTransport, secureOrigin: false },
+  { ...verifiedTransport, liveNetworkMatches: false },
+  { ...verifiedTransport, archiveNetworkMatches: false },
+  { ...verifiedTransport, liveOriginAllowed: false },
+  { ...verifiedTransport, archiveOriginAllowed: false },
+  { ...verifiedTransport, historicalTransaction: false },
+  { ...verifiedTransport, indexedHistory: false }
+)
+
+pure def transportVerified(transport: RehearsalTransport): bool =
+  transport.secureOrigin and transport.liveNetworkMatches and transport.archiveNetworkMatches and
+  transport.liveOriginAllowed and transport.archiveOriginAllowed and transport.historicalTransaction and transport.indexedHistory
+
+pure def lawRehearsalRequiresBothProvidersAndHistory(transport: RehearsalTransport): bool =
+  transportVerified(transport) implies
+    (transport.liveNetworkMatches and transport.archiveNetworkMatches and transport.liveOriginAllowed and
+     transport.archiveOriginAllowed and transport.historicalTransaction and transport.indexedHistory)
+```
+
 ## Story: Open the app from its inscription
 
 > As a reader, I need the site and its browser assets to load from the same manifest so the build works at its inscription URL.

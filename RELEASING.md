@@ -10,11 +10,26 @@ Run `npm ci`, `npm audit`, and `npm audit --omit=dev` in the browser and demo pr
 
 The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. The patched versions sit outside the upstream version ranges. Recheck browser wallet writes, Code-In readback, and the local payout rehearsal when changing them. The optional Rust reference gateway still pulls `ringbuf` through `librqbit-utp`. Its current caller stores bytes, which have no destructor, but the advisory remains in the native lockfile. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0293.html)
 
+## Mainnet rehearsal for archives and workspaces
+
+1. Record the dedicated HTTPS origin, live and archival RPC endpoints, and the IQ workspace root and owner. Build with the Mainnet genesis hash pinned in `VITE_FM_GENESIS_HASH`. Use browser-safe HTTPS RPC URLs and a WSS URL when the provider needs a separate socket endpoint. For an inscription-hosted site, pin the reviewed site manifest at the host. See the [build settings](forevermagnet/web/HOSTING.md).
+2. Run the read-only preflight from `forevermagnet/web`. Supply `FM_REHEARSAL_LIVE_RPC` and `FM_REHEARSAL_ARCHIVE_RPC` in the process environment. Pick an archived transaction and an address with enough indexed history for two pages. Use an older `--before` cursor when the head of the index would only test recent records.
+
+   ```sh
+   node scripts/check-rehearsal-rpc.mjs \
+     --origin https://archives.example.org \
+     --address "$PUBLIC_INDEXED_ADDRESS" \
+     --signature "$ARCHIVED_TRANSACTION" \
+     --before "$HISTORICAL_CURSOR"
+   ```
+
+   This checks Mainnet genesis on both endpoints, browser CORS response headers for the proposed origin, and the supplied historical data on the archive endpoint. Use a Code-In v1 transaction for the archived sample when available. An unrelated public transaction or table can prove RPC transport. App-level compatibility is tested in the browser.
+3. In the reviewed HTTPS build, inspect the actual IQ root owner and fee with **Review workspace fee** and review the test-wallet budget. The deployed instruction reads the fee at execution, so the browser quote does not impose an on-chain maximum. After Mainnet writes are authorized, publish a small file, create a workspace, and link the archive. Record the confirmed workspace creation transaction and verify the 69% owner share and protocol balance change separately from rent and network fees. Reopen the link in a wallet-free browser and compare the downloaded bytes with the original file.
+4. From that same origin, open a compatible older workspace and download one of its archived files. Confirm the archive RPC served any missing index pages or transactions and that the resulting bytes match the payload digest. Record the workspace and archive signatures along with the rehearsal results.
+
 ## Public launch gates
 
-- Serve the reviewed wallet app on a dedicated HTTPS hostname. Pin the intended Solana genesis hash in the build. For an inscription-hosted site, pin the reviewed site manifest at the host as well.
-- Configure the mainnet workspace root and its owner. From the intended HTTPS origin, publish a small archive with a controlled test wallet, create and share a workspace, and reopen both without a wallet. Confirm the actual creation fee and its 69% owner share in the confirmed transaction. The deployed instruction reads the fee at execution, so the browser quote does not impose an on-chain maximum.
-- Verify the browser RPC serves the workspace's address index, its creation transaction, and older Code-In data. Test archival fallback and provider limits from the intended origin with a real compatible historical workspace. If serving legacy gateway archive routes, verify their RPC budgets separately.
+- Complete the Mainnet rehearsal and check provider rate limits against expected traffic. If serving legacy gateway archive routes, verify their RPC budgets separately.
 - Review outstanding dependency advisories for the components included in the deployment. A static browser build uses IQ Gateway only when a deployment uses it to host assets or a visitor enables the optional block cache.
 - For a paid-seeding launch, settle escrow refunds and rent recovery, verify control of the payout wallet, and test independent probe operators keeping their keys and signing across restarts. The Surfpool payout and same-host probe checks use simulated funds.
 

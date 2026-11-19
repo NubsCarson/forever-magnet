@@ -50,6 +50,8 @@ For a managed Triton endpoint, allow the exact frontend origin and use browser a
 
 For a Pages build, test recent and old transactions, the workspace signature index, and WebSocket confirmation from its HTTPS origin. An anonymous RPC that serves recent reads may prune the oldest workspace and linked archive data. Free RPC access also does not cover Code-In and Solana transaction fees. [Solana public endpoint limits](https://solana.com/docs/references/clusters)
 
+The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archives-and-workspaces) covers the HTTPS origin, archival RPC preflight, wallet approval, confirmed fee split, and wallet-free recovery.
+
 Surfpool signatures exist only on the local simulated ledger. Use an archive RPC serving that same ledger for local fallback tests. Old Faithful's public archives contain Solana mainnet data.
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
