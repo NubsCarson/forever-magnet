@@ -11,6 +11,15 @@ The gateway decompresses a stored block and verifies it before serving its bytes
 ```quint
 type BlockCheck = { expectedLength: int, decodedLength: int, sha1Matches: bool, sha256Matches: bool }
 
+pure val validBlock: BlockCheck =
+  { expectedLength: 256, decodedLength: 256, sha1Matches: true, sha256Matches: true }
+pure val blockValues = Set(
+  validBlock,
+  { ...validBlock, decodedLength: 255 },
+  { ...validBlock, sha1Matches: false },
+  { ...validBlock, sha256Matches: false }
+)
+
 pure def blockIsVerified(block: BlockCheck): bool =
   block.expectedLength > 0 and block.expectedLength == block.decodedLength and
   block.sha1Matches and block.sha256Matches
@@ -28,6 +37,15 @@ The reader checks the infohash over the original bencoded bytes and the total le
 
 ```quint
 type InfoCheck = { hashMatches: bool, metadataLength: int, payloadLength: int, archivedPayloadLength: int }
+
+pure val validInfo: InfoCheck =
+  { hashMatches: true, metadataLength: 120, payloadLength: 1024, archivedPayloadLength: 1024 }
+pure val infoValues = Set(
+  validInfo,
+  { ...validInfo, hashMatches: false },
+  { ...validInfo, metadataLength: 0 },
+  { ...validInfo, archivedPayloadLength: 1025 }
+)
 
 pure def infoIsVerified(info: InfoCheck): bool =
   info.hashMatches and info.metadataLength > 0 and info.payloadLength > 0 and
