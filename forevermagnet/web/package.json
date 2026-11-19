@@ -21,5 +21,13 @@
   },
   "devDependencies": {
     "vite": "8.3.5"
+  },
+  "overrides": {
+    "@coral-xyz/anchor": {
+      "toml": "5.0.1"
+    },
+    "@solana/web3.js": {
+      "jayson": "5.0.0"
+    }
   }
 }

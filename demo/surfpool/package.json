@@ -14,5 +14,13 @@
     "bencode": "4.0.1",
     "bittorrent-protocol": "5.0.9",
     "tweetnacl": "1.0.3"
+  },
+  "overrides": {
+    "@coral-xyz/anchor": {
+      "toml": "5.0.1"
+    },
+    "@solana/web3.js": {
+      "jayson": "5.0.0"
+    }
   }
 }
