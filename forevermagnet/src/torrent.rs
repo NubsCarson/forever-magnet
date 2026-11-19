@@ -15,6 +15,7 @@ use crate::{
 };
 
 const METADATA_BLOCK: usize = 16 * 1024;
+const PEER_IO_TIMEOUT: Duration = Duration::from_secs(15);
 const PEER_ID: &[u8; 20] = b"-FM0100-ForeverMagnt";
 
 fn string(output: &mut Vec<u8>, value: &[u8]) {
@@ -100,9 +101,13 @@ struct MetadataRequest {
 }
 
 async fn send(socket: &mut TcpStream, id: u8, payload: &[u8]) -> Result<()> {
-    socket.write_u32((1 + payload.len()) as u32).await?;
-    socket.write_u8(id).await?;
-    socket.write_all(payload).await?;
+    timeout(PEER_IO_TIMEOUT, async {
+        socket.write_u32((1 + payload.len()) as u32).await?;
+        socket.write_u8(id).await?;
+        socket.write_all(payload).await
+    })
+    .await
+    .context("Writing the peer message timed out")??;
     Ok(())
 }
 
@@ -133,7 +138,9 @@ async fn peer(mut socket: TcpStream, state: Arc<State>) -> Result<()> {
     handshake[20..28].fill(0);
     handshake[25] = 0x10;
     handshake[48..].copy_from_slice(PEER_ID);
-    socket.write_all(&handshake).await?;
+    timeout(PEER_IO_TIMEOUT, socket.write_all(&handshake))
+        .await
+        .context("Writing the peer handshake timed out")??;
     let pieces = asset.torrent_pieces;
     let mut bitfield = vec![255u8; pieces.div_ceil(8)];
     if !pieces.is_multiple_of(8) {
@@ -161,7 +168,7 @@ async fn peer(mut socket: TcpStream, state: Arc<State>) -> Result<()> {
         }
         ensure!(length <= 65536, "Oversized peer message");
         let mut message = vec![0; length];
-        timeout(Duration::from_secs(15), socket.read_exact(&mut message)).await??;
+        timeout(PEER_IO_TIMEOUT, socket.read_exact(&mut message)).await??;
         match message.as_slice() {
             [2] => {
                 send(&mut socket, 1, &[]).await?;

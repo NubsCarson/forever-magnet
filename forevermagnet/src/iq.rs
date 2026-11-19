@@ -307,15 +307,19 @@ impl Iq {
     }
 
     async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
-        let result: Value = self
-            .http
-            .post(&self.rpc)
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let result: Value = async {
+            self.http
+                .post(&self.rpc)
+                .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+        }
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("Solana {method} transport failed"))?;
         if let Some(error) = result.get("error") {
             bail!("Solana {method}: {error}");
         }
@@ -1136,7 +1140,9 @@ mod tests {
 
     #[tokio::test]
     async fn linked_code_in_reads_verified_chunks_in_order_and_rejects_bad_history() -> Result<()> {
-        use axum::{Json, Router, extract::State, routing::post};
+        use axum::{
+            Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::post,
+        };
 
         fn transaction_for(writer: &str, data: &[u8]) -> Value {
             json!({
@@ -1175,12 +1181,15 @@ mod tests {
         async fn rpc(
             State(txs): State<BTreeMap<String, Value>>,
             Json(request): Json<Value>,
-        ) -> Json<Value> {
+        ) -> impl IntoResponse {
+            if request["method"] == "getHealth" {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
             assert_eq!(request["method"], "getTransaction");
             let result = request["params"][0]
                 .as_str()
                 .and_then(|signature| txs.get(signature));
-            Json(json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }))
+            Json(json!({ "jsonrpc": "2.0", "id": request["id"], "result": result })).into_response()
         }
 
         let sig = |id| bs58::encode([id; 64]).into_string();
@@ -1200,7 +1209,10 @@ mod tests {
         ]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let iq = Iq {
-            rpc: format!("http://{}", listener.local_addr()?),
+            rpc: format!(
+                "http://{}?test-token=redact-rpc-url",
+                listener.local_addr()?
+            ),
             http: reqwest::Client::new(),
             signer: None,
             service_fee_recipient: None,
@@ -1221,6 +1233,9 @@ mod tests {
             let error = iq.get(&sig(id)).await.unwrap_err().to_string();
             assert!(error.contains(expected), "{error}");
         }
+        let error = format!("{:#}", iq.rpc("getHealth", json!([])).await.unwrap_err());
+        assert!(error.contains("503"), "{error}");
+        assert!(!error.contains("redact-rpc-url"), "{error}");
         server.abort();
         Ok(())
     }
