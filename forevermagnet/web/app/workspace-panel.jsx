@@ -45,9 +45,11 @@ function amount(lamports) {
 
 export default function WorkspacePanel({
   wallet, connect, connecting, archive, openArchive, copy, copied, walletError, onWriteBusy, routeSeed, onWorkspaceOpen,
+  connectionRevision,
 }) {
   const active = useRef(null);
   const loadedSeed = useRef(null);
+  const loadedRevision = useRef(connectionRevision);
   const [operation, setOperation] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -96,7 +98,10 @@ export default function WorkspacePanel({
   }, [onWorkspaceOpen]);
 
   useEffect(() => {
-    if (!configured || active.current?.writing || (routeSeed && routeSeed === loadedSeed.current)) return;
+    const rpcChanged = loadedRevision.current !== connectionRevision;
+    loadedRevision.current = connectionRevision;
+    if (rpcChanged) setQuote(null);
+    if (!configured || active.current?.writing || (!rpcChanged && routeSeed && routeSeed === loadedSeed.current)) return;
     active.current?.control.abort();
     active.current = null;
     if (!routeSeed) {
@@ -110,7 +115,7 @@ export default function WorkspacePanel({
     }
     setLookup(routeSeed);
     void run("Opening workspace…", (signal) => showWorkspace(seedFrom(routeSeed), signal));
-  }, [configured, routeSeed, run, showWorkspace]);
+  }, [configured, connectionRevision, routeSeed, run, showWorkspace]);
 
   useEffect(() => () => {
     const request = active.current;

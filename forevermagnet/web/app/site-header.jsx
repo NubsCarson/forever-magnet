@@ -1,11 +1,13 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import ClientIcon from "./client-icon.jsx";
+import ConnectionSettings from "./connection-settings.jsx";
 import "./client-commandbar.css";
 
 const donationAddress = (import.meta.env.VITE_FM_DONATION_ADDRESS || "").trim();
 
 export default function SiteHeader({
   archive, archiveLink, busy, addFile, goHome, openInscription, openWorkspaces, downloadArchive, stopDownload, copy, filter,
+  onSaveConnections, onResetConnections,
 }) {
   const about = useRef(null);
   const closeAbout = useRef(null);
@@ -17,6 +19,7 @@ export default function SiteHeader({
   const menuId = useId();
   const [openMenu, setOpenMenu] = useState(null);
   const [donationStatus, setDonationStatus] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const groups = [
     { label: "File", commands: [
       { label: "Add File", icon: "add", run: addFile, disabled: busy },
@@ -26,6 +29,7 @@ export default function SiteHeader({
       { label: "Copy Link", icon: "link", run: () => copy(archiveLink, "share"), disabled: !archiveLink },
     ] },
     { label: "View", commands: [{ label: "Workspaces", icon: "list", run: openWorkspaces, disabled: busy }] },
+    { label: "Tools", commands: [{ label: "Settings", icon: "settings", run: () => setSettingsOpen(true), disabled: busy }] },
     { label: "Help", commands: [{ label: "About Forever Seed", icon: "help", run: showAbout }] },
   ];
 
@@ -146,6 +150,8 @@ export default function SiteHeader({
         {filter && <input className="commandbar-filter" type="search" aria-label="Filter transfers"
           placeholder="Filter by name…" value={filter.value} onChange={(event) => filter.onChange(event.target.value)} />}
       </div>
+      {settingsOpen && <ConnectionSettings busy={busy} onSaveConnections={onSaveConnections}
+        onResetConnections={onResetConnections} onClose={() => setSettingsOpen(false)} />}
       <dialog className="commandbar-dialog" ref={about} aria-labelledby="about-title">
         <div className="commandbar-dialog-title"><h2 id="about-title">About Forever Seed</h2></div>
         <div className="commandbar-dialog-body">

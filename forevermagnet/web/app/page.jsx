@@ -3,7 +3,10 @@ import SiteHeader from "./site-header.jsx";
 import ClientIcon from "./client-icon.jsx";
 import WorkspacePanel from "./workspace-panel.jsx";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
-import { parseArchiveInput, size, validSignature, WALLET_WRITES_ENABLED } from "./gateway.js";
+import {
+  applyConnectionSettings, DEFAULT_CONNECTION_SETTINGS, GENESIS_HASH, parseArchiveInput, size,
+  validateConnectionSettings, validSignature, WALLET_WRITES_ENABLED,
+} from "./gateway.js";
 import { shareUrl } from "./navigation.js";
 import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive } from "./publisher.js";
 
@@ -49,6 +52,7 @@ export default function Home() {
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState("");
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [workspaceSeed, setWorkspaceSeed] = useState(() => new URLSearchParams(window.location.search).get("workspace"));
   const [file, setFile] = useState(null);
   const [metainfo, setMetainfo] = useState(null);
@@ -238,6 +242,27 @@ export default function Home() {
     }
   }, [showArchive]);
 
+  function installConnections(settings) {
+    if (active.current || workspaceWrite.current) throw new Error("Wait for the active transfer or workspace write to finish.");
+    const saved = applyConnectionSettings(settings);
+    pendingLookup.current?.abort();
+    setLookup({ busy: false, error: "" });
+    setError("");
+    setWalletError("");
+    setConnectionRevision((revision) => revision + 1);
+    if (!GENESIS_HASH) {
+      setAsset(null);
+      if (pane === "archive") setPane("lookup");
+    }
+    return saved;
+  }
+
+  async function saveConnections(values, signal) {
+    const settings = await validateConnectionSettings(values, signal);
+    signal.throwIfAborted();
+    return installConnections(settings);
+  }
+
   useEffect(() => {
     function restoreLocation() {
       if (active.current || workspaceWrite.current) {
@@ -415,6 +440,7 @@ export default function Home() {
   return (
     <div className="client-window">
       <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} addFile={addFile} copy={copy} goHome={inspectDraft}
+        onSaveConnections={saveConnections} onResetConnections={() => installConnections(DEFAULT_CONNECTION_SETTINGS)}
         filter={pane === "workspace" ? undefined : { value: search, onChange: setSearch }}
         downloadArchive={() => void downloadFromSolana(asset.singleFile ? asset.files[0] : null)}
         stopDownload={download ? () => active.current?.abort() : undefined}
@@ -443,7 +469,8 @@ export default function Home() {
         </aside>
         {pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
           archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={walletError}
-          routeSeed={workspaceSeed} onWorkspaceOpen={openWorkspaceRoute} onWriteBusy={onWriteBusy} />
+          routeSeed={workspaceSeed} onWorkspaceOpen={openWorkspaceRoute} onWriteBusy={onWriteBusy}
+          connectionRevision={connectionRevision} />
           : <div className="main-pane">
           <section className="transfer-list" aria-labelledby="transfer-title">
             <div className="list-bar">

@@ -30,6 +30,8 @@ The browser reads the manifest and ordered objects from the configured Solana RP
 
 When the primary RPC cannot return a transaction, the browser can ask a configured archive RPC. It verifies the archive RPC genesis hash against the pinned network or the primary RPC before requesting transaction history. For a Code-In session, the browser can also ask the archive RPC for address history when the live index does not yield all chunks. The live RPC supplies the session account, and the reader requires every chunk once in the correct order. The same Code-In and payload checks apply to fallback data.
 
+A visitor can choose an IQ Gateway cache for archive blocks. The signed manifest still comes from Solana. A cached block must pass the same length and digest checks. Cache errors and mismatches fall back to the RPC reader.
+
 ```quint
 type BrowserRead = { manifestVerified: bool, blocksVerified: bool, payloadVerified: bool, layoutVerified: bool }
 

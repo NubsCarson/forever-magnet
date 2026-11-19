@@ -1,0 +1,19 @@
+.commandbar-dialog.connection-settings { width: min(510px, calc(100% - 24px)); }
+
+.connection-settings-fields {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.connection-settings-field { display: grid; gap: 4px; }
+.connection-settings-fields small { color: var(--muted); margin-inline-start: 8px; }
+.connection-settings-fields input { width: 100%; padding: 4px 6px; font-family: var(--mono); }
+.connection-settings-note { color: var(--muted); }
+.connection-settings [role="alert"] { color: #a1362f; overflow-wrap: anywhere; }
+
+.connection-settings-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
+.connection-settings-actions button:first-child { margin-inline-end: auto; }

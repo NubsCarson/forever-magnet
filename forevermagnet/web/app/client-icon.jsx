@@ -9,6 +9,7 @@ const icons = {
   list: <><path d="M4.5 4.5h15v15h-15z" fill="#aeb5a2" stroke="#555e4a" /><path d="M4.5 5.5h15v3.5h-15m0 3h15v4h-15" fill="#dee2d3" stroke="#555e4a" /><path d="M7.5 7.2h2m-2 6.8h2" stroke="#60794b" strokeWidth="1.5" /></>,
   draft: <><path d="M5.5 2.5h8l5 5v14h-13z" fill="#f3ebd2" stroke="#716344" /><path d="M13.5 2.5v5h5M8.5 11.5h7m-7 4h5" fill="none" stroke="#897649" /></>,
   archive: <><path d="M5 8h14v13H5z" fill="#aabe9e" stroke="#506147" /><path d="M3.5 4.5h17v4h-17z" fill="#d9e0cc" stroke="#506147" /><path d="M9 13h6" stroke="#506147" strokeWidth="1.5" /></>,
+  settings: <><path d="m10 3 .5 2.5h3L14 3l3 1.7-.8 2.4 1.6 1.6 2.4-.8 1.7 3-2 1.5v2.3l2 1.5-1.7 3-2.4-.8-1.6 1.6.8 2.4-3 1.7-.5-2.5h-3L10 24l-3-1.7.8-2.4-1.6-1.6-2.4.8-1.7-3 2-1.5v-2.3l-2-1.5 1.7-3 2.4.8 1.6-1.6L7 4.7z" transform="translate(1 -.3) scale(.9)" fill="#c9d4df" stroke="#5c7187" /><circle cx="12" cy="12" r="3.2" fill="#f7f7f7" stroke="#5c7187" /></>,
   help: <><circle cx="12" cy="12" r="8.5" fill="#dce0cd" stroke="#626a52" /><path d="M9 9a3 3 0 1 1 4.8 2.4c-1.2.8-1.8 1.3-1.8 2.6m0 2v1.5" fill="none" stroke="#435132" strokeWidth="1.6" /></>,
 };
 

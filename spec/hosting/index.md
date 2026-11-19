@@ -8,6 +8,30 @@
 
 The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` points to the app entry.
 
+### Connection overrides keep the site's network
+
+The settings dialog stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash with the configured pin. An optional archive RPC must report the live RPC's genesis hash. An optional IQ Gateway must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests.
+
+```quint
+type ConnectionOverride = { liveVerified: bool, onPinnedNetwork: bool, archiveVerified: bool, gatewayReachable: bool }
+
+pure val verifiedOverride: ConnectionOverride =
+  { liveVerified: true, onPinnedNetwork: true, archiveVerified: true, gatewayReachable: true }
+pure val settingsValues = Set(
+  verifiedOverride,
+  { ...verifiedOverride, liveVerified: false },
+  { ...verifiedOverride, onPinnedNetwork: false },
+  { ...verifiedOverride, archiveVerified: false },
+  { ...verifiedOverride, gatewayReachable: false }
+)
+
+pure def overrideCanApply(settings: ConnectionOverride): bool =
+  settings.liveVerified and settings.onPinnedNetwork and settings.archiveVerified and settings.gatewayReachable
+
+pure def lawOverrideRequiresTheConfiguredNetwork(settings: ConnectionOverride): bool =
+  not(settings.onPinnedNetwork) implies not(overrideCanApply(settings))
+```
+
 ## Story: Open the app from its inscription
 
 > As a reader, I need the site and its browser assets to load from the same manifest so the build works at its inscription URL.
