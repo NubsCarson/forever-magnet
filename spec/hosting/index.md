@@ -6,7 +6,7 @@
 
 ### Static assets and Solana RPC are sufficient for runtime operations
 
-The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker. IQ Gateway is an optional way to load the same files from a site inscription.
+The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` points to the app entry.
 
 ## Story: Open the app from its inscription
 

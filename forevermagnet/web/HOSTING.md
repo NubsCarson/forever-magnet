@@ -14,6 +14,11 @@ npm run preview
 
 **Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The example builds a viewer. Set the expected genesis hash to enable wallet writes to a known network.
 
+## Pages packaging
+
+- **GitHub Pages:** Use the contents of `dist/` as the static artifact. A project site can serve it under `/<repository>/` because scripts, styles, the worker, and share links resolve beneath the app URL. Use `npm run build` on the builder so the codec gets compiled. GitHub Pages from a private repository requires an eligible plan, and the site can be public even when the source repository is private. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+- **IQ Git Pages:** The export includes root `iqpages.json` with `index.html` as its entry. The contents of `dist/` are the IQ Git site tree. The local `--git-tree` proof exercises the IQ Git tree structure and blob encoding through the existing local gateway. [IQ Git Pages format](https://github.com/IQCoreTeam/iq-git-cli#pages)
+
 ## Direct RPC configuration
 
 Serve the static export from any HTTPS origin with these build settings.
@@ -28,6 +33,8 @@ Serve the static export from any HTTPS origin with these build settings.
 An archive RPC fallback handles `getTransaction`. Recovery of a Code-In session needs account state and indexed signature history from the live endpoint. Workspace listings need that endpoint's table signature index, including the table creation transaction. Old Faithful can serve missing transactions through its JSON-RPC server. Configure its epoch coverage and `getGenesisHash`, using its upstream proxy if necessary. A native Old Faithful endpoint may omit CORS headers. Serve that RPC on the app origin or use a CORS-enabled RPC endpoint. See [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server).
 
 For a managed Triton endpoint, allow the exact frontend origin and use browser access without a backend token. Treat all `VITE_` values as public. Test actual `getTransaction` calls from the app origin and at the oldest slot your releases need. Solana's anonymous shared endpoint is rate-limited. See [Triton authentication](https://docs.triton.one/security/authentication#allowed-origins-frontend) and [Solana RPC selection](https://solana.com/docs/rpc/providers).
+
+For a Pages build, test recent and old transactions, the workspace signature index, and WebSocket confirmation from its HTTPS origin. An anonymous RPC that serves recent reads may prune the oldest workspace and linked archive data. Free RPC access also does not cover Code-In and Solana transaction fees. [Solana public endpoint limits](https://solana.com/docs/references/clusters)
 
 Surfpool signatures exist only on the local simulated ledger. Use an archive RPC serving that same ledger for local fallback tests. Old Faithful's public archives contain Solana mainnet data.
 
@@ -60,3 +67,5 @@ node scripts/publish-local-site.mjs
 The script uses a new simulated wallet, inscribes each static file, then inscribes an IQ Gateway manifest. It checks the site's normalized manifest, response MIME types and exact asset bytes. Use `--gateway-port` for a different loopback HTTP port or `--report PATH` to save its JSON evidence. If gateway verification fails after the manifest was written, rerun with `--verify SIGNATURE` to check it without writing another inscription.
 
 For a redesign of an existing local site, pass `--reuse PREVIOUS_SIGNATURE`. The script checks the previous manifest and reuses only files with the same path, MIME type, and exact bytes. It publishes a new manifest and verifies the whole site.
+
+For an IQ Git Pages rehearsal, add `--git-tree`. The publisher writes the Git tree format to Surfpool and verifies the served files. Open `/site/<signature>/index.html` to exercise the IQ Git Pages entry URL. Use `--plan --git-tree` to inspect the export without writing a transaction.

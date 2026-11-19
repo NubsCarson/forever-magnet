@@ -41,11 +41,18 @@ async function readExport(directory, directoryPrefix = "") {
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const dataUrl = (bytes, type) => `data:${type};base64,${bytes.toString("base64")}`;
 
-function transactionPlan(files, profile) {
-  const entries = files.map(({ path, type, bytes }) => {
-    const data = dataUrl(bytes, type);
+function assetObject(file, gitTree) {
+  return gitTree
+    ? { filename: `iqgit-blob:${file.path}`, type: "application/octet-stream", data: file.bytes.toString("base64") }
+    : { filename: file.path, type: file.type, data: dataUrl(file.bytes, file.type) };
+}
+
+function transactionPlan(files, profile, gitTree) {
+  const entries = files.map((file) => {
+    const { path, bytes } = file;
+    const { filename, type, data } = assetObject(file, gitTree);
     const chunks = Math.ceil(data.length / profile.chunkSize);
-    const metadata = JSON.stringify({ filetype: type, method: 0, filename: path, total_chunks: chunks, data });
+    const metadata = JSON.stringify({ filetype: type, method: 0, filename, total_chunks: chunks, data });
     const inline = chunks === 1 && Buffer.byteLength(metadata) <= profile.inlineMaxBytes;
     return { path, bytes: bytes.length, sha256: sha256(bytes), transactions: inline ? 1 : chunks + 1 };
   });
@@ -57,8 +64,13 @@ function transactionPlan(files, profile) {
   };
 }
 
-function checkExport(files) {
+function checkExport(files, gitTree) {
   for (const path of requiredFiles) assert(files.some((file) => file.path === path), `Missing ${path}`);
+  if (gitTree) {
+    const config = files.find((file) => file.path === "iqpages.json");
+    assert(config, "Missing iqpages.json in the static export");
+    assert.equal(JSON.parse(config.bytes.toString("utf8")).entry, siteIndex, "Unexpected IQ Git Pages entry file");
+  }
   const html = files.find((file) => file.path === siteIndex).bytes.toString("utf8");
   const assets = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
   assert(assets.some((path) => path.startsWith("./") && path.endsWith(".js")), "Missing relative JavaScript entry");
@@ -113,12 +125,19 @@ async function matchesAsset(base, { path, type, bytes }) {
     && Buffer.from(await response.arrayBuffer()).equals(bytes);
 }
 
-async function publish(connection, signer, path, type, bytes) {
-  console.error(`Inscribing ${path} (${bytes.length} bytes)`);
+function siteManifest(files, ids, gitTree) {
+  const paths = Object.fromEntries(files.filter(({ path }) => ids[path]).map(({ path, bytes }) => [
+    path, gitTree ? { txId: ids[path], hash: sha256(bytes) } : { id: ids[path] },
+  ]));
+  return gitTree ? paths : { index: { path: siteIndex }, paths };
+}
+
+async function publish(connection, signer, { filename, type, data }) {
+  console.error(`Inscribing ${filename} (${data.length} encoded characters)`);
   let next = 25;
-  const signature = await iq.writer.codeIn({ connection, signer }, dataUrl(bytes, type), path, 0, type, (progress) => {
+  const signature = await iq.writer.codeIn({ connection, signer }, data, filename, 0, type, (progress) => {
     if (progress < next) return;
-    console.error(`  ${path} ${progress}%`);
+    console.error(`  ${filename} ${progress}%`);
     next = (Math.floor(progress / 25) + 1) * 25;
   }, "medium");
   assert.match(signature, signaturePattern);
@@ -129,19 +148,20 @@ async function main() {
   const { values } = parseArgs({
     options: { help: { type: "boolean" }, plan: { type: "boolean" }, dist: { type: "string" },
       "gateway-port": { type: "string", default: "19112" }, report: { type: "string" },
-      verify: { type: "string" }, reuse: { type: "string" } },
+      verify: { type: "string" }, reuse: { type: "string" }, "git-tree": { type: "boolean" } },
   });
   if (values.help) {
-    console.log("Usage: node scripts/publish-local-site.mjs [--plan | --verify SIGNATURE | --reuse SIGNATURE] [--dist DIRECTORY] [--gateway-port 19112] [--report PATH]");
+    console.log("Usage: node scripts/publish-local-site.mjs [--plan | --verify SIGNATURE | --reuse SIGNATURE] [--git-tree] [--dist DIRECTORY] [--gateway-port 19112] [--report PATH]");
     return;
   }
   assert([values.plan, values.verify, values.reuse].filter(Boolean).length <= 1,
     "Use only one of --plan, --verify, or --reuse");
   const directory = values.dist ? resolve(values.dist) : fileURLToPath(new URL("../dist", import.meta.url));
   const files = await readExport(directory);
-  checkExport(files);
+  const gitTree = Boolean(values["git-tree"]);
+  checkExport(files, gitTree);
   if (values.plan) {
-    console.log(JSON.stringify(transactionPlan(files, iq.utils.LEGACY_TX_PROFILE), null, 2));
+    console.log(JSON.stringify(transactionPlan(files, iq.utils.LEGACY_TX_PROFILE, gitTree), null, 2));
     return;
   }
 
@@ -150,8 +170,8 @@ async function main() {
   const gateway = `http://127.0.0.1:${port}`;
   await gatewayRequest(gateway + "/health", 8_000);
   let signature = values.verify;
-  let plan = transactionPlan(files, iq.utils.LEGACY_TX_PROFILE);
-  const paths = Object.create(null);
+  let plan = transactionPlan(files, iq.utils.LEGACY_TX_PROFILE, gitTree);
+  const ids = Object.create(null);
   const reused = [];
   if (signature === undefined) {
     await ensureSurfpool();
@@ -160,32 +180,33 @@ async function main() {
     iq.setRpcUrl(rpc);
     const connection = new Connection(rpc, { commitment: "confirmed", wsEndpoint });
     const signer = Keypair.generate();
-    plan = transactionPlan(files, await iq.utils.resolveTxProfile(connection, signer));
+    plan = transactionPlan(files, await iq.utils.resolveTxProfile(connection, signer), gitTree);
     const previous = values.reuse ? await readSite(gateway, values.reuse) : null;
     if (previous) {
       for (const file of files) {
         const id = previous.files[file.path];
         if (typeof id === "string" && signaturePattern.test(id) && await matchesAsset(previous.base, file)) {
-          paths[file.path] = { id };
+          ids[file.path] = id;
           reused.push(file.path);
         }
       }
     }
-    const writes = plan.assets.reduce((sum, asset) => sum + (paths[asset.path] ? 0 : asset.transactions), 0);
+    const writes = plan.assets.reduce((sum, asset) => sum + (ids[asset.path] ? 0 : asset.transactions), 0);
     console.error(`Static export needs ${writes} ${plan.profile} asset transactions, plus the manifest and wallet setup. Reusing ${reused.length} assets.`);
     await fund(connection, signer);
     for (const file of files) {
-      if (paths[file.path]) continue;
-      paths[file.path] = { id: await publish(connection, signer, file.path, file.type, file.bytes) };
+      if (ids[file.path]) continue;
+      ids[file.path] = await publish(connection, signer, assetObject(file, gitTree));
     }
-    const manifestJson = JSON.stringify({ index: { path: siteIndex }, paths });
-    signature = await publish(connection, signer, "site-manifest.json", "application/json", Buffer.from(manifestJson));
+    const manifestJson = Buffer.from(JSON.stringify(siteManifest(files, ids, gitTree)));
+    signature = await publish(connection, signer, {
+      filename: "site-manifest.json", type: "application/json", data: dataUrl(manifestJson, "application/json"),
+    });
   }
   assert.match(signature, signaturePattern);
   const siteUrl = gateway + "/site/" + signature + "/";
   console.error(`Checking the local IQ Gateway site at ${siteUrl}`);
-  const manifest = { index: { path: siteIndex }, paths };
-  const evidence = { siteUrl, signature, plan, manifest, reused, verified: false };
+  const evidence = { siteUrl, signature, plan, manifest: siteManifest(files, ids, gitTree), reused, verified: false };
   const saveReport = async () => {
     if (values.report) await writeFile(resolve(values.report), JSON.stringify(evidence, null, 2) + "\n");
   };
@@ -196,10 +217,11 @@ async function main() {
   for (const file of files) {
     const id = served.files[file.path];
     assert.match(id, signaturePattern, `Invalid asset inscription for ${file.path}`);
-    if (values.verify) paths[file.path] = { id };
-    assert.equal(id, paths[file.path].id, `Manifest differs for ${file.path}`);
+    if (values.verify) ids[file.path] = id;
+    assert.equal(id, ids[file.path], `Manifest differs for ${file.path}`);
     assert(await matchesAsset(served.base, file), `Gateway type or bytes differ for ${file.path}`);
   }
+  evidence.manifest = siteManifest(files, ids, gitTree);
 
   evidence.verified = true;
   await saveReport();
