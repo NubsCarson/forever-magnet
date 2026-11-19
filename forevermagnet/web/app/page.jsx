@@ -3,9 +3,9 @@ import SiteHeader from "./site-header.jsx";
 import ClientIcon from "./client-icon.jsx";
 import WorkspacePanel from "./workspace-panel.jsx";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
-import { parseArchiveInput, size, validSignature } from "./gateway.js";
+import { parseArchiveInput, size, validSignature, WALLET_WRITES_ENABLED } from "./gateway.js";
 import { shareUrl } from "./navigation.js";
-import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, RPC_URL } from "./publisher.js";
+import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive } from "./publisher.js";
 
 const HISTORY_KEY = "forever-seed:recent-archives";
 const HISTORY_LIMIT = 8;
@@ -177,7 +177,7 @@ export default function Home() {
   }
 
   async function publish() {
-    if (!plan || !wallet || !RPC_URL || active.current) return;
+    if (!plan || !wallet || !WALLET_WRITES_ENABLED || active.current) return;
     const control = new AbortController();
     active.current = control;
     setError("");
@@ -559,7 +559,7 @@ export default function Home() {
                   }}>Clear torrent</button> : <button type="button" disabled={busy}
                     onClick={() => torrentPicker.current?.click()}>Attach .torrent…</button>}
                 </div>
-                {!RPC_URL && <p className="muted">Publishing requires a configured Solana RPC.</p>}
+                {!WALLET_WRITES_ENABLED && <p className="muted">Publishing requires a Solana RPC and its network genesis hash.</p>}
                 {(error || (!wallet && walletError)) && <p className="error" role="alert">{error || walletError}</p>}
                 {plan && <div className="prepared">
                   <h3>Prepared archive</h3>
@@ -578,9 +578,9 @@ export default function Home() {
                 <div className="dialog-actions">
                   {!plan ? <button type="submit" className="default-button" disabled={!file || busy}>Prepare file</button>
                     : <>
-                      {!wallet && <button type="button" disabled={!RPC_URL || busy || connecting}
+                      {!wallet && <button type="button" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
                         onClick={connect}>{connecting ? "Connecting…" : "Connect wallet"}</button>}
-                      <button type="button" className="default-button" disabled={!wallet || busy || !RPC_URL || stage?.phase === "ready"}
+                      <button type="button" className="default-button" disabled={!wallet || busy || !WALLET_WRITES_ENABLED || stage?.phase === "ready"}
                         onClick={publish}>Publish with wallet</button>
                     </>}
                 </div>

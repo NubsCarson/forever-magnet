@@ -3,7 +3,7 @@ import {
   WORKSPACE_OWNER, WORKSPACE_ROOT, addWorkspaceArchive, createWorkspace,
   loadWorkspace, loadWorkspaceRows, quoteWorkspace, validWorkspaceSeed,
 } from "./workspaces.js";
-import { validSignature } from "./gateway.js";
+import { RPC_URL, validSignature, WALLET_WRITES_ENABLED } from "./gateway.js";
 import { shareUrl } from "./navigation.js";
 import "./workspace-panel.css";
 
@@ -57,10 +57,10 @@ export default function WorkspacePanel({
   const [quote, setQuote] = useState(null);
   const [workspace, setWorkspace] = useState(null);
   const [creation, setCreation] = useState(readCreation);
-  const configured = Boolean(WORKSPACE_ROOT && WORKSPACE_OWNER);
+  const configured = Boolean(RPC_URL && WORKSPACE_ROOT && WORKSPACE_OWNER);
   const busy = Boolean(operation);
   const payer = wallet?.address;
-  const canWrite = Boolean(payer && workspace?.writers.includes(payer));
+  const canWrite = Boolean(WALLET_WRITES_ENABLED && payer && workspace?.writers.includes(payer));
   const alreadyAdded = workspace?.archives.some(({ signature }) => signature === archive?.signature);
 
   const run = useCallback(async (label, task, writing = false) => {
@@ -137,7 +137,7 @@ export default function WorkspacePanel({
   }
 
   function create() {
-    if (!wallet || !quote || creation?.pending) return;
+    if (!WALLET_WRITES_ENABLED || !wallet || !quote || creation?.pending) return;
     void run("Waiting for workspace confirmation…", async (signal) => {
       setQuote(null);
       const result = await createWorkspace({ name, editor, quote, onSubmission(receipt) {
@@ -196,7 +196,7 @@ export default function WorkspacePanel({
     {(operation || notice) && <p className="workspace-status" role="status">{operation || notice}</p>}
     {(error || (walletError && !wallet)) && <p className="workspace-status workspace-error" role="alert">{error || walletError}</p>}
     <div className="workspace-body" aria-busy={busy}>
-      {!configured ? <p className="workspace-status">Workspaces require a configured IQ database root and owner.</p> : <>
+      {!configured ? <p className="workspace-status">Workspaces require a Solana RPC, IQ database root, and owner.</p> : <>
         <form className="workspace-open" onSubmit={open}>
           <label htmlFor="workspace-lookup">Share link or workspace ID</label>
           <div className="workspace-open-controls">
@@ -247,7 +247,8 @@ export default function WorkspacePanel({
                   <th scope="row" className="digest">{signature}</th>
                   <td><button type="button" disabled={busy} onClick={() => openArchive(signature)}>Open archive</button></td>
                 </tr>
-              )) : <tr><td colSpan={2}>{workspace ? "No archives linked yet." : "Open a workspace to see its archives."}</td></tr>}</tbody>
+              )) : <tr><td colSpan={2}>{workspace?.nextCursor ? "No archive links in this part of the history."
+                : workspace ? "No archives linked yet." : "Open a workspace to see its archives."}</td></tr>}</tbody>
             </table>
           </div>
           {workspace?.nextCursor && <div className="workspace-list-foot">
@@ -265,13 +266,14 @@ export default function WorkspacePanel({
             <p>Anyone with the share link can browse these archives.</p>
             {copied === "failure" && <input aria-label="Workspace share link" readOnly value={String(shareUrl("workspace", workspace.seed))}
               onFocus={(event) => event.target.select()} />}
-            {!wallet && <button type="button" disabled={busy || connecting} onClick={connect}>Connect editor wallet</button>}
+            {WALLET_WRITES_ENABLED && !wallet && <button type="button" disabled={busy || connecting} onClick={connect}>Connect editor wallet</button>}
             {canWrite && !archive && <p>Open an archive first, then return to this workspace to add it.</p>}
             {wallet && !canWrite && <p>This wallet can browse the workspace. Linked archives can be edited by the wallets above.</p>}
           </fieldset>}
           <form onSubmit={reviewFee}>
-            <fieldset className="workspace-create">
+            <fieldset className="workspace-create" disabled={!WALLET_WRITES_ENABLED}>
               <legend>Create workspace</legend>
+              {!WALLET_WRITES_ENABLED && <p>Creating or editing a workspace requires a pinned Solana network genesis hash.</p>}
               <label htmlFor="workspace-name">Workspace name</label>
               <input id="workspace-name" value={name} disabled={busy} required maxLength={64}
                 onChange={(event) => { setName(event.target.value); setQuote(null); }} />

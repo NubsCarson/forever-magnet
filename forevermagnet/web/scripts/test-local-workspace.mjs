@@ -5,16 +5,19 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import anchor from "@coral-xyz/anchor";
-import { Keypair, PublicKey, sendAndConfirmTransaction, Transaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, sendAndConfirmTransaction, Transaction } from "@solana/web3.js";
 import iq from "@iqlabs-official/solana-sdk";
 import { DEFAULT_WRITE_FEE_RECEIVER } from "@iqlabs-official/solana-sdk/constants";
-import { RPC, connection, surfpoolRpc } from "../../../demo/surfpool/escrow-client.mjs";
+import { openCodeInReader } from "../app/chain-archive.js";
+import { readWorkspaceRows } from "../app/workspaces.js";
+import { RPC, surfpoolRpc } from "../../../demo/surfpool/escrow-client.mjs";
 
 const tableFee = 3_000_000;
 const { BN, BorshAccountsCoder } = anchor;
 const expectedCreatorShare = tableFee * 69 / 100;
 const expectedIqShare = tableFee - expectedCreatorShare;
 const inscription = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+const connection = new Connection(RPC, { commitment: "confirmed", wsEndpoint: "ws://127.0.0.1:19110" });
 
 async function fund(key) {
   const signature = await connection.requestAirdrop(key, 500_000_000);
@@ -33,14 +36,6 @@ async function transaction(signature) {
   }]);
   assert(data?.meta && !data.meta.err, "The signed transaction did not succeed");
   return data;
-}
-
-async function gatewayRead(gateway, path) {
-  const response = await fetch(gateway + path, {
-    signal: AbortSignal.timeout(15_000), redirect: "error",
-  });
-  if (!response.ok) throw new Error(`IQ Gateway returned HTTP ${response.status} for ${path}: ${(await response.text()).slice(0, 300)}`);
-  return response.json();
 }
 
 function verifyFee(data, payer, creator, rentAccounts) {
@@ -70,26 +65,20 @@ function verifyFee(data, payer, creator, rentAccounts) {
 
 const { values } = parseArgs({ options: {
   help: { type: "boolean" }, archive: { type: "string" }, report: { type: "string" },
-  "gateway-port": { type: "string", default: "19112" },
 } });
 if (values.help) {
-  console.log("Usage: node scripts/test-local-workspace.mjs --archive SIGNATURE [--gateway-port 19112] [--report PATH]");
+  console.log("Usage: node scripts/test-local-workspace.mjs --archive SIGNATURE [--report PATH]");
   process.exit(0);
 }
 assert(typeof values.archive === "string" && inscription.test(values.archive), "Pass an existing archive inscription with --archive");
-const port = Number(values["gateway-port"]);
-assert(Number.isInteger(port) && port > 0 && port <= 65_535, "Invalid gateway port");
-const gateway = `http://127.0.0.1:${port}`;
 await surfpoolRpc("surfnet_getSurfnetInfo");
 const genesisHash = await connection.getGenesisHash();
 process.env.FRESH_RPC_URL = RPC;
 process.env.RECENT_RPC_URL = RPC;
 iq.setRpcUrl(RPC);
-const config = await gatewayRead(gateway, "/api/config");
-assert.equal(config.cluster, "localnet", "Expected the local IQ Gateway");
-if (config.genesisHash) assert.equal(config.genesisHash, genesisHash);
-const asset = await gatewayRead(gateway, "/api/seed/" + values.archive);
-assert.equal(asset.signature, values.archive);
+const reader = await openCodeInReader(connection, AbortSignal.timeout(30_000));
+const manifest = JSON.parse((await reader.read(values.archive)).toString("utf8"));
+assert(typeof manifest?.name === "string" && Array.isArray(manifest.pieces), "Expected a Forever Seed archive manifest");
 
 const app = Keypair.generate();
 const payer = Keypair.generate();
@@ -135,7 +124,7 @@ const creatorAfter = await connection.getBalance(app.publicKey);
 assert.equal(creatorAfter - creatorBefore, expectedCreatorShare);
 console.error("Verified 69% app-wallet balance credit:", creatorAfter - creatorBefore, "lamports");
 
-const payload = JSON.stringify({ signature: asset.signature });
+const payload = JSON.stringify({ signature: values.archive });
 await assert.rejects(iq.writer.writeRow(connection, outsider, rootId, workspaceId, payload),
   /signer not in writers/);
 // Exercise the program's writer policy even when a client has not run the SDK's guard.
@@ -168,21 +157,19 @@ assert.deepEqual(rejected.value.err, { InstructionError: [1, { Custom: notAuthor
 
 const reference = await iq.writer.writeRow(connection, editor, rootId, workspaceId, payload);
 await transaction(reference);
-const route = `/table/${table.toBase58()}/rows?fresh=true`;
-const tableRows = await gatewayRead(gateway, route);
-assert(tableRows.rows?.some((row) => row.signature === asset.signature),
-  "The public gateway did not return the confirmed archive reference");
+const tableRows = await readWorkspaceRows(connection, root, table, null, AbortSignal.timeout(30_000));
+assert.deepEqual(tableRows, { archives: [{ signature: values.archive }], nextCursor: null },
+  "Solana history did not return the confirmed archive reference");
 assert.equal(await connection.getBalance(app.publicKey), creatorAfter,
   "An ordinary archive reference must not pay the app creator a table-creation fee");
 
 const evidence = {
   environment: "offline Surfpool",
   rpc: RPC,
-  gateway,
   genesisHash,
   root: { id: rootId, address: root.toBase58(), creator: appAddress, setup },
   workspace: { id: workspaceId, address: table.toBase58(), payer: payerAddress, editor: editor.publicKey.toBase58(),
-    creation, archive: asset.signature, reference, publicRead: route, nonWriterDeniedBySdk: true,
+    creation, archive: values.archive, reference, publicRead: "Solana transaction history", nonWriterDeniedBySdk: true,
     simulatedUnauthorizedWrite: rejected.value.err },
   fee: { ...fee, creatorBalanceBefore: creatorBefore, creatorBalanceAfter: creatorAfter },
 };

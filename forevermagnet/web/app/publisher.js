@@ -3,10 +3,9 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { openCodeInReader } from "./chain-archive.js";
-import { API, connectArchiveRpc, GENESIS_HASH, isLoopback, RPC_WS_URL } from "./gateway.js";
+import { connectArchiveRpc, GENESIS_HASH } from "./gateway.js";
 import { BLOCK_SIZE, directInfoHash, matchTorrent, safeName } from "./metainfo.js";
 
-export { RPC_URL } from "./gateway.js";
 export { BLOCK_SIZE } from "./metainfo.js";
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -110,32 +109,15 @@ export async function connectIqRpc(signal) {
     connectArchiveRpc(signal), import("@iqlabs-official/solana-sdk"),
   ]);
   setRpcUrl(connection.rpcEndpoint);
-  if (GENESIS_HASH) {
-    if (await connection.getGenesisHash() !== GENESIS_HASH) {
-      throw new Error("The configured Solana RPC returned the wrong genesis hash.");
-    }
-    signal.throwIfAborted();
-    return connection;
+  if (GENESIS_HASH && await connection.getGenesisHash() !== GENESIS_HASH) {
+    throw new Error("The configured Solana RPC returned the wrong genesis hash.");
   }
-  const gateway = new URL(API + "/api/config", window.location.href);
-  const [response, genesisHash] = await Promise.all([
-    fetch(gateway, { cache: "no-store", redirect: "error", signal }),
-    connection.getGenesisHash(),
-  ]);
   signal.throwIfAborted();
-  if (!response.ok) throw new Error("Could not verify the gateway’s Solana network.");
-  const config = await response.json();
-  // Older Surfpool gateways identify localnet but do not expose a genesis hash.
-  const legacyLocal = config?.genesisHash === undefined && config?.cluster === "localnet"
-    && [window.location.hostname, gateway.hostname, new URL(connection.rpcEndpoint).hostname].every(isLoopback)
-    && (!RPC_WS_URL || isLoopback(new URL(RPC_WS_URL).hostname));
-  if (!legacyLocal && config?.genesisHash !== genesisHash) {
-    throw new Error("The Solana RPC and IQ Gateway must use the same network.");
-  }
   return connection;
 }
 
 export async function connectSdk(wallet, signal) {
+  if (!GENESIS_HASH) throw new Error("Set the Solana network genesis hash before enabling wallet writes.");
   const [connection, { PublicKey }] = await Promise.all([
     connectIqRpc(signal), import("@solana/web3.js"),
   ]);

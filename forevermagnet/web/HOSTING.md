@@ -1,6 +1,6 @@
-# Static hosting through IQ Gateway
+# Static hosting and Solana RPC
 
-The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. The worker loads the gzip-compressed WebAssembly from the same directory and decompresses it in the browser. IQ Gateway can serve the bundle from a site manifest at `/site/<signature>/`. The trailing slash gives the browser the correct base for these URLs.
+The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. Any static HTTP host can serve the export. The browser talks to Solana RPC for archive reads, workspace listings, and wallet writes. IQ Gateway can also serve the static files from a site manifest at `/site/<signature>/`. Keep the trailing slash when serving from a directory.
 
 From this directory, use Node 20.19+ in the 20.x line or Node 22.12+ and a Rust toolchain with the `wasm32-unknown-unknown` target. The codec build accepts the Rust `llvm-tools` component or system `llvm-ar`. Set `AR_wasm32_unknown_unknown` to an explicit archiver path when needed.
 
@@ -9,10 +9,10 @@ npm ci
 rustup target add wasm32-unknown-unknown
 VITE_FM_RPC_URL=http://127.0.0.1:19109 \
 VITE_FM_RPC_WS_URL=ws://127.0.0.1:19110 npm run build
-node scripts/publish-local-site.mjs --plan
+npm run preview
 ```
 
-**Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The frontend uses same-origin IQ Gateway for app configuration and workspace listings by default. Set `VITE_FM_API_URL` at build time if that gateway lives on another origin. These build settings are visible to every browser.
+**Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The example builds a viewer. Set the expected genesis hash to enable wallet writes to a known network.
 
 ## Direct RPC configuration
 
@@ -22,34 +22,34 @@ Serve the static export from any HTTPS origin with these build settings.
 | --- | --- |
 | `VITE_FM_RPC_URL` | Browser-accessible live Solana JSON-RPC for reads and wallet transactions |
 | `VITE_FM_RPC_WS_URL` | Optional browser-accessible WebSocket for transaction confirmation |
-| `VITE_FM_GENESIS_HASH` | Expected genesis hash of the selected network. When set, the writer checks the RPC directly and does not need IQ Gateway's `/api/config`. |
+| `VITE_FM_GENESIS_HASH` | Expected genesis hash of the selected network. Required for browser wallet writes. The app verifies the live RPC against it before asking for a signature. |
 | `VITE_FM_HISTORY_RPC_URL` | Optional archival JSON-RPC for missing Code-In transactions. The browser checks its genesis hash before sending it a transaction lookup. |
 
-An archive RPC fallback handles `getTransaction` only. Recovery of an older Code-In session still needs account state and indexed signature history from the live endpoint. Old Faithful can serve history through its JSON-RPC server. Configure its epoch coverage and `getGenesisHash`, using its upstream proxy if necessary. The public CAR file host serves archival data rather than JSON-RPC. See [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server).
+An archive RPC fallback handles `getTransaction`. Recovery of a Code-In session needs account state and indexed signature history from the live endpoint. Workspace listings need that endpoint's table signature index, including the table creation transaction. Old Faithful can serve missing transactions through its JSON-RPC server. Configure its epoch coverage and `getGenesisHash`, using its upstream proxy if necessary. A native Old Faithful endpoint may omit CORS headers. Serve that RPC on the app origin or use a CORS-enabled RPC endpoint. See [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server).
 
 For a managed Triton endpoint, allow the exact frontend origin and use browser access without a backend token. Treat all `VITE_` values as public. Test actual `getTransaction` calls from the app origin and at the oldest slot your releases need. Solana's anonymous shared endpoint is rate-limited. See [Triton authentication](https://docs.triton.one/security/authentication#allowed-origins-frontend) and [Solana RPC selection](https://solana.com/docs/rpc/providers).
 
-This mode covers publishing and downloading individual archives. Shared workspace row listings still use IQ Gateway. If you serve the HTML and assets from an IQ site inscription, a site host is also needed to deliver the initial web page. Surfpool signatures exist only on the local simulated ledger.
+Surfpool signatures exist only on the local simulated ledger. Use an archive RPC serving that same ledger for local fallback tests. Old Faithful's public archives contain Solana mainnet data.
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
 
 ## Shared workspaces on Surfpool
 
-Start the existing [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the workspace proof with an archive signature that IQ Gateway can already open.
+Start the existing [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the workspace proof with an archive signature on the Surfpool ledger.
 
 ```sh
 node scripts/test-local-workspace.mjs --archive SIGNATURE --report /path/to/workspace-proof.json
 ```
 
-The test creates a disposable app database root with a 3,000,000-lamport table fee. A separate wallet opens a workspace. The test records the confirmed transfers, changes to both recipient balances, rent, and network fee. It also adds a reference with the invited editor and simulates a write from an unauthorized wallet.
+The test creates a disposable app database root with a 3,000,000-lamport table fee. A separate wallet opens a workspace. The test records the confirmed transfers, changes to both recipient balances, rent, and network fee. It also adds a reference with the invited editor, reads the workspace directly from Solana RPC, and simulates a write from an unauthorized wallet.
 
-Use `root.id` and `root.creator` from the report as `VITE_FM_WORKSPACE_ROOT` and `VITE_FM_WORKSPACE_OWNER` when building the local preview. Set `VITE_FM_API_URL=http://127.0.0.1:19112` for a preview served on a different port than IQ Gateway. Open **Workspaces** and use the workspace ID in the report, or append it as `?workspace=<id>` to the preview URL.
+Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WORKSPACE_ROOT`, `VITE_FM_WORKSPACE_OWNER`, and `VITE_FM_GENESIS_HASH` when building the local preview. Open **Workspaces** and use the workspace ID in the report, or append it as `?workspace=<id>` to the preview URL.
 
 Creation requires a configured on-chain table fee override. The app checks the database root owner and the fee before and after wallet approval. The current table instruction does not take a maximum-fee argument. The table lists existing Code-In archives, and viewers can open the share link without a wallet. The workspace creator can add one optional editor at creation.
 
-To add an archive from a link, paste it in **Open inscription**, then return to **Workspaces** and select **Add selected archive**. A legacy Forever Seed torrent URL or matching magnet can identify its existing inscription.
+To add an archive from a link, paste it in **Add Link**, then return to **Workspaces** and select **Add selected archive**. A legacy Forever Seed torrent URL or matching magnet can identify its existing inscription.
 
-## Local site inscription
+## Optional local site inscription
 
 With offline Surfpool on port 19109 and the local IQ Gateway on port 19112, inscribe and verify the static export.
 

@@ -1,5 +1,13 @@
 # Frontend hosting
 
+## Story: Use the app from a static host
+
+> As a downloader or publisher, I want the app to talk directly to Solana RPC after loading from a static host.
+
+### Static assets and Solana RPC are sufficient for runtime operations
+
+The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker. IQ Gateway is an optional way to load the same files from a site inscription.
+
 ## Story: Open the app from its inscription
 
 > As a reader, I need the site and its browser assets to load from the same manifest so the build works at its inscription URL.

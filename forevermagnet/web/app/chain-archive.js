@@ -82,9 +82,12 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
       if (!decoded || !accepts(decoded.name)) continue;
       const [writer, account] = instruction.accountKeyIndexes;
       results.push({
+        name: decoded.name,
         data: decoded.data,
         writer: writer < message.header.numRequiredSignatures ? keys.get(writer)?.toBase58() : undefined,
         account: keys.get(account),
+        keyAt: (position) => keys.get(instruction.accountKeyIndexes[position]),
+        signsAt: (position) => instruction.accountKeyIndexes[position] < message.header.numRequiredSignatures,
       });
     }
     return results;
@@ -153,22 +156,70 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
     return chunks.join("");
   }
 
+  function describe(finalize) {
+    const { on_chain_path: path, metadata } = finalize.data;
+    let meta;
+    try { meta = JSON.parse(metadata); }
+    catch { return { error: "This Code-In inscription has invalid metadata." }; }
+    if (path === "") return { path, data: meta?.data };
+    const count = meta?.total_chunks;
+    if (!Number.isInteger(count) || count < 1 || count > MAX_CHUNKS) return { error: "Invalid IQ chunk count." };
+    const linked = isSignature(path);
+    if (!linked && (typeof path !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(path))) {
+      return { error: "Invalid IQ history path." };
+    }
+    return { path, count, linked, writer: finalize.writer };
+  }
+
+  async function contents({ path, data, count, linked, writer }, signature) {
+    if (path === "") return data;
+    return linked ? readLinked(path, count, writer) : readSession(path, count, writer, signature);
+  }
+
+  const workspaceInstructions = new Map([["db_code_in", "user"], ["create_table", "signer"]]
+    .map(([instruction, signer]) => {
+      const definition = IQ_IDL.instructions.find(({ name }) => name === instruction);
+      const positions = ["db_root", "table", signer].map((account) =>
+        definition?.accounts.findIndex(({ name }) => name === account) ?? -1);
+      return [instruction, positions];
+    }));
+
+  async function readWorkspaceRows(signature, root, table) {
+    requireValid(isSignature(signature), "Invalid workspace transaction signature.");
+    const rows = [];
+    let created = false;
+    for (const record of instructions(await transaction(signature), (name) => workspaceInstructions.has(name))) {
+      const [rootIndex, tableIndex, signerIndex] = workspaceInstructions.get(record.name);
+      requireValid(rootIndex >= 0 && tableIndex >= 0 && signerIndex >= 0,
+        "The installed IQ SDK cannot verify workspace transaction accounts.");
+      if (!record.keyAt(rootIndex)?.equals(root) || !record.keyAt(tableIndex)?.equals(table) || !record.signsAt(signerIndex)) {
+        continue;
+      }
+      if (record.name === "create_table") {
+        created = true;
+        continue;
+      }
+      const reference = describe({ data: record.data, writer: record.keyAt(signerIndex)?.toBase58() });
+      if (reference.error) continue;
+      let row = await contents(reference, signature);
+      if (typeof row === "string") {
+        try { row = JSON.parse(row); }
+        catch { continue; }
+      }
+      if (row && typeof row === "object" && !Array.isArray(row) && isSignature(row.signature)) rows.push(row.signature);
+    }
+    return { rows, created };
+  }
+
   return {
-    isSignature,
+    isSignature, readWorkspaceRows,
     async read(signature) {
       requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
       const finalize = instructions(await transaction(signature), (name) => FINALIZE.has(name))[0];
       requireValid(finalize?.writer, "The transaction is missing a signed IQ Code-In inscription.");
-      const { on_chain_path: path, metadata } = finalize.data;
-      let meta;
-      try { meta = JSON.parse(metadata); }
-      catch { throw new Error("This Code-In inscription has invalid metadata."); }
-      if (path === "") return decodeObject(meta?.data);
-      const count = meta?.total_chunks;
-      requireValid(Number.isInteger(count) && count >= 1 && count <= MAX_CHUNKS, "Invalid IQ chunk count.");
-      if (isSignature(path)) return decodeObject(await readLinked(path, count, finalize.writer));
-      requireValid(typeof path === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(path), "Invalid IQ history path.");
-      return decodeObject(await readSession(path, count, finalize.writer, signature));
+      const reference = describe(finalize);
+      requireValid(!reference.error, reference.error);
+      return decodeObject(await contents(reference, signature));
     },
   };
 }

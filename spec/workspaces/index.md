@@ -60,3 +60,32 @@ pure def lawVerifiedSplitCreditsAppCreator(receipt: FeeReceipt): bool =
 ### Anyone can read archive references and the table enforces who can write
 
 The collection stores Code-In inscription signatures and references existing archives. Opening a reference uses the normal archive lookup. The creator and invited editor are the table's writers. The browser shows the selected archive by name, checks the latest links immediately before requesting a write, and offers a workspace refresh if confirmation is uncertain. The browser exercises public reading, adding an entry, and reopening the same collection.
+
+### Only successful IQ writes to the selected table count as links
+
+The browser reads the table account and its transaction history directly from Solana. It accepts a row when a successful IQ `db_code_in` instruction names the expected root and table, has the required signer, and contains a valid archive signature. The model observes confirmation status, the decoded instruction and accounts, and the verified row payload from Solana RPC.
+
+```quint
+type WorkspaceRow = { succeeded: bool, iqWrite: bool, sameRootAndTable: bool, signed: bool, validReference: bool }
+pure val sampleRow: WorkspaceRow =
+  { succeeded: true, iqWrite: true, sameRootAndTable: true, signed: true, validReference: true }
+pure val rowValues = Set(
+  sampleRow,
+  { ...sampleRow, succeeded: false },
+  { ...sampleRow, iqWrite: false },
+  { ...sampleRow, sameRootAndTable: false },
+  { ...sampleRow, signed: false },
+  { ...sampleRow, validReference: false }
+)
+
+pure def workspaceRowVisible(row: WorkspaceRow): bool =
+  row.succeeded and row.iqWrite and row.sameRootAndTable and row.signed and row.validReference
+
+pure def lawUnverifiedRowStaysHidden(row: WorkspaceRow): bool =
+  (not(row.succeeded) or not(row.iqWrite) or not(row.sameRootAndTable) or not(row.signed) or not(row.validReference))
+    implies not(workspaceRowVisible(row))
+```
+
+### Pagination tracks scanned signatures
+
+The browser scans up to 50 signatures per page, retrieves transactions for successful entries, and preserves the RPC scan order. Failed or unrelated transactions do not count as links and do not stop pagination. The browser continues from the last scanned signature and finishes once it finds the signed creation of this table. When a provider cannot serve a needed transaction or its index ends before creation, the browser reports incomplete history. The RPC supplies the signature index and transaction availability.

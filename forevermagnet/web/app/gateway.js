@@ -1,12 +1,12 @@
 import { Buffer } from "buffer";
 
-export const API = (import.meta.env?.VITE_FM_API_URL || "").replace(/\/+$/, "");
 export const RPC_URL = import.meta.env?.VITE_FM_RPC_URL || "";
-export const RPC_WS_URL = import.meta.env?.VITE_FM_RPC_WS_URL || "";
+const RPC_WS_URL = import.meta.env?.VITE_FM_RPC_WS_URL || "";
 export const GENESIS_HASH = (import.meta.env?.VITE_FM_GENESIS_HASH || "").trim();
+export const WALLET_WRITES_ENABLED = Boolean(RPC_URL && GENESIS_HASH);
 const HISTORY_RPC_URL = (import.meta.env?.VITE_FM_HISTORY_RPC_URL || "").trim();
 
-export function isLoopback(host) {
+function isLoopback(host) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(host);
 }
 

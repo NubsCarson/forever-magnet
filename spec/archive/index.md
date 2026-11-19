@@ -53,7 +53,7 @@ pure def lawInvalidArchiveCannotDownload(read: BrowserRead): bool =
 
 ## Story: Publish from the hosted frontend
 
-> As a publisher, I want to open the frontend from IQ Gateway, prepare a file in my browser, and sign its Code-In writes with my wallet.
+> As a publisher, I want to open the frontend from a static host, prepare a file in my browser, and sign its Code-In writes with my wallet.
 
 ### Code-In writes require the connected wallet and the configured network
 
@@ -61,7 +61,7 @@ The browser compresses the payload, asks the wallet to sign, and submits the wri
 
 Preparation and recovery share the same torrent filename and attribute validation. The publisher reuses a recorded Code-In receipt if verification needs to be retried.
 
-The browser compares the publishing RPC genesis hash with a configured network hash or the gateway's hash before the first wallet signature. A legacy `localnet` gateway without a genesis hash is accepted only when the browser, RPC, gateway, and any configured WebSocket endpoint use loopback.
+Browser publishing requires a configured network genesis hash. Before requesting the first signature, the browser checks that the publishing RPC returns that hash.
 
 ```quint
 type BrowserWrite = { connected: bool, matchingNetwork: bool, approved: bool, archiveVerified: bool }

@@ -2,14 +2,14 @@
 
 ## Rehearse on Surfpool
 
-Use the [static frontend build and site verifier](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Verify every served asset against the export. Approve a new archive with a disposable browser wallet. Reopen it in a browser without a wallet, block the gateway archive routes, and compare the download from Solana with the original payload.
+Use the [static frontend build](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Serve the export on a static preview host and allow only that host and Surfpool in the browser. Use a disposable wallet to publish an archive, create a workspace, and link the archive. Reopen the workspace without a wallet and compare the download with the original payload.
 
 Run the Rust gateway tests, the demo smoke checks, the IQ Gateway tests, and the Vibestack checks for the [application](spec/index.md), the [demo](demo/surfpool/spec/index.md), and the IQ Gateway checkout. Review the spec changes before accepting them. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
 
 ## Public launch gates
 
-- Serve the wallet app on a fresh, dedicated HTTPS hostname. Configure IQ Gateway with `FOREVER_SEED_PUBLIC_ORIGIN` and `FOREVER_SEED_SITE_MANIFEST` for the reviewed release, and preserve that host header through the proxy. Verify the wallet origin serves only the pinned app and its allowed routes. Use a browser RPC with the same genesis hash as the gateway's Code-In reader.
-- Confirm the public gateway RPC retains Code-In transaction history and can handle the expected traffic. The current SDK reader can walk linked or session history without a hard per-object RPC budget. Add or verify a bounded, cancellable reader before exposing archive routes to untrusted public traffic.
+- Serve the wallet app on a dedicated HTTPS hostname. Verify that it serves the reviewed bundle and that the browser RPC returns the genesis hash pinned in the build. If hosting from a site inscription, also pin the reviewed site manifest at the host.
+- Confirm the browser RPC retains the signature index and transaction history needed by workspace and Code-In reads and can handle the expected traffic. Test a historical archive and workspace from the real app origin. If serving legacy gateway archive routes, verify their RPC budgets separately.
 - Review the production dependency advisories before release. In particular, the current Code-In SDK and Anchor dependency chain have reports without a compatible automatic fix. Audit results include advisories inherited by parent packages.
 - Keep paid seeding out of the public release until the escrow has a refund and rent-recovery policy, the payee is a controlled wallet, and independent probe operators retain their keys across restarts. The Surfpool escrow and same-host probes exercise payout rules for a simulated campaign.
 

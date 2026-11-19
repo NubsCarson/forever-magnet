@@ -1,12 +1,12 @@
 import { Buffer } from "buffer";
-import { loadChainArchive } from "./chain-archive.js";
-import { API, validSignature } from "./gateway.js";
+import { loadChainArchive, openCodeInReader } from "./chain-archive.js";
 import { connectIqRpc, connectSdk } from "./publisher.js";
 
 export const WORKSPACE_ROOT = (import.meta.env?.VITE_FM_WORKSPACE_ROOT || "").trim();
 export const WORKSPACE_OWNER = (import.meta.env?.VITE_FM_WORKSPACE_OWNER || "").trim();
 const COLUMN = "signature";
 const PAGE_SIZE = 50;
+const READ_CONCURRENCY = 4;
 
 export function validWorkspaceSeed(seed) {
   return typeof seed === "string" && /^[a-f0-9]{32}$/.test(seed);
@@ -103,24 +103,45 @@ async function workspaceTable(connection, accounts, signal) {
   return { name: meta.name, writers: meta.writers.map((writer) => writer.toBase58()) };
 }
 
-async function archiveRows(address, cursor, signal) {
-  if (cursor && !validSignature(cursor)) throw new Error("Invalid workspace page cursor.");
-  const parameters = new URLSearchParams({ limit: String(PAGE_SIZE), fresh: "true" });
-  if (cursor) parameters.set("before", cursor);
-  const response = await fetch(`${API}/table/${address}/rows?${parameters}`, {
-    cache: "no-store", redirect: "error", signal,
-  });
-  if (!response.ok) throw new Error("IQ Gateway could not read this workspace. Try refreshing.");
-  const page = await response.json();
-  if (page?.tablePda !== address || !Array.isArray(page.rows) || page.rows.length > PAGE_SIZE
-      || (page.nextCursor !== null && (!validSignature(page.nextCursor) || page.nextCursor === cursor))) {
-    throw new Error("IQ Gateway returned an invalid workspace page.");
+export async function readWorkspaceRows(connection, root, table, cursor, signal) {
+  const reader = await openCodeInReader(connection, signal, true);
+  if (cursor != null && !reader.isSignature(cursor)) throw new Error("Invalid workspace page cursor.");
+  let history;
+  try {
+    history = await connection.getSignaturesForAddress(table, { limit: PAGE_SIZE, before: cursor ?? undefined });
+  } catch (failure) {
+    signal.throwIfAborted();
+    throw new Error("Could not read the workspace signature index from Solana. Try refreshing.", { cause: failure });
   }
-  // The gateway marks decoded row payloads with __txSignature. Skip raw
-  // transaction records so their signatures cannot be mistaken for archives.
-  const ids = new Set(page.rows.filter((row) => validSignature(row?.__txSignature)
-    && validSignature(row.signature)).map((row) => row.signature));
-  return { archives: Array.from(ids, (signature) => ({ signature })), nextCursor: page.nextCursor };
+  signal.throwIfAborted();
+  const scanned = new Set();
+  for (const { signature } of history) {
+    if (!reader.isSignature(signature) || signature === cursor || scanned.has(signature)) {
+      throw new Error("Solana RPC returned an invalid workspace signature page.");
+    }
+    scanned.add(signature);
+  }
+  if (history.length > PAGE_SIZE) throw new Error("Solana RPC returned an invalid workspace signature page.");
+
+  const signatures = history.filter(({ err }) => err === null);
+  const archives = new Map();
+  for (let offset = 0; offset < signatures.length; offset += READ_CONCURRENCY) {
+    signal.throwIfAborted();
+    const batch = signatures.slice(offset, offset + READ_CONCURRENCY);
+    // Inspect results in scan order so an unavailable record older than the
+    // table creation transaction does not make this workspace unreadable.
+    const results = await Promise.allSettled(batch.map(({ signature }) => reader.readWorkspaceRows(signature, root, table)));
+    for (const result of results) {
+      signal.throwIfAborted();
+      if (result.status === "rejected") throw result.reason;
+      for (const signature of result.value.rows) archives.set(signature, { signature });
+      if (result.value.created) return { archives: [...archives.values()], nextCursor: null };
+    }
+  }
+  if (history.length < PAGE_SIZE) {
+    throw new Error("This Solana RPC is missing the workspace's older history. Use an RPC with a complete signature index.");
+  }
+  return { archives: [...archives.values()], nextCursor: history.at(-1).signature };
 }
 
 export async function loadWorkspace(seed, signal) {
@@ -131,13 +152,13 @@ export async function loadWorkspace(seed, signal) {
     confirmedRoot(connection, accounts, signal),
     workspaceTable(connection, accounts, signal),
   ]);
-  return { seed, address, ...meta, ...await archiveRows(address, null, signal) };
+  return { seed, address, ...meta, ...await readWorkspaceRows(connection, accounts.root, accounts.table, null, signal) };
 }
 
 export async function loadWorkspaceRows(seed, cursor, signal) {
   if (!validWorkspaceSeed(seed)) throw new Error("Enter a valid workspace ID.");
-  const accounts = await workspaceAccounts(seed);
-  return archiveRows(accounts.table.toBase58(), cursor, signal);
+  const [connection, accounts] = await Promise.all([connectIqRpc(signal), workspaceAccounts(seed)]);
+  return readWorkspaceRows(connection, accounts.root, accounts.table, cursor, signal);
 }
 
 export async function createWorkspace({ name, editor, quote, onSubmission }, wallet, signal) {
@@ -203,8 +224,7 @@ export async function addWorkspaceArchive(seed, archiveSignature, wallet, signal
     throw new Error("This wallet is not an editor of the workspace.");
   }
   await loadChainArchive(archiveSignature, signal);
-  const address = accounts.table.toBase58();
-  const linked = async () => (await archiveRows(address, null, signal)).archives
+  const linked = async () => (await readWorkspaceRows(connection, accounts.root, accounts.table, null, signal)).archives
     .some(({ signature }) => signature === archiveSignature);
   if (await linked()) return false;
   let mayBeSubmitted = false;
