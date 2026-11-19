@@ -1,10 +1,20 @@
-export const API = process.env.NEXT_PUBLIC_FM_API_URL || "http://127.0.0.1:8686";
+export const API = (import.meta.env?.VITE_FM_API_URL || "").replace(/\/+$/, "");
 
-export async function request(path, options) {
-  const response = await fetch(API + path, { cache: "no-store", ...options });
+export function validSignature(value) {
+  return typeof value === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(value);
+}
+
+export async function loadArchive(signature, signal) {
+  if (!validSignature(signature)) throw new Error("Enter an IQ inscription signature.");
+  const path = API + "/api/seed/" + encodeURIComponent(signature);
+  const response = await fetch(path, { cache: "no-store", signal });
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(body?.error || "The gateway could not complete the request.");
-  return body;
+  if (body?.signature !== signature || !/^[a-f0-9]{40}$/.test(body.info_hash)
+    || typeof body.magnet !== "string" || !body.magnet.startsWith("magnet:?")) {
+    throw new Error("The gateway returned invalid archive details.");
+  }
+  return { ...body, torrent: path + "/torrent", file: body.file ? path + "/file" : null };
 }
 
 export function size(bytes = 0) {

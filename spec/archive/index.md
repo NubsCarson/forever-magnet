@@ -1,5 +1,40 @@
 # Archive
 
+## Story: Publish from the hosted frontend
+
+> As a publisher, I want to open the frontend from IQ Gateway, prepare a file in my browser, and sign its Code-In writes with my wallet.
+
+### Code-In writes require the connected wallet and the configured network
+
+The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published archive through IQ Gateway before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
+
+```quint
+type BrowserWrite = { connected: bool, matchingNetwork: bool, approved: bool, archiveVerified: bool }
+
+pure val readyWrite: BrowserWrite =
+  { connected: true, matchingNetwork: true, approved: true, archiveVerified: true }
+pure val writeValues = Set(
+  readyWrite,
+  { ...readyWrite, connected: false },
+  { ...readyWrite, matchingNetwork: false },
+  { ...readyWrite, approved: false },
+  { ...readyWrite, archiveVerified: false }
+)
+
+pure def walletWriteIsAuthorized(write: BrowserWrite): bool =
+  write.connected and write.matchingNetwork and write.approved
+
+pure def archiveCanBeShared(write: BrowserWrite): bool =
+  walletWriteIsAuthorized(write) and write.archiveVerified
+
+pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
+  archiveCanBeShared(write) implies write.archiveVerified
+```
+
+### A hosted release loads its assets from its own site inscription
+
+Scripts, stylesheets, and the compression worker and WASM load beneath the site URL. IQ Gateway serves the same site's assets and archive routes. This behavior is exercised in a browser against the actual served export.
+
 ## Story: Recover the original torrent
 
 > As a publisher, I want a seed to reconstruct the original file bytes and torrent identity from IQ history so a new peer can serve the same torrent.

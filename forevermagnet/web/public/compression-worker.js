@@ -1,10 +1,12 @@
+// Forever Seed loads a gzip-compressed codec asset from the site manifest.
 self.onmessage = async ({ data: file }) => {
   try {
-    const response = await fetch(new URL("forevermagnet-codec.wasm", self.location.href));
-    if (!response.ok) throw new Error("Could not load the WebAssembly compressor.");
-    const { instance } = response.headers.get("Content-Type") === "application/wasm"
-      ? await WebAssembly.instantiateStreaming(response)
-      : await WebAssembly.instantiate(await response.arrayBuffer());
+    const response = await fetch(new URL("forevermagnet-codec.wasm.gz", self.location.href));
+    if (!response.ok || !response.body) throw new Error("Could not load the WebAssembly compressor.");
+    const wasmResponse = new Response(response.body.pipeThrough(new DecompressionStream("gzip")), {
+      headers: { "Content-Type": "application/wasm" },
+    });
+    const { instance } = await WebAssembly.instantiateStreaming(wasmResponse);
     const { memory, fm_alloc, fm_free, fm_block_size, fm_pack } = instance.exports;
     const block = fm_block_size();
     const header = new Uint8Array(12);

@@ -1,0 +1,45 @@
+# Frontend hosting
+
+## Story: Open the app from its inscription
+
+> As a reader, I need the site and its browser assets to load from the same manifest so the build works at its inscription URL.
+
+### Browser assets resolve within the requested manifest
+
+The stamped static export uses directory-relative asset URLs. The gateway serves the manifest selected by the site's canonical directory URL. The model takes URL resolution, manifest lookup and inscription bytes as observations from the browser and gateway. The staging check compares observed file bytes with the static export.
+
+```quint
+type AssetCheck = { withinManifest: bool, fileInManifest: bool, bytesMatchExport: bool }
+pure val verifiedAsset: AssetCheck = { withinManifest: true, fileInManifest: true, bytesMatchExport: true }
+pure val assetValues = Set(
+  verifiedAsset,
+  { ...verifiedAsset, withinManifest: false },
+  { ...verifiedAsset, fileInManifest: false },
+  { ...verifiedAsset, bytesMatchExport: false }
+)
+
+pure def assetVerified(asset: AssetCheck): bool =
+  asset.withinManifest and asset.fileInManifest and asset.bytesMatchExport
+pure def lawWrongScopeRejects(asset: AssetCheck): bool =
+  not(asset.withinManifest) implies not(assetVerified(asset))
+pure def lawWrongFileRejects(asset: AssetCheck): bool =
+  (not(asset.fileInManifest) or not(asset.bytesMatchExport)) implies not(assetVerified(asset))
+```
+
+### Local staging publishes through Surfpool on loopback
+
+The staging tool writes through a fixed loopback RPC after detecting Surfpool, uses a newly generated wallet and verifies the result at a loopback IQ Gateway. RPC identity and endpoint selection come from the HTTP and signer setup.
+
+```quint
+type LocalStage = { surfpool: bool, rpcLoopback: bool, gatewayLoopback: bool, freshWallet: bool }
+pure val localStage: LocalStage = { surfpool: true, rpcLoopback: true, gatewayLoopback: true, freshWallet: true }
+pure val stageValues = Set(
+  localStage, { ...localStage, surfpool: false }, { ...localStage, rpcLoopback: false },
+  { ...localStage, gatewayLoopback: false }, { ...localStage, freshWallet: false }
+)
+
+pure def stagingAllowed(stage: LocalStage): bool =
+  stage.surfpool and stage.rpcLoopback and stage.gatewayLoopback and stage.freshWallet
+pure def lawExternalStagingRejects(stage: LocalStage): bool =
+  (not(stage.rpcLoopback) or not(stage.gatewayLoopback)) implies not(stagingAllowed(stage))
+```

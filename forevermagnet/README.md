@@ -1,61 +1,18 @@
-# ForeverMagnet
+# Forever Seed archive reference
 
-> Modified for Forever Seed to make the application service fee opt-in.
+> Modified for Forever Seed to use wallet-signed browser publication and make the reference Rust gateway fee opt-in.
 
-ForeverMagnet turns any nonempty file into a share page, a BitTorrent v1 magnet, and a standard `.torrent`. A Rust WebAssembly worker packs each file in the browser before upload. It compares Zstandard, Brotli, and DEFLATE on 256 KiB blocks and keeps raw bytes whenever compression would take more storage. The Rust gateway verifies the packed data, estimates the SOL cost, and publishes it through IQ Labs Code In after approval. All downloads and torrents reconstruct the original bytes.
+The [static frontend](web/HOSTING.md) compresses a local file with WebAssembly and uses the connected wallet to publish its archive through the IQLabs SDK. IQ Gateway reads and serves the archived bytes. Start with the [Surfpool demo](../demo/surfpool/README.md) for local testing.
 
-## Run on localnet
+The browser can create a v1 torrent from a local file. It also accepts a matching public single-file v1 .torrent and verifies its original pieces before signing, preserving its infohash. The archive reader serves existing multi-file archives as well. Open an archive by its Code-In signature to get its magnet and torrent links.
 
-Install Rust with the WebAssembly target and LLVM tools, Clang, Node.js 22+, and Agave's Solana tools. FFmpeg with libx264 and AAC is needed for optional compatible torrent playback. Run these commands from the ForeverMagnet directory. Use a fresh local keypair for the first launch.
+## Reference Rust gateway
 
-```sh
-rustup target add wasm32-unknown-unknown
-rustup component add llvm-tools
-mkdir -p .localnet
-solana-keygen new --no-bip39-passphrase --silent -o .localnet/payer.json
-solana-test-validator --ledger .localnet/ledger --rpc-port 18899 \
-  --url devnet \
-  --clone-upgradeable-program 9KLLchQVJpGkw4jPuUmnvqESdR7mtNCYr3qS4iQLabs \
-  --clone EWNSTD8tikwqHMcRNuuNbZrnYJUiJdKq9UXLXSEU4wZ1 \
-  --limit-blockstore-size 8000000 \
-  --mint "$(solana-keygen pubkey .localnet/payer.json)"
-```
-
-Reuse the ledger and payer on restart. Start the API/peer gateway and UI in two more terminals.
-
-```sh
-FM_SOLANA_RPC=http://127.0.0.1:18899 \
-FM_IQ_KEYPAIR="$PWD/.localnet/payer.json" \
-cargo run --locked
-```
-
-```sh
-cd web
-npm ci
-npm run dev -- --hostname 127.0.0.1
-```
-
-Open [ForeverMagnet](http://127.0.0.1:3000), choose a file, and select **Compress and estimate**. The gateway simulates IQ writes through the configured Solana RPC and estimates the wallet debit for the packed file and manifest, including transaction fees, IQ charges, and account funding. Select **Publish to IQ** within 15 minutes to start the on-chain writes. Open the resulting magnet or `.torrent` in a BitTorrent client. The UI's inscription field can reopen a share from its IQ signature.
-
-Publication quotes include the Solana transaction fees, Code In program charges, and required account funding. By default, the application adds zero service fees. Set `FM_SERVICE_FEE_RECIPIENT` to a Solana wallet public key to enable the optional service fee. The rate is 0.0001 SOL per MiB of original data, rounded up across the quoted transactions with a one-lamport minimum per transaction. The quote lists this fee and any one-time funding needed to bring the recipient to the rent-exempt minimum. The first publication transaction includes that funding. Use a recipient distinct from the gateway payer and the Code In program's fee receiver.
-
-## Download, seed, and play torrents
-
-Open [Torrents](http://127.0.0.1:3000/torrents) and paste a v1 magnet or select a `.torrent` containing v1 metadata. The Rust gateway downloads from the BitTorrent swarm and seeds the downloaded pieces while the transfer is active. Select a transfer to see its files, download them to your browser, or pause and resume seeding. Closing the browser leaves transfers active on the gateway.
-
-Choose **Play** on an audio or video file to start before the download finishes. Direct playback uses verified pieces and HTTP byte ranges, and the client prioritizes pieces around the current playback position. **Compatible playback** converts video to fragmented H.264/AAC MP4 as it plays, with sequential playback. A torrent needs a reachable peer or seed to fetch missing pieces.
-
-Transfers and downloaded files persist under `.localnet/torrents`. The workspace is available on loopback HTTP binds. It uses a separate listening TCP port from the IQ-backed seeder. Existing ForeverMagnet shares include a **Use in ForeverMagnet** link that fills in their magnet.
-
-### Create a forever seed from an existing torrent
-
-Add a public BitTorrent v1 magnet or `.torrent` and let all its files finish downloading. Select the transfer, choose **Create forever seed**, and approve the SOL estimate. ForeverMagnet verifies every original torrent piece, compresses the storage blocks losslessly when that saves bytes, and inscribes the blocks and original `info` dictionary on IQ. Single-file and multifile torrents retain their original v1 info hash. This flow uses `FM_MAX_UPLOAD_BYTES` and supports public v1 metadata. Private, v2, and hybrid torrents are currently unsupported.
-
-The new magnet and `.torrent` include a ForeverMagnet tracker that directs clients to the IQ-backed peer. With DHT enabled and a publicly reachable `FM_BT_PUBLIC` address, the gateway also advertises the original info hash so clients using the existing magnet can find the seed through DHT. The gateway keeps an info-hash-to-inscription index for that advertisement across restarts. A fresh gateway can recover the same seed with the inscription signature and access to the original ledger's transaction history. It can serve all files without access to the original swarm or the workspace downloads.
+The Rust gateway and codec remain in this directory. To run the reference gateway against Surfpool on port 19109, use Rust 1.89 or later with `cargo run --locked` and set `FM_SOLANA_RPC=http://127.0.0.1:19109`. The reference gateway can also download from a swarm and publish its workspace transfers using its own HTTP API. Those flows use the optional `FM_IQ_KEYPAIR` and `FM_SERVICE_FEE_RECIPIENT` settings below. The static browser app uses the wallet flow.
 
 ## Storage and seeding
 
-The gateway inscribes lossless storage blocks. A final IQ inscription records the ordered block signatures, codecs, SHA-1 and SHA-256 digests, filename, byte length, MIME type, and full file digest. BitTorrent piece hashes are calculated from the original bytes. The Rust IQ client signs both legacy and v1 transactions and selects v1 when the RPC reports its feature active.
+The publisher inscribes lossless storage blocks. A final IQ inscription records the ordered block signatures, codecs, SHA-1 and SHA-256 digests, filename, byte length, MIME type, and full file digest. BitTorrent piece hashes are calculated from the original bytes. The Rust IQ client signs both legacy and v1 transactions and selects v1 when the RPC reports its feature active.
 
 The reader accepts inline, session, and linked-list Code-In objects. For linked-list objects from the IQLabs SDK it follows the confirmed chunk transactions to the Genesis pointer, checks each chunk's writer and the declared count, then decodes the reconstructed object in write order. The RPC needs transaction history for every linked chunk.
 
@@ -80,6 +37,5 @@ The localnet links address the local machine. Distribution to other devices requ
 | `FM_TORRENT_PORT` | `6890`, TCP listening port for workspace BitTorrent peers |
 | `FM_TORRENT_DHT` | `1`, set to `0` to disable DHT and LAN discovery |
 | `FM_TORRENT_WORKSPACE` | `1`, set to `0` to run the archive peer without the download workspace and its listener |
-| `NEXT_PUBLIC_FM_API_URL` | `http://127.0.0.1:8686`, set when building or running the Next.js UI |
 
 The BitTorrent protocol behavior follows [BEP 3](https://www.bittorrent.org/beps/bep_0003.html), [BEP 9](https://www.bittorrent.org/beps/bep_0009.html), [BEP 10](https://www.bittorrent.org/beps/bep_0010.html), and [BEP 19](https://www.bittorrent.org/beps/bep_0019.html). IQ instruction layouts follow the [Code In IDL](https://github.com/IQCoreTeam/iqlabs-solana-sdk/blob/main/idl/code_in.json).
