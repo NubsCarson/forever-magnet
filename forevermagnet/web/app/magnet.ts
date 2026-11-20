@@ -37,6 +37,8 @@ export async function loadSeedLinks(archive: Pick<ChainArchive, "signature" | "i
     throw new Error("The peer did not advertise a tracker for this archive.");
   }
   const query = new URLSearchParams({ dn: archive.name, tr: tracker });
+  const webSeed = `${base}/file`;
+  if (seed.file === webSeed && params.searchParams.getAll("ws").includes(webSeed)) query.set("ws", webSeed);
   return { magnet: `magnet:?xt=urn:btih:${archive.info_hash}&${query}`, torrent: `${base}/torrent` };
 }
 

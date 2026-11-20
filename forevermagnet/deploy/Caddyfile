@@ -1,0 +1,10 @@
+{$FM_DOMAIN} {
+	@seeder path /api/seed/* /announce/*
+	handle @seeder {
+		reverse_proxy peer:8686
+	}
+	handle {
+		root * /srv
+		file_server
+	}
+}

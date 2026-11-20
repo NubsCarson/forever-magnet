@@ -50,7 +50,7 @@ pub fn magnet(base: &str, asset: &Asset) -> String {
     query
         .append_pair("dn", &asset.manifest.name)
         .append_pair("tr", &announce);
-    if asset.manifest.torrent.is_none() {
+    if asset.single_file {
         query.append_pair("ws", &file);
     }
     let query = query.finish();
@@ -63,7 +63,7 @@ pub fn metafile(base: &str, asset: &Asset) -> Vec<u8> {
     string(&mut out, announce.as_bytes());
     out.extend(b"4:info");
     out.extend_from_slice(&asset.info);
-    if asset.manifest.torrent.is_none() {
+    if asset.single_file {
         out.extend_from_slice(b"8:url-listl");
         string(&mut out, file.as_bytes());
         out.push(b'e');
@@ -295,6 +295,7 @@ mod tests {
             manifest,
             piece_length: PIECE as u64,
             torrent_pieces: 1,
+            single_file: true,
         };
         let base = "http://127.0.0.1:8686";
         let standard = metafile(base, &asset);
@@ -303,5 +304,11 @@ mod tests {
         let query: HashMap<_, _> = uri.query_pairs().collect();
         assert_eq!(query["xt"], format!("urn:btih:{}", hex::encode(asset.hash)));
         assert_eq!(query["tr"], format!("{base}/announce/test-signature"));
+        assert_eq!(query["ws"], format!("{base}/api/seed/test-signature/file"));
+        assert!(
+            standard
+                .windows(b"8:url-list".len())
+                .any(|key| key == b"8:url-list")
+        );
     }
 }

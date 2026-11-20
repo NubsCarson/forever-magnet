@@ -60,6 +60,7 @@ pub struct Asset {
     pub hash: [u8; 20],
     pub piece_length: u64,
     pub torrent_pieces: usize,
+    pub single_file: bool,
 }
 
 impl Manifest {
@@ -191,41 +192,48 @@ impl Store {
                 "Invalid piece digest"
             );
         }
-        let (info, piece_length, torrent_pieces) = match (manifest.version, &manifest.torrent) {
-            (1 | 3, None) => (
-                Bytes::from(torrent::info(&manifest)?),
-                PIECE as u64,
-                manifest.pieces.len(),
-            ),
-            (2 | 3, Some(reference)) => {
-                ensure!(
-                    (1..=archive::MAX_INFO as u64).contains(&reference.info_bytes),
-                    "Invalid torrent metadata length"
-                );
-                let mut info = Vec::with_capacity(reference.info_bytes as usize);
-                let first = (manifest.bytes / PIECE as u64) as usize;
-                for index in first..manifest.pieces.len() {
-                    let block = self.block(signature, &manifest, index).await?;
-                    let offset = if index == first {
-                        (manifest.bytes % PIECE as u64) as usize
-                    } else {
-                        0
-                    };
-                    info.extend_from_slice(&block[offset..]);
+        let (info, piece_length, torrent_pieces, single_file) =
+            match (manifest.version, &manifest.torrent) {
+                (1 | 3, None) => (
+                    Bytes::from(torrent::info(&manifest)?),
+                    PIECE as u64,
+                    manifest.pieces.len(),
+                    true,
+                ),
+                (2 | 3, Some(reference)) => {
+                    ensure!(
+                        (1..=archive::MAX_INFO as u64).contains(&reference.info_bytes),
+                        "Invalid torrent metadata length"
+                    );
+                    let mut info = Vec::with_capacity(reference.info_bytes as usize);
+                    let first = (manifest.bytes / PIECE as u64) as usize;
+                    for index in first..manifest.pieces.len() {
+                        let block = self.block(signature, &manifest, index).await?;
+                        let offset = if index == first {
+                            (manifest.bytes % PIECE as u64) as usize
+                        } else {
+                            0
+                        };
+                        info.extend_from_slice(&block[offset..]);
+                    }
+                    ensure!(
+                        hex::encode(Sha1::digest(&info)) == reference.info_hash,
+                        "Torrent info hash mismatch"
+                    );
+                    let layout = TorrentLayout::parse(&info)?;
+                    ensure!(
+                        layout.bytes == manifest.bytes,
+                        "Torrent payload length mismatch"
+                    );
+                    (
+                        Bytes::from(info),
+                        layout.piece_length,
+                        layout.hashes.len(),
+                        layout.single_file,
+                    )
                 }
-                ensure!(
-                    hex::encode(Sha1::digest(&info)) == reference.info_hash,
-                    "Torrent info hash mismatch"
-                );
-                let layout = TorrentLayout::parse(&info)?;
-                ensure!(
-                    layout.bytes == manifest.bytes,
-                    "Torrent payload length mismatch"
-                );
-                (Bytes::from(info), layout.piece_length, layout.hashes.len())
-            }
-            _ => anyhow::bail!("Invalid ForeverMagnet manifest version"),
-        };
+                _ => anyhow::bail!("Invalid ForeverMagnet manifest version"),
+            };
         let hash = Sha1::digest(&info).into();
         Ok(Asset {
             signature: signature.to_owned(),
@@ -234,6 +242,7 @@ impl Store {
             hash,
             piece_length,
             torrent_pieces,
+            single_file,
         })
     }
 }

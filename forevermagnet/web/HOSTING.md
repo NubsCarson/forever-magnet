@@ -18,7 +18,7 @@ npm run preview
 
 ## Forever Magnet links
 
-Set `VITE_FM_SEED_PEER_URL` to the HTTP origin of the standalone Forever Magnet peer. **Copy Forever Magnet** appears below the opened archive's filename and verifies the peer's archive identity before using its tracker. The peer reads and serves the bytes published by the wallet. Copying a magnet creates no additional inscription. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
+The [public deployment](../README.md#public-mainnet-deployment) hosts the BitTorrent tracker and peer API with the frontend. HTTPS mainnet builds use the site's own origin for torrent links by default. When the frontend and peer have separate origins, set `VITE_FM_SEED_PEER_URL` to the peer's HTTPS origin. For a local demo it can be a loopback HTTP URL. **Copy Forever Magnet** appears below the opened archive's filename and verifies the peer's archive identity before using its tracker. The peer reads and serves the bytes published by the wallet. Copying a magnet creates no additional inscription. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
 
 **Browse Torrents** lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
 
@@ -61,7 +61,7 @@ Serve the static export from any HTTPS origin with these build settings.
 | `VITE_FM_RPC_URL` | Browser-accessible live Solana JSON-RPC for reads and wallet transactions |
 | `VITE_FM_RPC_WS_URL` | Optional browser-accessible WebSocket for transaction confirmation |
 | `VITE_FM_GENESIS_HASH` | Expected genesis hash of the selected network. Required for browser wallet writes. The app verifies the live RPC against it before asking for a signature. |
-| `VITE_FM_HISTORY_RPC_URL` | Optional archival JSON-RPC for missing Code-In transactions and signature history. The browser checks its genesis hash before using it. |
+| `VITE_FM_HISTORY_RPC_URL` | Optional archival JSON-RPC for missing Code-In transactions and signature history. Pinned mainnet builds with a remote HTTPS primary default to Solana’s public RPC for reads. The browser checks fallback genesis before use. |
 
 ### Visitor connection settings
 

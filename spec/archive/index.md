@@ -159,7 +159,7 @@ pure def lawBoardShowsOnlyVerifiedEntries(board: BoardEntry): bool =
 
 ### A magnet points to a peer serving the same archive
 
-The optional Forever Magnet peer resolves an inscription and advertises its tracker and torrent metadata. The app offers a magnet only after the configured peer reports the matching inscription, length, digest and v1 infohash, and provides a tracker for that inscription. The peer supplies the original bytes and metadata from the ledger. Direct archive links continue to use RPC without the peer.
+The public mainnet deployment serves the Forever Magnet peer API and HTTPS tracker on the app's origin. A hosted mainnet build uses this origin by default and can specify an explicit peer origin. A public tracker advertises an externally reachable peer. The Forever Magnet peer resolves an inscription and advertises its tracker and torrent metadata. The app offers a magnet only after the configured peer reports the matching inscription, length, digest and v1 infohash, and provides a tracker for that inscription. The peer supplies the original bytes and metadata from the ledger. Direct archive links continue to use RPC without the peer. A supported single-file archive also carries the peer's verified HTTPS web seed in its share magnet and its .torrent, outside the info dictionary. Hosted read paths can use Solana's public mainnet RPC when the primary is unavailable or missing history. The fallback must match the pinned network and does not receive writes. Loopback and non-mainnet primaries do not select the mainnet fallback automatically.
 
 When a pasted public v1 magnet has no catalog match, the user may explicitly ask the local torrent workspace to download it. The local workspace provides a completed snapshot with the original info dictionary. The browser checks that the infohash matches the magnet and verifies the torrent pieces before preparing a wallet-signed publication. An unavailable swarm cannot supply a snapshot or trigger a wallet write.
 
@@ -184,6 +184,25 @@ pure def lawSharedMagnetHasArchivePeer(magnet: MagnetCheck): bool =
   magnetCanBeShared(magnet) implies (magnet.peerMatches and magnet.trackerAvailable)
 pure def lawImportedMagnetKeepsOriginalHash(magnet: MagnetCheck): bool =
   importCanBePrepared(magnet) implies (magnet.snapshotComplete and magnet.originalHashMatches)
+```
+
+### Public defaults route reads to the same network
+
+```quint
+type HostedDefaults = { mainnet: bool, hostedHttps: bool, read: bool, fallbackMatches: bool }
+pure val hostedRead: HostedDefaults =
+  { mainnet: true, hostedHttps: true, read: true, fallbackMatches: true }
+pure val hostedValues = Set(
+  hostedRead,
+  { ...hostedRead, mainnet: false },
+  { ...hostedRead, hostedHttps: false },
+  { ...hostedRead, read: false },
+  { ...hostedRead, fallbackMatches: false }
+)
+pure def usePublicHistory(config: HostedDefaults): bool =
+  config.mainnet and config.hostedHttps and config.read and config.fallbackMatches
+pure def lawPublicFallbackRequiresHostedMainnetRead(config: HostedDefaults): bool =
+  usePublicHistory(config) implies (config.mainnet and config.hostedHttps and config.read and config.fallbackMatches)
 ```
 
 ## Story: Export a torrent with an IQ web seed

@@ -27,6 +27,7 @@ export function installBuffer() {
 type AppEnvironment = Pick<ImportMetaEnv, Extract<keyof ImportMetaEnv, `VITE_FM_${string}`>>;
 export const appEnvironment: AppEnvironment = import.meta.env ?? globalThis.process?.env ?? {};
 export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
+const PUBLIC_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 const mainnet = GENESIS_HASH === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
   rpc: (appEnvironment.VITE_FM_RPC_URL || "").trim(),
@@ -130,6 +131,10 @@ export async function readGateway<T>(path: string, byteLimit: number, signal: Ab
 
 export function seedPeerOrigin() {
   const value = appEnvironment.VITE_FM_SEED_PEER_URL?.trim();
+  if (value === undefined && mainnet && typeof window !== "undefined" && window.location.protocol === "https:"
+      && !isLoopback(window.location.hostname)) {
+    return window.location.origin;
+  }
   if (!value) return "";
   const peer = new URL(checkedEndpoint(value, "BitTorrent peer"));
   if (peer.pathname !== "/" || peer.search) throw new Error("Configure a BitTorrent peer origin without a path or query.");
@@ -219,13 +224,31 @@ export async function connectArchiveRpc(signal: AbortSignal, endpoint = connecti
 }
 
 export async function connectHistoryRpc(primary: Connection, signal: AbortSignal) {
-  const { archive } = connectionSettings;
+  const endpoint = new URL(primary.rpcEndpoint);
+  const publicFallback = mainnet && endpoint.protocol === "https:" && !isLoopback(endpoint.hostname);
+  const archive = connectionSettings.archive || (publicFallback ? PUBLIC_MAINNET_RPC : "");
   if (!archive || checkedEndpoint(archive, "Archive RPC") === primary.rpcEndpoint) return null;
   const history = await connectArchiveRpc(signal, archive);
   const [expected, observed] = await Promise.all([GENESIS_HASH || primary.getGenesisHash(), history.getGenesisHash()]);
   signal.throwIfAborted();
   if (expected !== observed) throw new Error("The archive RPC is on a different Solana network.");
   return history;
+}
+
+export async function connectArchiveRead(signal: AbortSignal) {
+  const primary = await connectArchiveRpc(signal);
+  if (GENESIS_HASH) {
+    let observed: string;
+    try { observed = await primary.getGenesisHash(); }
+    catch (failure) {
+      signal.throwIfAborted();
+      const history = await connectHistoryRpc(primary, signal);
+      if (!history) throw failure;
+      return { connection: history, usingHistory: true };
+    }
+    if (observed !== GENESIS_HASH) throw new Error("The archive RPC returned the wrong Solana network.");
+  }
+  return { connection: primary, usingHistory: false };
 }
 
 export function validSignature(value: unknown): value is SolanaSignature {

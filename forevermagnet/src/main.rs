@@ -68,9 +68,7 @@ async fn details(
 ) -> Api<impl IntoResponse> {
     let asset = state.store.load(&id).await.map_err(unavailable)?;
     let file = asset
-        .manifest
-        .torrent
-        .is_none()
+        .single_file
         .then(|| torrent::urls(&state.public_url, &asset).1);
     Ok(Json(json!({
         "signature": id, "name":asset.manifest.name, "mime":asset.manifest.mime, "bytes":asset.manifest.bytes,
@@ -144,7 +142,7 @@ async fn file(
     headers: HeaderMap,
 ) -> Api<Response> {
     let asset = state.store.load(&id).await.map_err(unavailable)?;
-    if asset.manifest.torrent.is_some() {
+    if !asset.single_file {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
             "Download this archive with a BitTorrent client".into(),
@@ -186,6 +184,7 @@ async fn file(
         .header(header::CONTENT_DISPOSITION, disposition)
         .header(header::CONTENT_LENGTH, end - start)
         .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", "sandbox")
         .body(Body::from_stream(body))
         .map_err(|e| unavailable(e.into()))
 }
@@ -232,6 +231,16 @@ async fn main() -> Result<()> {
             && url.fragment().is_none(),
         "FM_PUBLIC_URL must be an HTTP origin"
     );
+    if url.scheme() == "https"
+        && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    {
+        ensure!(
+            advertised.port() != 0
+                && !advertised.ip().is_unspecified()
+                && !advertised.ip().is_loopback(),
+            "A hosted HTTPS tracker requires a public FM_BT_PUBLIC address"
+        );
+    }
     let max_upload: usize = setting("FM_MAX_UPLOAD_BYTES", "104857600").parse()?;
     ensure!(
         (1..=PIECE * 2048).contains(&max_upload),

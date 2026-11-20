@@ -7,7 +7,7 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { connectArchiveRpc, connectHistoryRpc, readGateway, validSignature } from "./gateway.ts";
+import { connectArchiveRead, connectHistoryRpc, readGateway, validSignature } from "./gateway.ts";
 import { BLOCK_SIZE, directInfoHash, readMetainfo, safeName, torrentLayout } from "./metainfo.ts";
 
 interface DecodedInstruction {
@@ -378,7 +378,8 @@ async function readBlock(reader: CodeInReader, decoder: ArchiveDecoder, archive:
 
 export async function loadChainArchive(signature: unknown, signal: AbortSignal, codec: ArchiveCodec = browserCodec) {
   requireValid(validSignature(signature), "Enter a valid IQ inscription signature.");
-  const reader = await openCodeInReader(await connectArchiveRpc(signal), signal, true);
+  const { connection } = await connectArchiveRead(signal);
+  const reader = await openCodeInReader(connection, signal, true);
   return readArchiveManifest(reader, signature, await reader.read(signature), signal, codec);
 }
 
@@ -417,7 +418,8 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
 export async function downloadChainFile(archive: ChainArchive, file: ArchiveFile,
   { signal, onProgress, codec = browserCodec }: DownloadOptions) {
   requireValid(archive.files.includes(file), "Select a file from the open archive.");
-  const reader = await openCodeInReader(await connectArchiveRpc(signal), signal, true);
+  const { connection } = await connectArchiveRead(signal);
+  const reader = await openCodeInReader(connection, signal, true);
   const decoder = codec.openDecoder(signal);
   const digest = sha256.create();
   const parts: Uint8Array<ArrayBuffer>[] = [];

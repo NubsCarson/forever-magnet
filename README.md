@@ -16,6 +16,10 @@ Use **Import magnet** to search the catalog by v1 infohash, magnet, or local .to
 
 The Surfpool demo also includes an experimental BitTorrent probe and escrow program for testing seed payouts. Archive download uses Solana RPC.
 
+## Host public torrents
+
+The [mainnet deployment](forevermagnet/README.md#public-mainnet-deployment) serves the website, HTTPS tracker and archived downloads from the same hostname, and exposes the BitTorrent peer on TCP port 6889. Anyone can paste a generated magnet into a compatible torrent client.
+
 ## Project and contributions
 
 - [Archive format and Rust reference](forevermagnet/README.md)

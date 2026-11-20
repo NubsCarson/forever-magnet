@@ -23,6 +23,7 @@ pub struct TorrentLayout {
     pub bytes: u64,
     pub piece_length: u64,
     pub hashes: Vec<[u8; 20]>,
+    pub single_file: bool,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +72,7 @@ impl TorrentLayout {
             "Invalid torrent piece hashes"
         );
         let hashes = hashes.0.to_vec();
+        let single_file = info.length.is_some();
         let validated = info.validate()?;
         ensure!(
             validated
@@ -83,6 +85,7 @@ impl TorrentLayout {
             bytes,
             piece_length,
             hashes,
+            single_file,
         })
     }
 }

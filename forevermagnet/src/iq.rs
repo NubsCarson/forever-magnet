@@ -13,12 +13,18 @@ use futures::{StreamExt, TryStreamExt};
 use serde::Serialize;
 use serde_json::{Value, json};
 use solana_pubkey::Pubkey;
-use tokio::{sync::Mutex, time::sleep};
+use tokio::{
+    sync::{Mutex, OnceCell},
+    time::{sleep, timeout},
+};
 
 const PROGRAM: Pubkey = solana_pubkey::pubkey!("9KLLchQVJpGkw4jPuUmnvqESdR7mtNCYr3qS4iQLabs");
 const RECEIVER: Pubkey = solana_pubkey::pubkey!("EWNSTD8tikwqHMcRNuuNbZrnYJUiJdKq9UXLXSEU4wZ1");
 const SERVICE_LAMPORTS_PER_MIB: u64 = 100_000;
 const SYSTEM: Pubkey = Pubkey::new_from_array([0; 32]);
+const MAINNET_GENESIS: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const PUBLIC_MAINNET_RPC: &str = "https://api.mainnet-beta.solana.com";
+const READ_TIMEOUT: Duration = Duration::from_secs(8);
 const FEATURE: &str = "txv1aq4pp281K9um3tnPgkfX8UqtFT6wcVW3hNezGLL";
 const INITIALIZE: [u8; 8] = [223, 157, 253, 44, 62, 158, 83, 137];
 const CREATE: [u8; 8] = [242, 193, 143, 179, 150, 25, 122, 227];
@@ -44,8 +50,43 @@ impl ObjectShape {
     }
 }
 
+struct RpcEndpoint {
+    url: String,
+    genesis: Option<String>,
+    verified: OnceCell<()>,
+}
+
+impl RpcEndpoint {
+    fn new(url: String, genesis: Option<String>) -> Self {
+        Self {
+            url,
+            genesis,
+            verified: OnceCell::new(),
+        }
+    }
+}
+
+fn default_fallback(primary: &str, genesis: Option<&str>) -> Option<&'static str> {
+    let endpoint = url::Url::parse(primary).ok()?;
+    let public_https = endpoint.scheme() == "https"
+        && match endpoint.host()? {
+            url::Host::Domain(host) => {
+                !host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+            }
+            url::Host::Ipv4(ip) => !(ip.is_loopback() || ip.is_private() || ip.is_unspecified()),
+            url::Host::Ipv6(ip) => {
+                !(ip.is_loopback() || ip.is_unique_local() || ip.is_unspecified())
+            }
+        };
+    (genesis == Some(MAINNET_GENESIS)
+        && public_https
+        && endpoint.as_str().trim_end_matches('/') != PUBLIC_MAINNET_RPC)
+        .then_some(PUBLIC_MAINNET_RPC)
+}
+
 pub struct Iq {
-    rpc: String,
+    rpc: RpcEndpoint,
+    read_fallback: Option<RpcEndpoint>,
     http: reqwest::Client,
     signer: Option<SigningKey>,
     service_fee_recipient: Option<Pubkey>,
@@ -281,9 +322,36 @@ impl Iq {
                 "The gateway payer must differ from the service fee address"
             );
         }
+        let genesis = env::var("FM_SOLANA_GENESIS_HASH")
+            .ok()
+            .filter(|value| !value.is_empty());
+        let automatic = default_fallback(&rpc, genesis.as_deref());
+        let fallback = match env::var("FM_SOLANA_FALLBACK_RPC") {
+            Ok(value) => (!value.trim().is_empty()).then(|| value.trim().to_owned()),
+            Err(env::VarError::NotPresent) => automatic.map(str::to_owned),
+            Err(error) => return Err(error).context("Invalid FM_SOLANA_FALLBACK_RPC"),
+        };
+        if let Some(endpoint) = &fallback {
+            ensure!(
+                genesis.is_some(),
+                "Pin FM_SOLANA_GENESIS_HASH to enable an RPC fallback"
+            );
+            if endpoint.trim_end_matches('/') == PUBLIC_MAINNET_RPC {
+                ensure!(
+                    automatic.is_some(),
+                    "The public fallback requires a separate HTTPS mainnet RPC"
+                );
+            }
+            ensure!(
+                endpoint.trim_end_matches('/') != rpc.trim_end_matches('/'),
+                "Use a different endpoint for FM_SOLANA_FALLBACK_RPC"
+            );
+        }
         let mut iq = Self {
-            rpc,
+            rpc: RpcEndpoint::new(rpc, genesis.clone()),
+            read_fallback: fallback.map(|url| RpcEndpoint::new(url, genesis)),
             http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(30))
                 .build()?,
             signer,
@@ -291,14 +359,20 @@ impl Iq {
             write_lock: Mutex::new(()),
             v1: false,
         };
-        let program = iq.account(&PROGRAM.to_string()).await?;
+        let program = if iq.writable() {
+            iq.account(&PROGRAM.to_string()).await?
+        } else {
+            iq.read_account(&PROGRAM.to_string()).await?
+        };
         ensure!(
             program["executable"] == true,
             "IQ program is absent on this ledger"
         );
-        let feature = iq.account(FEATURE).await?;
-        iq.v1 = feature["owner"] == "Feature111111111111111111111111111111111111"
-            && account_data(&feature)?.starts_with(&[1]);
+        if iq.writable() {
+            let feature = iq.account(FEATURE).await?;
+            iq.v1 = feature["owner"] == "Feature111111111111111111111111111111111111"
+                && account_data(&feature)?.starts_with(&[1]);
+        }
         Ok(iq)
     }
 
@@ -306,10 +380,15 @@ impl Iq {
         self.signer.is_some()
     }
 
-    async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+    async fn request_rpc(
+        &self,
+        endpoint: &RpcEndpoint,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let result: Value = async {
             self.http
-                .post(&self.rpc)
+                .post(&endpoint.url)
                 .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
                 .send()
                 .await?
@@ -327,6 +406,66 @@ impl Iq {
             .get("result")
             .cloned()
             .with_context(|| format!("Missing Solana {method} result"))
+    }
+
+    async fn rpc_at(&self, endpoint: &RpcEndpoint, method: &str, params: Value) -> Result<Value> {
+        if let Some(genesis) = &endpoint.genesis {
+            endpoint
+                .verified
+                .get_or_try_init(|| async {
+                    let actual = self
+                        .request_rpc(endpoint, "getGenesisHash", json!([]))
+                        .await?;
+                    ensure!(
+                        actual.as_str() == Some(genesis),
+                        "Solana RPC is on a different network"
+                    );
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await?;
+        }
+        self.request_rpc(endpoint, method, params).await
+    }
+
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+        self.rpc_at(&self.rpc, method, params).await
+    }
+
+    async fn read_at(&self, endpoint: &RpcEndpoint, method: &str, params: Value) -> Result<Value> {
+        timeout(READ_TIMEOUT, self.rpc_at(endpoint, method, params))
+            .await
+            .with_context(|| format!("Solana {method} read timed out"))?
+    }
+
+    async fn read_rpc(
+        &self,
+        method: &str,
+        params: Value,
+        usable: impl Fn(&Value) -> bool,
+    ) -> Result<Value> {
+        let primary = self.read_at(&self.rpc, method, params.clone()).await;
+        if primary.as_ref().is_ok_and(&usable) {
+            return primary;
+        }
+        if let Some(endpoint) = &self.read_fallback {
+            match self.read_at(endpoint, method, params).await {
+                Ok(result) if usable(&result) => return Ok(result),
+                Ok(_) => {}
+                Err(error) => tracing::debug!(%method, %error, "Fallback RPC read failed"),
+            }
+        }
+        primary
+    }
+
+    async fn read_account(&self, address: &str) -> Result<Value> {
+        let result = self
+            .read_rpc(
+                "getAccountInfo",
+                json!([address,{"encoding":"base64","commitment":"confirmed"}]),
+                |result| result.get("value").is_some_and(|value| !value.is_null()),
+            )
+            .await?;
+        Ok(result["value"].clone())
     }
 
     async fn account(&self, address: &str) -> Result<Value> {
@@ -746,7 +885,11 @@ impl Iq {
     }
 
     async fn transaction(&self, signature: &str) -> Result<Value> {
-        let tx = self.rpc("getTransaction", json!([signature,{"encoding":"json","maxSupportedTransactionVersion":1,"commitment":"confirmed"}])).await?;
+        let tx = self.read_rpc(
+            "getTransaction",
+            json!([signature,{"encoding":"json","maxSupportedTransactionVersion":1,"commitment":"confirmed"}]),
+            Value::is_object,
+        ).await?;
         ensure!(
             tx["meta"].get("err").is_some_and(Value::is_null),
             "IQ transaction unavailable or failed"
@@ -839,13 +982,40 @@ impl Iq {
         count: usize,
         writer: &str,
     ) -> Result<Vec<u8>> {
-        let session = account_data(&self.account(path).await?)?;
+        let session = account_data(&self.read_account(path).await?)?;
         ensure!(
             session.get(13) == Some(&1)
                 && session.get(9..13) == Some(&(count as u32).to_le_bytes()[..]),
             "IQ session is incomplete"
         );
 
+        let primary = self
+            .session_chunks(&self.rpc, signature, path, count, writer)
+            .await;
+        if primary.is_err()
+            && let Some(endpoint) = &self.read_fallback
+        {
+            match self
+                .session_chunks(endpoint, signature, path, count, writer)
+                .await
+            {
+                Ok(bytes) => return Ok(bytes),
+                Err(error) => {
+                    tracing::debug!(%error, "Fallback RPC could not reconstruct the IQ session")
+                }
+            }
+        }
+        primary
+    }
+
+    async fn session_chunks(
+        &self,
+        endpoint: &RpcEndpoint,
+        signature: &str,
+        path: &str,
+        count: usize,
+        writer: &str,
+    ) -> Result<Vec<u8>> {
         let mut sigs = Vec::new();
         let mut before = None;
         loop {
@@ -854,7 +1024,7 @@ impl Iq {
                 options["before"] = Value::String(signature);
             }
             let result = self
-                .rpc("getSignaturesForAddress", json!([path, options]))
+                .read_at(endpoint, "getSignaturesForAddress", json!([path, options]))
                 .await?;
             let page = result.as_array().context("Missing IQ history")?;
             for status in page {
@@ -1209,10 +1379,14 @@ mod tests {
         ]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let iq = Iq {
-            rpc: format!(
-                "http://{}?test-token=redact-rpc-url",
-                listener.local_addr()?
+            rpc: RpcEndpoint::new(
+                format!(
+                    "http://{}?test-token=redact-rpc-url",
+                    listener.local_addr()?
+                ),
+                None,
             ),
+            read_fallback: None,
             http: reqwest::Client::new(),
             signer: None,
             service_fee_recipient: None,
@@ -1237,6 +1411,87 @@ mod tests {
         assert!(error.contains("503"), "{error}");
         assert!(!error.contains("redact-rpc-url"), "{error}");
         server.abort();
+        Ok(())
+    }
+
+    #[test]
+    fn public_fallback_defaults_only_for_remote_mainnet() {
+        assert_eq!(
+            default_fallback("https://primary.example", Some(MAINNET_GENESIS)),
+            Some(PUBLIC_MAINNET_RPC)
+        );
+        assert_eq!(default_fallback("https://primary.example", None), None);
+        assert_eq!(
+            default_fallback("https://primary.example", Some("devnet")),
+            None
+        );
+        assert_eq!(
+            default_fallback("http://127.0.0.1:19899", Some(MAINNET_GENESIS)),
+            None
+        );
+        assert_eq!(
+            default_fallback("https://localhost.:19899", Some(MAINNET_GENESIS)),
+            None
+        );
+        assert_eq!(
+            default_fallback(PUBLIC_MAINNET_RPC, Some(MAINNET_GENESIS)),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn archive_reads_fall_back_after_missing_history_and_check_the_genesis() -> Result<()> {
+        use axum::{
+            Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::post,
+        };
+
+        async fn serve_rpc(
+            State((genesis, fallback)): State<(&'static str, bool)>,
+            Json(request): Json<Value>,
+        ) -> impl IntoResponse {
+            let result = match request["method"].as_str() {
+                Some("getGenesisHash") => json!(genesis),
+                Some("getTransaction") if fallback => json!({"meta":{"err":null}}),
+                Some("getTransaction") => Value::Null,
+                Some("getHealth") if fallback => json!("unexpected fallback"),
+                _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            };
+            Json(json!({ "jsonrpc":"2.0","id":request["id"],"result":result })).into_response()
+        }
+
+        async fn start(
+            genesis: &'static str,
+            fallback: bool,
+        ) -> Result<(String, tokio::task::JoinHandle<std::io::Result<()>>)> {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let origin = format!("http://{}", listener.local_addr()?);
+            let router = Router::new()
+                .route("/", post(serve_rpc))
+                .with_state((genesis, fallback));
+            let task = tokio::spawn(async move { axum::serve(listener, router).await });
+            Ok((origin, task))
+        }
+
+        let (primary, primary_server) = start(MAINNET_GENESIS, false).await?;
+        let (fallback, fallback_server) = start(MAINNET_GENESIS, true).await?;
+        let (wrong_network, wrong_server) = start("other-network", true).await?;
+        let endpoint = |url| RpcEndpoint::new(url, Some(MAINNET_GENESIS.to_owned()));
+        let mut iq = Iq {
+            rpc: endpoint(primary),
+            read_fallback: Some(endpoint(fallback)),
+            http: reqwest::Client::new(),
+            signer: None,
+            service_fee_recipient: None,
+            write_lock: Mutex::new(()),
+            v1: false,
+        };
+        assert!(iq.transaction("sample").await?.is_object());
+        assert!(iq.rpc("getHealth", json!([])).await.is_err());
+        iq.read_fallback = Some(endpoint(wrong_network));
+        assert!(iq.transaction("sample").await.is_err());
+        primary_server.abort();
+        fallback_server.abort();
+        wrong_server.abort();
         Ok(())
     }
 

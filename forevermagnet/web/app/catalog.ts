@@ -7,7 +7,7 @@ import type { ArchiveCodec } from "./archive-codec.ts";
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
 import { ARCHIVE_CODE_IN_FINALIZERS, openCodeInReader, readArchiveManifest } from "./chain-archive.ts";
-import { GENESIS_HASH, connectArchiveRpc, readGateway, validSignature } from "./gateway.ts";
+import { connectArchiveRead, readGateway, validSignature } from "./gateway.ts";
 
 export interface BoardCursor { signature: string; archival: boolean }
 export interface BoardEntry {
@@ -100,13 +100,10 @@ async function gatewayCandidates(address: PublicKey, limit: number, signal: Abor
 }
 
 export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSignal) {
-  const [address, connection] = await Promise.all([boardReference(), connectArchiveRpc(signal)]);
-  if (GENESIS_HASH && await connection.getGenesisHash() !== GENESIS_HASH) {
-    throw new Error("The board RPC returned the wrong Solana network.");
-  }
+  const [address, { connection, usingHistory }] = await Promise.all([boardReference(), connectArchiveRead(signal)]);
   const reader = await openCodeInReader(connection, signal, true);
-  let archival = Boolean(cursor?.archival);
-  let source = archival ? await reader.historyConnection() : connection;
+  let archival = usingHistory || Boolean(cursor?.archival);
+  let source = cursor?.archival && !usingHistory ? await reader.historyConnection() : connection;
   if (!source) throw new Error("Configure an archive RPC to load older listings.");
   const hints = archival ? null : await gatewayCandidates(address, BOARD_PAGE_SIZE, signal, cursor?.signature);
   let page: SignatureEntry[];
@@ -115,8 +112,13 @@ export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSig
     try { page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature); }
     catch (failure) {
       signal.throwIfAborted();
-      if (!hints?.entries.length) throw failure;
-      page = hints.entries;
+      if (hints?.entries.length) page = hints.entries;
+      else {
+        const history = archival ? null : await reader.historyConnection();
+        if (!history) throw failure;
+        archival = true;
+        page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
+      }
     }
   }
   if (!page.length && !archival && (source = await reader.historyConnection())) {
@@ -146,12 +148,9 @@ export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSig
 }
 
 export async function findCatalogArchive(infoHash: string, signal: AbortSignal, { prepared, requireBoard = false, codec }: CatalogOptions = {}) {
-  const [reference, connection, board] = await Promise.all([
-    catalogReference(infoHash), connectArchiveRpc(signal), requireBoard ? boardReference() : null,
+  const [reference, { connection }, board] = await Promise.all([
+    catalogReference(infoHash), connectArchiveRead(signal), requireBoard ? boardReference() : null,
   ]);
-  if (GENESIS_HASH && await connection.getGenesisHash() !== GENESIS_HASH) {
-    throw new Error("The catalog RPC returned the wrong Solana network.");
-  }
   const reader = await openCodeInReader(connection, signal, true);
   const seen = new Set();
   let incomplete = false;

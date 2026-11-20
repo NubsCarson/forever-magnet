@@ -1,0 +1,44 @@
+services:
+  site:
+    build:
+      context: ../..
+      dockerfile: forevermagnet/deploy/Dockerfile
+      target: site
+      args:
+        FM_BROWSER_RPC: ${FM_BROWSER_RPC:-https://solana-rpc.publicnode.com}
+    environment:
+      FM_DOMAIN: ${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+    volumes:
+      - tls:/data
+    depends_on:
+      - peer
+    restart: unless-stopped
+
+  peer:
+    build:
+      context: ../..
+      dockerfile: forevermagnet/deploy/Dockerfile
+      target: peer
+    environment:
+      FM_SOLANA_RPC: ${FM_SOLANA_RPC:-https://solana-rpc.publicnode.com}
+      FM_SOLANA_FALLBACK_RPC:
+      FM_SOLANA_GENESIS_HASH: 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
+      FM_HTTP_BIND: 0.0.0.0:8686
+      FM_PUBLIC_URL: https://${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
+      FM_UI_ORIGIN: https://${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
+      FM_BT_BIND: 0.0.0.0:6889
+      FM_BT_PUBLIC: ${FM_PUBLIC_IP:?Set FM_PUBLIC_IP to the public IPv4 address}:6889
+      FM_TORRENT_WORKSPACE: "0"
+      FM_SEED_DIR: /var/lib/forevermagnet
+    ports:
+      - "6889:6889/tcp"
+    volumes:
+      - seeds:/var/lib/forevermagnet
+    restart: unless-stopped
+
+volumes:
+  tls:
+  seeds:
