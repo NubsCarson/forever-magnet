@@ -6,7 +6,7 @@
 
 ### Static assets and Solana RPC are sufficient for runtime operations
 
-The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` points to the app entry.
+The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. Stock IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` shows the app entry. Stock IQ site routes serve the torrent metainfo and any web-seeded file bytes. The browser does not depend on a Forever Magnet server.
 
 The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name. The header has one control each for Settings and Help. The browser checks that the two Help choices fit inside the viewport and that Escape returns focus to Help.
 
@@ -14,7 +14,7 @@ The home page, inner-page header, About dialog, and browser tab use the same shi
 
 Action buttons show a small pixel icon alongside their text. The icons are decorative and the existing text or accessible label identifies each control. The static export includes the icons when served at a root or subpath.
 
-The listings and archive detail use the same decorative magnet glyph as BlockChan. Each button keeps its existing accessible name.
+The archive detail links to its IQ-backed .torrent export. Each button keeps its accessible name.
 
 The static export includes plain-text copies of the project's MIT license and attribution notice. A packaging check compares the files served by the local preview with the repository documents.
 

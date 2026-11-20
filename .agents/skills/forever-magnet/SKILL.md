@@ -1,6 +1,6 @@
 ---
 name: forever-magnet
-description: Find, verify, download, and publish Forever Magnet Solana archives from a local terminal. Use for v1 infohash or torrent lookup, wallet-signed IQ Code-In, read-only access to existing workspace links, and the separate Surfpool seeding demo without the web frontend.
+description: Find, verify, download, and publish Forever Magnet archives on Solana. Use for v1 infohash or torrent lookup, wallet-signed IQ Code-In, read-only access to existing workspaces, and sharing IQ-backed torrents.
 ---
 
 # Forever Magnet
@@ -28,8 +28,8 @@ From `forevermagnet/web`, run `npm ci` and build the codec with `node --import t
 
 For another network pass `--rpc URL` and its optional `--ws URL`. Use `--archive-rpc URL` when the live RPC lacks older indexed transactions. If a catalog search finds nothing, describe the result as limited to the indexed history. Continue to support exact inscription links for older archives.
 
-Report the archive signature, infohash and output path for a download, or the confirmed inscription or catalog transaction for a write. The terminal publishes ordinary IQ Code-In and optional catalog listings. Paid peer seeding is a separate prototype.
+Report the archive signature, infohash and output path for a download, or the confirmed inscription or catalog transaction for a write. The terminal publishes ordinary IQ Code-In and optional catalog listings.
 
-## Surfpool probe demo
+## Share with a BitTorrent client
 
-Use `demo/surfpool/README.md` for the local seeding controller. From `demo/surfpool`, `node --import tsx live-cli.ts status` reads the current campaign and probe processes. When requested, use `load --torrent PATH --data PATH` for a local torrent and its full payload, or `load-gateway --inscription SIGNATURE` for the local IQ peer. These change the active local campaign. `claim` asks the three probes to attest and can pay simulated SOL from the local escrow. Leave the existing controller and probes running.
+Use the original v1 infohash to look up an existing archive. For a supported public single-file archive up to 512 KiB, open its browser archive link and choose **Get IQ-backed .torrent**. The browser can save the `.torrent` and, with separate approval for the additional write, publish its URL. A BitTorrent client with HTTP web-seed support fetches the payload from stock IQ Gateway. Follow `forevermagnet/web/HOSTING.md` to check the gateway and network before approving writes.

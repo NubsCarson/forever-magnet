@@ -16,11 +16,11 @@ The lookup accepts magnets and .torrent URLs that identify a Forever Magnet insc
 
 Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks and stays below 100% until verification and browser handoff. Stop cancels the active download. The archive detail view shows the last completed file and lets visitors inspect files, share links, Code-In block signatures and codecs. The browser cannot observe where the visitor saves the file.
 
-The archive page shows its metadata before the download, share link, and optional peer-backed magnet actions. Showing the verified magnet and its torrent link keeps the main actions together in the same row. The metadata uses two columns on wide screens and a single column on narrow screens.
+The archive page shows its metadata before download, share link, and IQ-backed .torrent actions. The metadata uses two columns on wide screens and a single column on narrow screens.
 
 The inscription signature remains visible and selectable. When a gateway is configured, the archive page links to its inscription viewer. Mainnet-pinned builds also link to the inscription transaction on Solscan. The links use the validated signature and the build's network configuration.
 
-Archive and board lookups, peer connection checks, workspace operations, and settings validation show a text status while work is pending. Unknown-length operations use an indeterminate indicator. Its motion stops when the visitor prefers reduced motion, and text remains visible. A failed or finished operation replaces the pending state.
+Archive and board lookups, web-seed verification, workspace reads, and settings validation show a text status while work is pending. Unknown-length operations use an indeterminate indicator. Its motion stops when the visitor prefers reduced motion, and text remains visible. A failed or finished operation replaces the pending state.
 
 ### Share links open the selected item
 
@@ -181,7 +181,7 @@ Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. I
 
 New archive publications and explicit listings tag a shared Solana reference in their existing IQ transaction. The board queries that reference through RPC and only displays candidates whose archive manifests can be verified. Older publications can be listed explicitly. The model observes the address index and the existing archive verifier. An index page can omit history that the configured RPC does not retain.
 
-The search page and listings share the file category filter. Listings show a verified archive's category, name, indexed upload date, and size. Sorting by name, date, or size applies to the verified results already loaded. The app derives audio, video, image, document, archive, and application categories from the manifest content type, using the filename extension for a missing or unrecognized type. Unclassified files appear under Other. The RPC supplies the indexed block time when available. At narrow widths the same metadata appears under the file name. A magnet action still verifies the configured peer before offering its link.
+The search page and listings share the file category filter. Listings show a verified archive's category, name, indexed upload date, and size. Sorting by name, date, or size applies to the verified results already loaded. The app derives audio, video, image, document, archive, and application categories from the manifest content type, using the filename extension for a missing or unrecognized type. Unclassified files appear under Other. The RPC supplies the indexed block time when available. At narrow widths the same metadata appears under the file name. Open a listing to find its download and IQ-backed .torrent actions.
 
 The masthead search and the search page use the same archive lookup. Submitting a name stores the query in the Browse URL. Reloading or returning to that URL restores the query. The browser provides the navigation history and the configured index provides the verified results available for filtering.
 
@@ -202,40 +202,9 @@ pure def lawBoardShowsOnlyVerifiedEntries(board: BoardEntry): bool =
   boardEntryVisible(board) implies (board.indexed and board.archiveVerified)
 ```
 
-## Story: Publish an archive as a Forever Magnet
-
-> As a publisher, I want a magnet I can send to a BitTorrent user after publishing an archive, and I want to bring an existing public v1 swarm into the same flow.
-
-### A magnet points to a peer serving the same archive
-
-The standalone mainnet deployment builds with the app's HTTPS origin as its peer API and tracker origin. A separately hosted app can configure a reachable peer that permits the frontend's origin. When a build omits the peer origin, the app uses direct archive links and any configured IQ Gateway web seed. A public tracker advertises an externally reachable peer. The Forever Magnet peer resolves an inscription and advertises its tracker and torrent metadata. The app offers a magnet only after the configured peer reports the matching inscription, length, digest and v1 infohash, and provides a tracker for that inscription. The peer supplies the original bytes and metadata from the ledger. A supported single-file archive also carries the peer's verified HTTPS web seed in its share magnet and its .torrent, outside the info dictionary. Hosted read paths can use Solana's public mainnet RPC when the primary is unavailable or missing history. The fallback must match the pinned network and does not receive writes. Loopback and non-mainnet primaries do not select the mainnet fallback automatically.
-
-When a pasted public v1 magnet has no catalog match, the user may explicitly ask the local torrent workspace to download it. The local workspace provides a completed snapshot with the original info dictionary. The browser checks that the infohash matches the magnet and verifies the torrent pieces before preparing a wallet-signed publication. An unavailable swarm cannot supply a snapshot or trigger a wallet write.
-
-The model observes the configured peer's identity, the archive reader, the v1 metadata digest, and the local workspace's completion and verification results. Reachable swarm peers, tracker accessibility and RPC history are external dependencies.
-
-```quint
-type MagnetCheck = { peerMatches: bool, trackerAvailable: bool, snapshotComplete: bool, originalHashMatches: bool }
-pure val matchedMagnet: MagnetCheck =
-  { peerMatches: true, trackerAvailable: true, snapshotComplete: true, originalHashMatches: true }
-pure val magnetValues = Set(
-  matchedMagnet,
-  { ...matchedMagnet, peerMatches: false },
-  { ...matchedMagnet, trackerAvailable: false },
-  { ...matchedMagnet, snapshotComplete: false },
-  { ...matchedMagnet, originalHashMatches: false }
-)
-pure def magnetCanBeShared(magnet: MagnetCheck): bool =
-  magnet.peerMatches and magnet.trackerAvailable
-pure def importCanBePrepared(magnet: MagnetCheck): bool =
-  magnet.snapshotComplete and magnet.originalHashMatches
-pure def lawSharedMagnetHasArchivePeer(magnet: MagnetCheck): bool =
-  magnetCanBeShared(magnet) implies (magnet.peerMatches and magnet.trackerAvailable)
-pure def lawImportedMagnetKeepsOriginalHash(magnet: MagnetCheck): bool =
-  importCanBePrepared(magnet) implies (magnet.snapshotComplete and magnet.originalHashMatches)
-```
-
 ### Public defaults route reads to the same network
+
+Hosted read paths can use Solana's public mainnet RPC when the primary is unavailable or missing history. The fallback must match the pinned network and does not receive writes. Loopback and non-mainnet primaries do not select the mainnet fallback automatically.
 
 ```quint
 type HostedDefaults = { mainnet: bool, hostedHttps: bool, read: bool, fallbackMatches: bool }
@@ -264,7 +233,7 @@ The optional export supports a public single-file v1 archive up to the Code-In o
 
 The export is available after the selected gateway serves the matching file digest and a matching HTTP byte range. The original bencoded info dictionary stays byte-for-byte identical and the web seed URL lives outside it. A separate wallet action can publish the .torrent and its site manifest. The frontend offers the public .torrent URL after verifying the gateway serves the same metainfo. Pasting that URL in Forever Magnet resolves the archive signature encoded in its filename through Solana RPC. The model observes the archive reader, wallet authorization, confirmed receipts, gateway responses, and the torrent encoder. RPC retention and availability of the chosen gateway are external dependencies.
 
-The stock IQ site uses the web seed workflow. A static build can advertise magnet links when configured with a separate BitTorrent peer. When a magnet lookup misses the catalog, a build connected to the local peer can clone the torrent from the swarm. The frontend prepares the verified payload while keeping the original metainfo attached for a later wallet-signed upload.
+The frontend uses the stock IQ site web-seed workflow for BitTorrent delivery. Pasted magnets are looked up by v1 infohash. A publisher can supply the file and matching .torrent when publishing a torrent that is missing from the catalog. Browser verification checks the original bencoded info dictionary and piece hashes before offering wallet approval. The frontend never requests tracker or swarm endpoints.
 
 ```quint
 type WebSeedCheck = { rawMatches: bool, rangeMatches: bool, sameInfo: bool }
@@ -290,7 +259,7 @@ pure def lawHostedUrlRequiresMatchingMetainfo(seed: WebSeedCheck): bool =
     (hostedTorrentAvailable(seed, true) implies webSeedExportAvailable(seed))
 ```
 
-## Story: Recover the original torrent
+## Story: Recover the original torrent in the native test tool
 
 > As a publisher, I want a seed to reconstruct the original file bytes and torrent identity from IQ history so a new peer can serve the same torrent.
 

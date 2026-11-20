@@ -108,26 +108,13 @@
 .board-table .board-name { width: 100%; overflow-wrap: anywhere; }
 .board-table .board-name a { text-decoration: none; }
 .board-table .board-name a:hover { text-decoration: underline; }
-.board-table :is(.board-category, .board-at, .board-bytes, .board-magnet) { white-space: nowrap; }
+.board-table :is(.board-category, .board-at, .board-bytes) { white-space: nowrap; }
 .board-table .board-category { min-width: 6em; text-align: center; }
 .board-table .board-at { min-width: 9em; }
 .board-table .board-bytes { min-width: 6em; text-align: right; font-variant-numeric: tabular-nums; }
-.board-table .board-magnet { min-width: 30px; text-align: center; }
-.board-magnet button { min-width: 24px; min-height: 20px; padding: 0; border: 0; color: #267342; background: transparent; }
-.board-magnet button:enabled:hover { background: var(--subtle); }
-.board-magnet button[data-icon]::before, .board-magnet .magnet-mark { margin-inline-end: 0; }
 .board-entry-meta { display: none; }
-.magnet-mark {
-  display: inline-block;
-  width: 16px;
-  margin-inline-end: .3em;
-  font: 16px/1 "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
-  text-align: center;
-  vertical-align: -3px;
-}
-.archive-board > :is(button, p, input) { margin-block-start: 8px; }
+.archive-board > :is(button, p) { margin-block-start: 8px; }
 .archive-board > button { justify-self: start; }
-.archive-board > input { padding: 4px; }
 
 .partner-home .client-header { display: flex; justify-content: flex-end; flex-wrap: wrap; }
 .partner-home .client-header :is(.commandbar-title, .masthead-navigation) { display: none; }
@@ -149,11 +136,8 @@
   background: var(--table-head);
 }
 .archive-heading h2, .draft-head h2, .lookup-form h2 { font-size: 1.2em; letter-spacing: .07em; }
-.archive-sharing { margin: 14px 0; }
+.archive-actions { margin: 14px 0; }
 .archive-actions, .archive-section-links { justify-content: flex-start; }
-.archive-sharing > :is(input, p, .pending-status) { margin-block: 4px; }
-.archive-sharing input { display: block; width: min(100%, 560px); }
-.magnet-link:enabled { color: #087b06; font-weight: bold; text-transform: uppercase; }
 .archive-section-links { padding-block: 4px; border-block-start: 1px solid var(--line); }
 .archive-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
 .archive-metadata .properties { grid-template-columns: max-content minmax(0, 1fr); column-gap: 0; row-gap: 2px; }

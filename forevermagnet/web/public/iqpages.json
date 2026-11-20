@@ -1,6 +1,6 @@
 {
   "name": "Forever Magnet",
   "version": "0.1.0",
-  "description": "Publish and recover verified file archives through Solana RPC.",
+  "description": "Publish verified Solana archives and share IQ-backed torrents.",
   "entry": "index.html"
 }

@@ -1,6 +1,6 @@
 # Static hosting and Solana RPC
 
-The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. Any static HTTP host can serve the export. The browser talks to Solana RPC for archive reads and wallet writes. IQ Gateway can also serve the static files from a site manifest at `/site/<signature>/`. Keep the trailing slash when serving from a directory.
+The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. Stock IQ Gateway serves the static files from a site manifest at `/site/<signature>/`. Keep the trailing slash when serving from a directory. The browser talks to Solana RPC for archive verification and wallet writes. A compatible IQ Gateway on the same ledger caches archive blocks and serves IQ-backed web seeds.
 
 The static export includes `skill.md` from the [agent guide](../../.agents/skills/forever-magnet/SKILL.md). **Help → Agent guide** opens the Markdown beneath the site path. Run the commands in the repository checkout.
 
@@ -10,7 +10,8 @@ From this directory, use Node 20.19+ in the 20.x line or Node 22.12+ and a Rust 
 npm ci
 rustup target add wasm32-unknown-unknown
 VITE_FM_RPC_URL=http://127.0.0.1:19109 \
-VITE_FM_RPC_WS_URL=ws://127.0.0.1:19110 npm run build
+VITE_FM_RPC_WS_URL=ws://127.0.0.1:19110 \
+VITE_FM_GATEWAY_URL=http://127.0.0.1:19136 npm run build
 npm run preview
 ```
 
@@ -24,26 +25,25 @@ Set `VITE_FM_SERVICE_FEE_RECIPIENT` to a funded Solana wallet on the build's pin
 
 The wallet signs a message to unlock its reusable, site- and network-specific burner and a transaction to fund it. For hosted paid uploads, set `VITE_FM_UPLOAD_FEE_ORIGIN` to the app's dedicated HTTPS origin, using scheme and hostname with no trailing slash. Verify that the hostname serves only the approved app and its assets. A vanity hostname may still expose the gateway's shared `/site` routes and let other sites use the same browser storage. Loopback development works without this setting. Keep using the same origin and browser profile to resume an interrupted upload. A paid upload collects the service fee atomically with its final Code-In manifest. The fee applies to this browser publish flow. An existing archive can be reused without creating an on-chain write.
 
-## Forever Magnet links
+## Archive links and magnet lookups
 
-The [standalone deployment](../README.md#public-mainnet-deployment) sets `VITE_FM_SEED_PEER_URL` to the HTTPS origin shared by its frontend and Rust peer. A frontend hosted on IQ Git Pages can point that setting to an external Forever Magnet peer and set the peer's `FM_UI_ORIGIN` to the frontend origin. Leave the setting empty for archive downloads and IQ Gateway web seeds alone. For a local demo it can be a loopback HTTP URL. **Copy Forever Magnet** verifies the peer's archive identity before using its tracker. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
+Share an archive URL with the `id` query parameter to open the verified archive and its download. The recipient can open it without a wallet.
 
 **Browse Torrents** lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
 
-On the local preview at port 19114, the [reference peer](../README.md#reference-rust-gateway) can serve HTTP on port 19271 and BitTorrent on port 19272. When a pasted public v1 magnet has no match, **Clone magnet from peers** uses that loopback helper and prepares the downloaded file with its original infohash. Review the prepared archive before publishing with the browser wallet. The helper needs no signing key to import or serve torrents. The app and CLI can still recover archives by RPC.
+Paste a normal v1 magnet into **Import magnet** to look up its infohash on Solana. To publish a missing archive with a known infohash, choose a local file and attach its matching `.torrent`. Share the archive URL for browser downloads or the IQ-backed `.torrent` for BitTorrent clients.
 
 ## BitTorrent web seeds
 
 Open an archive and choose **Get IQ-backed .torrent**, then **Publish web seed**. The export supports public single-file v1 archives up to 512 KiB, the Code-In object read limit. The browser publishes a site manifest and uses an existing compatible raw IQ blob when available. Other archives need a raw Code-In copy. The wallet signs applicable IQ and Solana fees.
 
-Set `VITE_FM_WEB_SEED_GATEWAY_URL` in the build or choose an IQ Gateway in **Settings**. The gateway must serve the same Solana ledger as the app. Before offering **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. **Publish .torrent URL** optionally writes the metainfo and a separate site manifest, then verifies the gateway serves matching bytes. Paste that HTTPS URL into a compatible BitTorrent client to download, or into Forever Magnet to open the archive. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
+The browser uses the primary IQ Gateway from **Settings** or the build fallback `VITE_FM_WEB_SEED_GATEWAY_URL`. The gateway must serve the same Solana ledger as the app. Before offering **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. **Publish .torrent URL** optionally writes the metainfo and a separate site manifest, then verifies the gateway serves matching bytes. Paste that HTTPS URL into a compatible BitTorrent client to download, or into Forever Magnet to open the archive. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
 
 The first read can be slow while a stock gateway reconstructs the raw object from transaction history. The 64 KiB Surfpool fixture took about 53 seconds on a cold stock gateway. The browser allows up to 75 seconds for the full read. If the gateway times out or is temporarily unavailable, retry with **Verify .torrent** or **Verify .torrent URL**. The browser keeps confirmed receipts so rechecking can reuse them.
 
 ## Pages packaging
 
-- **GitHub Pages:** Use the contents of `dist/` as the static artifact. A project site can serve it under `/<repository>/` because scripts, styles, the worker, and share links resolve beneath the app URL. Use `npm run build` on the builder so the codec gets compiled. GitHub Pages from a private repository requires an eligible plan, and the site can be public even when the source repository is private. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
-- **IQ Git Pages:** The export includes root `iqpages.json` with `index.html` as its entry. The contents of `dist/` are the IQ Git site tree. The local `--git-tree` proof exercises the IQ Git tree structure and blob encoding through the existing local gateway. [IQ Git Pages format](https://github.com/IQCoreTeam/iq-git-cli#pages)
+The export includes root `iqpages.json` with `index.html` as its entry. The contents of `dist/` are the IQ Git site tree. The local `--git-tree` proof exercises the IQ Git tree structure and blob encoding through stock IQ Gateway. [IQ Git Pages format](https://github.com/IQCoreTeam/iq-git-cli#pages)
 
 ## `forevermagnet.sol`
 
@@ -81,13 +81,13 @@ Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults
 
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
-For the local Surfpool demo, use `http://127.0.0.1:19112` in the **Primary gateway** field in Settings. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for archive manifests and wallet operations.
+For the local demo, use `http://127.0.0.1:19136` in the **Primary gateway** field in Settings when the stock IQ Gateway is running on that port. The browser uses the same Surfpool ledger through RPC port `19109` for archive manifests and wallet operations.
 
 ### Archive catalog
 
 An exact v1 infohash lookup scans confirmed signatures at a deterministic read-only Solana reference, with the same-network archive RPC available for older results. The reference is attached to the normal IQ manifest transaction for new publications. It allocates no account and creates no table. The browser validates the underlying Code-In manifest and infohash before it offers a match. Before publication it also checks file size and SHA-256. [Solana reference keys](https://docs.solanapay.com/spec#reference)
 
-Use **Import magnet** with a magnet, infohash, or local .torrent. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return. The catalog does not fetch from trackers or the swarm.
+Use **Import magnet** with a magnet, infohash, or local `.torrent`. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return.
 
 ### PublicNode and Old Faithful
 
@@ -95,7 +95,7 @@ For a mainnet Pages build, PublicNode can serve live account state and recent tr
 
 Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Session-based Code-In objects and existing workspace links also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. For a workspace link, the app requires overlap with the live page or enough archival coverage to reach the table's latest update if the live page is empty. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
 
-Check CORS from the app origin. The native Old Faithful server tested here did not answer browser preflights. A self-hosted site can route the RPC on its own origin. GitHub Pages serves static files, so that Pages build needs a separate HTTPS archive endpoint that allows its origin. [GitHub Pages hosting](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
+Check CORS from the app origin. The native Old Faithful server tested here did not answer browser preflights. A static IQ Pages build needs an HTTPS archive endpoint that allows requests from its origin.
 
 Solana Vibe Station's public `/historical` endpoint returned standard address-history pages and old transaction bodies in a bounded mainnet test. That route does not implement `getGenesisHash`. A local relay can verify genesis through the provider's base URL and route archived requests to `/historical`. The test did not establish capacity or retention for a public release. [Vibe Station historical RPC](https://docs.solanavibestation.com/api-reference/historical.md)
 
@@ -144,14 +144,14 @@ The test creates a disposable IQ root and a workspace, adds the archive referenc
 
 ## Optional local site inscription
 
-With offline Surfpool on port 19109 and the local IQ Gateway on port 19112, inscribe and verify the static export.
+With offline Surfpool on port 19109 and a stock IQ Gateway pointed at that ledger, inscribe and verify the static export. The example uses the demo's stock gateway port.
 
 ```sh
-node --import tsx scripts/publish-local-site.ts
+node --import tsx scripts/publish-local-site.ts --git-tree --gateway-port 19136
 ```
 
 The script uses a new simulated wallet, inscribes each static file, then inscribes an IQ Gateway manifest. It checks the site's normalized manifest, response MIME types and exact asset bytes. Use `--gateway-port` for a different loopback HTTP port or `--report PATH` to save its JSON evidence. If gateway verification fails after the manifest was written, rerun with `--verify SIGNATURE` to check it without writing another inscription.
 
 For a redesign of an existing local site, pass `--reuse PREVIOUS_SIGNATURE`. The script checks the previous manifest and reuses only files with the same path, MIME type, and exact bytes. It publishes a new manifest and verifies the whole site.
 
-For an IQ Git Pages rehearsal, add `--git-tree`. The publisher writes the Git tree format to Surfpool and verifies the served files. Open `/site/<signature>/index.html` to exercise the IQ Git Pages entry URL. Use `--plan --git-tree` to inspect the export without writing a transaction.
+The publisher writes the IQ Git tree format to Surfpool. Open `/site/<signature>/index.html` to exercise the IQ Git Pages entry URL. Use `--plan --git-tree` to inspect the export without writing a transaction.

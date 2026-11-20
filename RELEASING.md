@@ -2,13 +2,13 @@
 
 ## Rehearse on Surfpool
 
-Use the [static frontend build](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Serve the export on a static preview host and through the stock IQ Gateway. Limit browser requests to the test hosts and Surfpool. Use a disposable wallet to publish an archive. Reopen its share link without a wallet and compare the download with the original payload. Use a [Surfpool fixture](forevermagnet/web/HOSTING.md#existing-workspace-links) to check the read-only workspace viewer. For a fee-enabled build, verify the app recipient's credit, the burner's refund, and recovery after a lost finalization response.
+Use the [static frontend build](forevermagnet/web/HOSTING.md) with a Surfpool ledger loaded with IQ Code-In. Serve the export on a static preview host and through a stock IQ Gateway pointed at the same ledger. Limit browser requests to the test hosts and Surfpool. Use a disposable wallet to publish an archive. Reopen its share link without a wallet and compare the download with the original payload. Search its exact infohash and confirm it opens the same archive. Use a [Surfpool fixture](forevermagnet/web/HOSTING.md#existing-workspace-links) to check the read-only workspace viewer. For a fee-enabled build, verify the app recipient's credit, the burner's refund, and recovery after a lost finalization response.
 
-Run the Rust gateway tests, the demo smoke checks, the IQ Gateway tests, and the Vibestack checks for the [application](spec/index.md), the [demo](demo/surfpool/spec/index.md), and the IQ Gateway checkout. Review the spec changes before accepting them. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
+For a public single-file v1 fixture, save the IQ-backed `.torrent` and publish its optional URL. Download the metainfo and payload through the stock gateway. Check the infohash, payload digest, and HTTP `206` response for a byte range. Reopen the page and verify the saved publication without signing again. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
 
-Run `npm ci`, `npm run typecheck`, `npm audit`, and `npm audit --omit=dev` in the browser and demo projects. Audit both Rust lockfiles with Cargo Audit. If the release uses IQ Gateway, check its Bun lockfile with `bun audit --production` and rerun its Linux tests. Run the demo and backend checks on an isolated Surfpool ledger so the running local campaign and probes can stay online.
+Run `npm ci`, `npm run typecheck`, `npm audit`, and `npm audit --omit=dev` in the browser project. Build and exercise the WASM codec, review its Rust dependencies, and run the Vibestack checks for the [application](spec/index.md). Review spec changes before accepting them. For a self-hosted stock IQ Gateway, check the exact upstream build's Bun lockfile and run its tests.
 
-The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. The patched versions sit outside the upstream version ranges. Recheck browser wallet writes, Code-In readback, and the local payout rehearsal when changing them. The optional Rust reference gateway still pulls `ringbuf` through `librqbit-utp`. Its current caller stores bytes, which have no destructor, but the advisory remains in the native lockfile. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0293.html)
+The browser npm project scopes overrides to Anchor's `toml` and web3.js's `jayson`. The patched versions sit outside the upstream version ranges. Recheck browser wallet writes and Code-In readback when changing them. The [historical Rust peer and probe fixtures](demo/surfpool/README.md) are development tests outside the release workflow.
 
 ## Mainnet rehearsal for archives
 
@@ -28,11 +28,11 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 
 ## Public launch gates
 
-- Complete the Mainnet rehearsal and check provider rate limits against expected traffic. If serving legacy gateway archive routes, verify their RPC budgets separately.
+- Complete the Mainnet rehearsal and check provider rate limits against expected traffic.
 - Verify the staged frontend and archive share links at the HTTPS origin that will serve [`forevermagnet.sol`](forevermagnet/web/HOSTING.md#forevermagnetsol). Set the site's SNS record only after the Mainnet deployment has been approved and checked.
 - To enable the browser upload fee, verify the funded treasury address and rehearse an upload from the app's dedicated HTTPS origin with an approved budget. Keep the paid settings empty on a shared site-hosting origin.
-- Review outstanding dependency advisories for the exact IQ Gateway and standalone BitTorrent peer builds in the deployment. The Mainnet frontend uses stock IQ Gateway for catalog hints and cached archive blocks by default and verifies reads through Solana. Browsers can switch to direct RPC reads in Settings.
-- For a paid-seeding launch, settle escrow refunds and rent recovery, verify control of the payout wallet, and test independent probe operators keeping their keys and signing across restarts. The Surfpool payout and same-host probe checks use simulated funds.
+- Review outstanding dependency advisories for the exact stock IQ Gateway deployment. The frontend uses it for catalog hints, cached archive blocks, and optional web-seeded `.torrent` hosting. The browser verifies archive reads through Solana and can choose direct RPC reads in Settings.
+- Open the published `.torrent` from the intended stock gateway in a BitTorrent client with HTTP web-seed support. Compare the downloaded file with the original payload.
 
 ## Public repository handoff
 

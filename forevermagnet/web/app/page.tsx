@@ -10,7 +10,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.tsx";
 import WorkspacePanel from "./workspace-panel.tsx";
 import WebSeedPanel from "./web-seed-panel.tsx";
-import MagnetShare from "./magnet-share.tsx";
 import ArchiveBoard from "./archive-board.tsx";
 import { boardUrl, readBoardLocation } from "./board-location.ts";
 import PendingStatus from "./pending-status.tsx";
@@ -18,9 +17,8 @@ import { findCatalogArchive } from "./catalog.ts";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.ts";
 import {
   applyConnectionSettings, DEFAULT_CONNECTION_SETTINGS, GENESIS_HASH, inscriptionLinks, parseArchiveInput, size,
-  localTorrentOrigin, validateConnectionSettings, WALLET_WRITES_ENABLED,
+  validateConnectionSettings, WALLET_WRITES_ENABLED,
 } from "./gateway.ts";
-import { importTorrent } from "./magnet.ts";
 import { torrentFileInfoHash } from "./metainfo.ts";
 import { saveDownload, shareUrl } from "./navigation.ts";
 import {
@@ -36,9 +34,6 @@ interface Lookup {
   busy?: boolean;
   error: string;
   notice?: string;
-  importing?: boolean;
-  importSource?: { magnet: string; infoHash: string } | null;
-  progress?: number | null;
 }
 type Download = DownloadProgress & { signature: string; status: "downloading" };
 type DownloadResult = { status: "completed"; name: string; bytes: number }
@@ -106,7 +101,7 @@ export default function Home() {
   const [archiveSection, setArchiveSection] = useState<keyof typeof archiveSections | null>(null);
   const writing = stage?.phase === "preparing" || stage?.phase === "publishing";
   const busy = writing || stage?.phase === "checking" || stage?.phase === "quoting" || stage?.phase === "returning"
-    || Boolean(download) || webSeedBusy || Boolean(listing?.busy) || Boolean(lookup.importing);
+    || Boolean(download) || webSeedBusy || Boolean(listing?.busy);
   const uploadPending = Boolean(uploadSession.current.started);
   const uploadQuote = uploadApproval && uploadApproval.owner === wallet?.address ? uploadApproval.quote : null;
   const uploadWalletMismatch = uploadPending && !uploadQuote;
@@ -161,16 +156,15 @@ export default function Home() {
   }
 
   function select(candidate?: File) {
-    if (!candidate || active.current || webSeedWrite.current || uploadSession.current.started) return false;
+    if (!candidate || active.current || webSeedWrite.current || uploadSession.current.started) return;
     inspectDraft();
     if (!candidate.size || candidate.size > MAX_FILE_BYTES) {
       setError("Choose a nonempty file up to 100 MiB.");
-      return false;
+      return;
     }
     if (file) setMetainfo(null);
     setFile(candidate);
     clearPlan();
-    return true;
   }
 
   async function connect() {
@@ -338,8 +332,6 @@ export default function Home() {
         else setLookup({ busy: false, error: "", notice: incomplete
           ? "The catalog search was incomplete. A matching archive may still exist."
           : "No matching archive was found in the configured RPC history.",
-          importSource: typeof value === "string" && /^magnet:\?/i.test(value.trim())
-            ? { magnet: value.trim(), infoHash: parsed.infoHash } : null,
         });
         return;
       }
@@ -356,31 +348,6 @@ export default function Home() {
       if (pendingLookup.current === control) pendingLookup.current = null;
     }
   }, [showArchive]);
-
-  async function downloadMagnet() {
-    if (busy || !lookup.importSource) return;
-    const source = lookup.importSource;
-    const control = new AbortController();
-    pendingLookup.current?.abort();
-    pendingLookup.current = control;
-    setLookup({ importSource: source, importing: true, error: "" });
-    try {
-      const { file: payload, metainfo: original } = await importTorrent(source.magnet, source.infoHash, control.signal,
-        (progress) => setLookup({ importSource: source, importing: true, progress, error: "" }));
-      control.signal.throwIfAborted();
-      pendingLookup.current = null;
-      if (!select(payload)) {
-        setLookup({ importSource: source, error: "" });
-        return;
-      }
-      setMetainfo(original);
-      await prepare(payload, original);
-    } catch (failure) {
-      if (!control.signal.aborted) setLookup({ importSource: source, error: errorMessage(failure) });
-    } finally {
-      if (pendingLookup.current === control) pendingLookup.current = null;
-    }
-  }
 
   async function listArchive() {
     if (!activeArchive || !wallet || !WALLET_WRITES_ENABLED || active.current || webSeedWrite.current) return;
@@ -703,14 +670,14 @@ export default function Home() {
                 <h2>Open an archive</h2>
                 <label htmlFor="signature">Archive link, magnet, or v1 infohash</label>
                 <div className="open-row">
-                  <input id="signature" ref={lookupField} disabled={lookup.importing} value={signature} onChange={(event) => {
+                  <input id="signature" ref={lookupField} value={signature} onChange={(event) => {
                     pendingLookup.current?.abort();
                     setSignature(event.target.value);
                     setLookup({ busy: false, error: "" });
                   }}
                     placeholder="Enter a signature, link, or infohash" spellCheck={false}
                     autoFocus={new URLSearchParams(window.location.search).get("view") === "add-link"} />
-                  <button type="submit" className="default-button" data-icon="folder_go" disabled={!signature.trim() || lookup.busy || lookup.importing}>
+                  <button type="submit" className="default-button" data-icon="folder_go" disabled={!signature.trim() || lookup.busy}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
                 </div>
@@ -721,24 +688,10 @@ export default function Home() {
                     event.target.value = "";
                     if (torrent) void openArchive(torrent);
                   }} />
-                <div className="dialog-actions"><button type="button" data-icon="page_white_find" disabled={lookup.busy || lookup.importing}
+                <div className="dialog-actions"><button type="button" data-icon="page_white_find" disabled={lookup.busy}
                   onClick={() => catalogPicker.current?.click()}>Find using .torrent…</button></div>
                 {lookup.busy && <PendingStatus>Opening archive…</PendingStatus>}
                 {lookup.notice && <p className="muted" role="status">{lookup.notice}</p>}
-                {lookup.importSource && localTorrentOrigin() && <div className="dialog-actions">
-                  {lookup.importing ? <>
-                    {lookup.progress == null ? <PendingStatus>Waiting for torrent peers…</PendingStatus>
-                      : <div className="progress-status" role="status"><span>Downloading from peers</span>
-                        <Meter value={lookup.progress} label="Torrent download progress" />
-                      </div>}
-                    <button type="button" data-icon="control_stop" onClick={() => {
-                      pendingLookup.current?.abort();
-                      setLookup({ importSource: lookup.importSource ?? null, notice: "Stopped waiting. The local peer may continue the download.", error: "" });
-                    }}>Stop waiting</button>
-                  </> : <button type="button" data-icon="link_add" onClick={downloadMagnet}>Clone magnet from peers</button>}
-                </div>}
-                {lookup.importSource && !localTorrentOrigin() &&
-                  <p className="muted">Open Forever Magnet with its local BitTorrent peer to clone from this swarm.</p>}
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
               </form>}
               {activeArchive && <div className="archive-details">
@@ -761,14 +714,14 @@ export default function Home() {
                     </dd>
                   </dl>
                 </div>
-                <MagnetShare key={activeArchive.signature} archive={activeArchive} busy={busy}>
+                <div className="classic-nav archive-actions" role="group" aria-label="Archive controls">
                   <button type="button" className="classic-link" data-icon="arrow_down" disabled={busy}
                     onClick={() => void downloadFromSolana(activeArchive.singleFile ? activeArchive.files[0] : null)}>Download</button>
                   {download && <button type="button" className="classic-link" data-icon="control_stop"
                     onClick={() => active.current?.abort()}>Stop</button>}
                   <button type="button" className="classic-link" data-icon="page_white_copy" disabled={!archiveLink}
                     onClick={() => { if (archiveLink) void copy(archiveLink, "share"); }}>Copy Link</button>
-                </MagnetShare>
+                </div>
                 {archiveSection !== "Links" && activeArchive.singleFile && activeArchive.bytes <= WEB_SEED_LIMIT &&
                   <div className="dialog-actions"><button type="button" data-icon="package" disabled={busy}
                     onClick={() => setArchiveSection("Links")}>Get IQ-backed .torrent</button></div>}

@@ -5,8 +5,7 @@ import { errorMessage } from "./validation.ts";
 import { useEffect, useRef, useState } from "react";
 import { boardUrl, fileCategories, fileCategoryKeys } from "./board-location.ts";
 import { loadBoardPage } from "./catalog.ts";
-import { seedPeerOrigin, size } from "./gateway.ts";
-import { loadSeedLinks } from "./magnet.ts";
+import { size } from "./gateway.ts";
 import { shareUrl } from "./navigation.ts";
 import PendingStatus from "./pending-status.tsx";
 
@@ -58,12 +57,7 @@ export default function ArchiveBoard({
   const [loading, setLoading] = useState(true);
   const [incomplete, setIncomplete] = useState(false);
   const [error, setError] = useState("");
-  const [magnet, setMagnet] = useState<string | null>(null);
-  const [magnetStatus, setMagnetStatus] = useState("");
-  const [checkingPeer, setCheckingPeer] = useState(false);
   const controller = useRef<AbortController>(null);
-  const copying = useRef<AbortController>(null);
-  const [copiedSignature, setCopiedSignature] = useState("");
 
   async function load(next: BoardCursor | null, control: AbortController | null) {
     if (!control) return;
@@ -88,35 +82,8 @@ export default function ArchiveBoard({
     const control = new AbortController();
     controller.current = control;
     void load(null, control);
-    return () => { control.abort(); copying.current?.abort(); };
+    return () => control.abort();
   }, [browsing]);
-
-  async function copyMagnet(entry: BoardEntry) {
-    if (copying.current) return;
-    const control = new AbortController();
-    copying.current = control;
-    setMagnet(null);
-    setCheckingPeer(true);
-    setMagnetStatus("");
-    setCopiedSignature("");
-    try {
-      const { magnet: link } = await loadSeedLinks({ ...entry, info_hash: entry.infoHash }, control.signal);
-      if (control.signal.aborted) return;
-      try {
-        await navigator.clipboard.writeText(link);
-        setCopiedSignature(entry.signature);
-        setMagnetStatus("Forever Magnet copied.");
-      } catch {
-        setMagnet(link);
-        setMagnetStatus("Copy the magnet below.");
-      }
-    } catch (failure) {
-      if (!control.signal.aborted) setMagnetStatus(errorMessage(failure));
-    } finally {
-      if (!control.signal.aborted) setCheckingPeer(false);
-      copying.current = null;
-    }
-  }
 
   const term = query.trim().toLowerCase();
   const visible = entries.filter((entry) =>
@@ -132,7 +99,6 @@ export default function ArchiveBoard({
       return descending ? -order : order;
     });
   }
-  const hasPeer = Boolean(seedPeerOrigin());
   const title = term ? `Search results for ${query.trim()}` : view === "recent" ? "Recent Torrents"
     : categories.length === 1 && categories[0] ? `${fileCategories[categories[0]]} Torrents` : "Browse Torrents";
 
@@ -192,7 +158,6 @@ export default function ArchiveBoard({
               {sortableColumns[column]}
             </button>
           </th>)}
-          {hasPeer && <th scope="col" className="board-magnet"><span className="visually-hidden">Magnet</span></th>}
         </tr></thead>
         <tbody>
           {visible.map((entry) => {
@@ -208,15 +173,9 @@ export default function ArchiveBoard({
               }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
               <td className="board-at">{date || "—"}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
-              {hasPeer && <td className="board-magnet"><button type="button" disabled={checkingPeer}
-                data-icon={copiedSignature === entry.signature ? "tick" : undefined}
-                aria-label={`Copy magnet for ${entry.name}`} title={copiedSignature === entry.signature ? "Magnet copied" : "Copy magnet"}
-                onClick={() => void copyMagnet(entry)}>
-                {copiedSignature !== entry.signature && <span className="magnet-mark" aria-hidden="true">🧲</span>}
-              </button></td>}
             </tr>;
           })}
-          {!visible.length && !loading && !error && <tr><td colSpan={hasPeer ? 5 : 4}>
+          {!visible.length && !loading && !error && <tr><td colSpan={4}>
             {term || categories.length ? "No matching listings in these results." : "No public archive listings found."}
           </td></tr>}
         </tbody>
@@ -224,9 +183,6 @@ export default function ArchiveBoard({
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {incomplete && <p className="muted">Some listings could not be verified through the configured RPC.</p>}
-    {checkingPeer && <PendingStatus>Checking the BitTorrent peer…</PendingStatus>}
-    {magnetStatus && <p role="status">{magnetStatus}</p>}
-    {magnet && <input aria-label="BitTorrent magnet" value={magnet} readOnly onFocus={(event) => event.target.select()} />}
     {(cursor || error) && <button type="button" data-icon={error ? "arrow_refresh" : "arrow_right"} disabled={loading}
       onClick={() => void load(cursor, controller.current)}>{loading ? "Loading…" : error ? "Retry" : "Load older listings"}</button>}
   </section>;

@@ -144,19 +144,6 @@ export async function readGateway<T>(path: string, byteLimit: number, signal: Ab
   return null;
 }
 
-export function seedPeerOrigin() {
-  const value = appEnvironment.VITE_FM_SEED_PEER_URL?.trim();
-  if (!value) return "";
-  const peer = new URL(checkedEndpoint(value, "BitTorrent peer"));
-  if (peer.pathname !== "/" || peer.search) throw new Error("Configure a BitTorrent peer origin without a path or query.");
-  return peer.origin;
-}
-
-export function localTorrentOrigin() {
-  const peer = seedPeerOrigin();
-  return peer && isLoopback(new URL(peer).hostname) && isLoopback(window.location.hostname) ? peer : "";
-}
-
 function loadConnectionSettings() {
   try {
     const saved = localStorage.getItem(SETTINGS_KEY);

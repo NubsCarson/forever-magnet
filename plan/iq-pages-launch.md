@@ -2,7 +2,7 @@
 
 Host the Forever Magnet frontend on the IQLabs Git Pages stack and use `forevermagnet.sol` as the public entry point. The source repo stays private until Nubs approves opening it. The IQ Pages release will contain the reviewed static export from `forevermagnet/web`, including `index.html`, `iqpages.json`, the codec, and `skill.md`.
 
-This is a local plan. The current stage is Surfpool testing with all three probes running. A public IQ repo, Mainnet transactions, and SNS changes belong to a later approved release.
+This is a local plan. The current stage is Surfpool testing with stock IQ Gateway. A public IQ repo, Mainnet transactions, and SNS changes belong to a later approved release.
 
 ## Scrub before opening the source
 
@@ -10,21 +10,21 @@ Keep the GitHub repository private until Nubs reviews and approves a scrubbed re
 
 ## Launch scope
 
-Lead with the gateway-backed Forever Magnet experience. IQ Git Pages and stock IQ Gateway serve the site and optional HTTP web seeds. The separate Forever Magnet peer provides the tracker, metadata, and BitTorrent piece delivery for **Copy Forever Magnet**. Verify the public tracker URL and the advertised TCP peer from outside the host before publishing magnet links.
+IQ Git Pages and stock IQ Gateway serve the frontend, hosted `.torrent` metainfo, and HTTP web-seed payloads. A compatible BitTorrent client can use the exported `.torrent` to fetch the original payload from the stock gateway. Verify the gateway's public byte-range responses against the original file.
 
-The RPC-only browser and CLI paths remain available for direct archive recovery and development. Defer a separate RPC-only launch while we finish the gateway-backed magnet workflow. Wallet writes still go directly to Solana RPC. Users can supply their own compatible live and archive RPCs.
+The browser and CLI can recover archives directly from Solana RPC. Wallet writes go directly to the selected Solana RPC. Users can supply their own compatible live and archive RPCs.
 
 Use stock IQ Gateway by default for supported archive and catalog reads. Offer a primary gateway and ordered alternatives, with advanced RPC fields for visitors who bring their own providers. The selected live Solana RPC submits wallet and burner writes. A dedicated HTTPS origin, approved fee wallet, and Mainnet payment rehearsal are required for enabling the browser upload fee.
 
 Keep the main navigation focused on browsing, publishing, and importing magnets. Existing workspace links open in a read-only compatibility viewer when the build sets the original IQ root and owner.
 
-Local magnet import uses the standalone peer's torrent workspace. The workspace downloads originals from reachable swarm peers. The browser verifies the completed snapshot and signs the IQ archive publication with the user's wallet. The hosted site can look up an existing archive by magnet or publish a supplied file and matching .torrent. Fetching a new payload from the swarm requires the loopback peer and local frontend.
+Magnet import matches a v1 infohash against the on-chain catalog. For an archive that is missing from the catalog, the publisher can supply a local file and its matching `.torrent` to preserve a known infohash. Historical probe and peer tests remain available for development.
 
 ## 1. Prepare the release locally
 
 - Pick the release commit from `main` after Nubs tests the browser and terminal flows. Use the [release checks](../RELEASING.md) and the [hosting guide](../forevermagnet/web/HOSTING.md).
 - In the ignored [Mainnet rehearsal profile](../forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile), record the intended HTTPS origin, live RPC, archival RPC, expected genesis hash, and the disposable rehearsal wallet and spend cap. For existing workspace links, also record the root and owner and check the archive provider's address history. Confirm the provider can serve older Code-In transactions from the release origin.
-- Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, and archive share links. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
+- Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, archive share links, and IQ-hosted `.torrent` URLs. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
 - From `forevermagnet/web`, inspect the asset list and transaction estimate with `node --import tsx scripts/publish-local-site.ts --plan --git-tree --dist dist-mainnet-rehearsal`. The dry run writes no transactions. Its estimate covers the local publisher's asset format, so budget separately for the IQ Git push, Pages registration, and SNS changes.
 
 ## 2. Publish the frontend to IQ Git Pages after approval
@@ -45,4 +45,4 @@ For an ordinary HTTPS hostname, confirm `https://forevermagnet.sol.site/` with t
 
 - Confirm both the Pages URL and the configured domain serve the approved app and `skill.md`. Open an archive share link in a fresh browser without a wallet and compare the downloaded bytes with the original. Run the approved wallet rehearsal from the same origin and record the fee and transaction evidence.
 - Keep the last verified tree URL and export. If routing breaks, restore the last working SNS pointer. If the latest Pages build breaks, an approved corrective IQ Git commit can republish the known-good export.
-- Paid BitTorrent seeding remains a separate launch decision. Continue using Surfpool and the local probes for that rehearsal.
+- Verify the public IQ-backed `.torrent` and payload through stock gateway routes. Check exact bytes, matching infohash, and the HTTP `206` range response from the final gateway URL.
