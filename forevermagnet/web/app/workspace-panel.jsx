@@ -5,6 +5,7 @@ import {
 } from "./workspaces.js";
 import { RPC_URL, validSignature, WALLET_WRITES_ENABLED } from "./gateway.js";
 import { shareUrl } from "./navigation.js";
+import PendingStatus from "./pending-status.jsx";
 import "./workspace-panel.css";
 
 const CREATION_KEY = `forever-seed:workspace-creation:${WORKSPACE_ROOT}:${WORKSPACE_OWNER}`;
@@ -198,7 +199,7 @@ export default function WorkspacePanel({
       <h1 id="workspace-heading">Shared archive workspaces</h1>
       {workspace && <span>Solana table · {canWrite ? "Editor" : "Read-only"}</span>}
     </div>
-    {(operation || notice) && <p className="workspace-status" role="status">{operation || notice}</p>}
+    {operation ? <PendingStatus>{operation}</PendingStatus> : notice && <p className="workspace-status" role="status">{notice}</p>}
     {(error || (walletError && !wallet)) && <p className="workspace-status workspace-error" role="alert">{error || walletError}</p>}
     <div className="workspace-body" aria-busy={busy}>
       {!configured ? <p className="workspace-status">Workspaces require a Solana RPC, IQ database root, and owner.</p> : <>
@@ -252,7 +253,7 @@ export default function WorkspacePanel({
                   <th scope="row" className="digest">{signature}</th>
                   <td><button type="button" disabled={busy} onClick={() => openArchive(signature)}>Open archive</button></td>
                 </tr>
-              )) : <tr><td colSpan={2}>{workspace?.nextCursor ? "No archive links in this part of the history."
+              )) : !operation && <tr><td colSpan={2}>{workspace?.nextCursor ? "No archive links in this part of the history."
                 : workspace ? "No archives linked yet." : "Open a workspace to see its archives."}</td></tr>}</tbody>
             </table>
           </div>

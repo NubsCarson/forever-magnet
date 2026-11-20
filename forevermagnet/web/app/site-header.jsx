@@ -1,33 +1,26 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import ClientIcon from "./client-icon.jsx";
 import ConnectionSettings from "./connection-settings.jsx";
+import { shareUrl } from "./navigation.js";
 import "./client-commandbar.css";
 
 const donationAddress = (import.meta.env.VITE_FM_DONATION_ADDRESS || "").trim();
 
 export default function SiteHeader({
-  archive, archiveLink, busy, goHome, openPublish, pane, openInscription, openWorkspaces, downloadArchive, stopDownload, copy,
+  archive, archiveLink, busy, goHome, openBrowse, openPublish, pane, openInscription, openWorkspaces, downloadArchive, stopDownload, copy,
   onSaveConnections, onResetConnections,
 }) {
   const about = useRef(null);
   const closeAbout = useRef(null);
   const donationField = useRef(null);
   const donationRequest = useRef(null);
-  const menuBar = useRef(null);
-  const menuTrigger = useRef(null);
+  const help = useRef(null);
+  const helpTrigger = useRef(null);
+  const settingsTrigger = useRef(null);
   const popup = useRef(null);
   const menuId = useId();
-  const [openMenu, setOpenMenu] = useState(null);
+  const [menuFocus, setMenuFocus] = useState(null);
   const [donationStatus, setDonationStatus] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const groups = [
-    { label: "Tools", commands: [{ label: "Settings", icon: "settings", run: () => setSettingsOpen((open) => !open), disabled: busy }] },
-    { label: "Help", commands: [
-      { label: "Agent guide", icon: "link",
-        run: () => window.open(new URL("./skill.md", document.baseURI), "_blank", "noopener,noreferrer") },
-      { label: "About Forever Magnet", icon: "help", run: showAbout },
-    ] },
-  ];
 
   function showAbout() {
     if (about.current.open) return;
@@ -53,27 +46,27 @@ export default function SiteHeader({
   }
 
   function closeMenu() {
-    setOpenMenu(null);
-    menuTrigger.current?.focus();
+    setMenuFocus(null);
+    helpTrigger.current?.focus();
   }
 
-  function showMenu(label, trigger, last = false) {
-    menuTrigger.current = trigger;
-    setOpenMenu({ label, last });
+  function closeSettings() {
+    setSettingsOpen(false);
+    settingsTrigger.current?.focus();
   }
 
   useLayoutEffect(() => {
-    if (openMenu) (openMenu.last ? popup.current?.lastElementChild : popup.current?.firstElementChild)?.focus();
-  }, [openMenu]);
+    if (menuFocus) (menuFocus === "last" ? popup.current.lastElementChild : popup.current.firstElementChild)?.focus();
+  }, [menuFocus]);
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!menuFocus) return;
     function dismiss(event) {
-      if (!menuBar.current?.contains(event.target)) setOpenMenu(null);
+      if (!help.current?.contains(event.target)) setMenuFocus(null);
     }
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
-  }, [openMenu]);
+  }, [menuFocus]);
 
   return (
     <header className="client-header">
@@ -83,63 +76,13 @@ export default function SiteHeader({
           event.preventDefault();
           goHome();
         }}>
-          <img src="./forever-magnet.svg" width="30" height="30" alt="" />Forever Magnet
+          <img className="commandbar-ship" src="./forever-magnet-engraved.webp" width="35" height="33" alt="" />Forever Magnet
         </a>
       </div>
       <nav className="site-navigation" aria-label="Forever Magnet">
-        <button type="button" aria-current={pane === "board" ? "page" : undefined} disabled={busy} onClick={goHome}>Browse</button>
+        <button type="button" aria-current={pane === "board" ? "page" : undefined} disabled={busy} onClick={openBrowse}>Browse</button>
         <button type="button" aria-current={pane === "draft" ? "page" : undefined} disabled={busy} onClick={openPublish}>Publish</button>
         <button type="button" aria-current={pane === "lookup" ? "page" : undefined} disabled={busy} onClick={openInscription}>Import magnet</button>
-        <button type="button" aria-current={pane === "workspace" ? "page" : undefined} disabled={busy} onClick={openWorkspaces}>Workspaces</button>
-      </nav>
-      <nav className="commandbar-menus" aria-label="Application menus" ref={menuBar}>
-        {groups.map(({ label, commands }) => {
-          const expanded = openMenu?.label === label;
-          const popupId = `${menuId}-${label.toLowerCase()}`;
-          return <div className="commandbar-menu" key={label}
-            onBlur={(event) => {
-              if (expanded && !event.currentTarget.contains(event.relatedTarget)) setOpenMenu(null);
-            }}>
-            <button type="button" aria-expanded={expanded} aria-haspopup="menu" aria-controls={popupId}
-              onClick={(event) => {
-                if (expanded) closeMenu();
-                else showMenu(label, event.currentTarget);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                event.preventDefault();
-                showMenu(label, event.currentTarget, event.key === "ArrowUp");
-              }}>{label}</button>
-            <div id={popupId} className="commandbar-popup" role="menu" aria-label={label} hidden={!expanded}
-              ref={expanded ? popup : null} onKeyDown={(event) => {
-                const { key } = event;
-                if (key === "Escape" || (key === "Tab" && event.shiftKey)) {
-                  event.preventDefault();
-                  closeMenu();
-                  return;
-                }
-                const items = Array.from(event.currentTarget.children);
-                const index = items.indexOf(event.target);
-                let next;
-                if (key === "ArrowDown") next = (index + 1) % items.length;
-                else if (key === "ArrowUp") next = (index - 1 + items.length) % items.length;
-                else if (key === "Home") next = 0;
-                else if (key === "End") next = items.length - 1;
-                else return;
-                event.preventDefault();
-                items[next].focus();
-              }}>
-              {commands.map((command) => <button type="button" role="menuitem" key={command.label} tabIndex={-1}
-                aria-disabled={command.disabled || undefined} onClick={() => {
-                  if (command.disabled) return;
-                  closeMenu();
-                  command.run();
-                }}>
-                <ClientIcon name={command.icon} />{command.label}
-              </button>)}
-            </div>
-          </div>;
-        })}
       </nav>
       <div className="commandbar-tools" role="group" aria-label="Archive controls">
         {archive && <>
@@ -147,19 +90,52 @@ export default function SiteHeader({
           {stopDownload && <button type="button" onClick={stopDownload}>Stop</button>}
           <button type="button" disabled={!archiveLink} onClick={() => copy(archiveLink, "share")}>Copy Link</button>
         </>}
-        {groups.flatMap(({ commands }) => commands).filter(({ label }) => label !== "Agent guide").map(({ label, icon, disabled, run }) => (
-          <button type="button" key={label} aria-label={label} title={label} data-command={icon}
-            disabled={disabled} onClick={run}>
-            <ClientIcon name={icon} size={22} />
-          </button>
-        ))}
+        <button type="button" ref={settingsTrigger} disabled={busy} aria-expanded={settingsOpen}
+          aria-controls={settingsOpen ? "connection-settings" : undefined}
+          onClick={() => setSettingsOpen((open) => !open)}>Settings</button>
+        <div className="commandbar-menu" ref={help} onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setMenuFocus(null);
+        }}>
+          <button type="button" ref={helpTrigger} aria-expanded={Boolean(menuFocus)} aria-haspopup="menu" aria-controls={menuId}
+            onClick={() => menuFocus ? closeMenu() : setMenuFocus("first")}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              event.preventDefault();
+              setMenuFocus(event.key === "ArrowUp" ? "last" : "first");
+            }}>Help</button>
+          <div id={menuId} className="commandbar-popup" role="menu" aria-label="Help" hidden={!menuFocus}
+            ref={popup} onKeyDown={(event) => {
+              const { key } = event;
+              if (key === "Escape" || (key === "Tab" && event.shiftKey)) {
+                event.preventDefault();
+                closeMenu();
+                return;
+              }
+              const items = Array.from(event.currentTarget.children);
+              const index = items.indexOf(event.target);
+              let next;
+              if (key === "ArrowDown") next = (index + 1) % items.length;
+              else if (key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+              else if (key === "Home") next = 0;
+              else if (key === "End") next = items.length - 1;
+              else return;
+              event.preventDefault();
+              items[next].focus();
+            }}>
+            <a href="./skill.md" role="menuitem" tabIndex={-1} target="_blank" rel="noreferrer" onClick={closeMenu}>Agent guide</a>
+            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+              closeMenu();
+              showAbout();
+            }}>About Forever Magnet</button>
+          </div>
+        </div>
       </div>
       {settingsOpen && <ConnectionSettings busy={busy} onSaveConnections={onSaveConnections}
-        onResetConnections={onResetConnections} onClose={() => setSettingsOpen(false)} />}
+        onResetConnections={onResetConnections} onClose={closeSettings} />}
       <dialog className="commandbar-dialog" ref={about} aria-labelledby="about-title">
         <div className="commandbar-dialog-title"><h2 id="about-title">About Forever Magnet</h2></div>
         <div className="commandbar-dialog-body">
-          <div className="commandbar-dialog-brand"><img src="./forever-magnet.svg" width="44" height="44" alt="" />
+          <div className="commandbar-dialog-brand"><img className="commandbar-ship" src="./forever-magnet-engraved.webp" width="44" height="42" alt="" />
             <div><strong>Forever Magnet</strong><span>Archives on Solana</span></div>
           </div>
           <p>Built by the IQ Labs community for the IQ Labs community</p>
@@ -167,7 +143,13 @@ export default function SiteHeader({
           <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.
             A standalone Forever Magnet peer can serve the same archives to BitTorrent clients.</p>
           <p><a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a></p>
-          <p><a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noreferrer">Apache License 2.0</a></p>
+          <p><a href={shareUrl("view", "workspaces").href} onClick={(event) => {
+            if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            if (busy) return;
+            about.current.close();
+            openWorkspaces();
+          }}>Shared collections</a> let you group archive links and share them together.</p>
           {donationAddress && <section className="commandbar-donation">
             <h3>Support development</h3>
             <label htmlFor="donation-address">Optional Solana donation address</label>

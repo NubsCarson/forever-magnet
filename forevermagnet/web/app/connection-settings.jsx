@@ -1,5 +1,6 @@
 import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { connectionSettings, gatewayOrigin } from "./gateway.js";
+import PendingStatus from "./pending-status.jsx";
 import "./connection-settings.css";
 
 const fields = [
@@ -60,7 +61,7 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
     } catch (error) { setFeedback({ text: error.message, error: true }); }
   }
 
-  return <section className="connection-settings" aria-labelledby={`${id}-title`}
+  return <section id="connection-settings" className="connection-settings" aria-labelledby={`${id}-title`}
     onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
     <h2 id={`${id}-title`}>Connection settings</h2>
     <form aria-busy={pending} onSubmit={(event) => {
@@ -106,7 +107,7 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
         </fieldset>
         <p className="connection-settings-note">Wallet writes go to the live RPC. The archive RPC supplies older transaction history.</p>
       </details>
-      {pending && <p role="status">Applying connections…</p>}
+      {pending && <PendingStatus>Applying connections…</PendingStatus>}
       {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
       <div className="connection-settings-actions">
         <button type="button" disabled={busy || pending} onClick={() => void apply(true)}>Restore defaults</button>

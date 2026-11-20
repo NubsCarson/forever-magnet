@@ -107,7 +107,7 @@ export async function loadBoardPage(cursor, signal) {
       if (archive && !seen.has(archive.signature)) {
         seen.add(archive.signature);
         archives.push({ signature: archive.signature, infoHash: archive.info_hash, name: archive.name,
-          bytes: archive.bytes, sha256: archive.sha256, at: entry.blockTime ?? null });
+          bytes: archive.bytes, sha256: archive.sha256, mime: archive.mime, at: entry.blockTime ?? null });
       }
     } catch {
       signal.throwIfAborted();

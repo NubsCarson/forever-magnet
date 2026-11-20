@@ -6,7 +6,7 @@ Forever Magnet is a browser archive client built by the IQLabs community. Publis
 
 Archive recovery depends on an RPC retaining the relevant transaction history. Visitors can supply their own live and archive RPCs. The frontend is a static build and the IQ Gateway block cache is optional.
 
-Use **Add Link** to search the catalog by v1 infohash, magnet, or local .torrent. Preparing a new archive checks for an existing copy before asking for wallet approval.
+Use **Import magnet** to search the catalog by v1 infohash, magnet, or local .torrent. Preparing a new archive checks for an existing copy before asking for wallet approval.
 
 ## Run it locally
 
@@ -28,4 +28,4 @@ The repository will open after Nubs manually tests and approves the release. The
 
 ## License and credits
 
-Forever Magnet is licensed under [Apache License 2.0](LICENSE) and builds on the original ForeverMagnet snapshot. See [NOTICE](NOTICE) for provenance and modifications.
+Forever Magnet is available under the [MIT License](LICENSE). The project incorporates the original ForeverMagnet code with permission from its author. See [NOTICE](NOTICE) for attribution and provenance.

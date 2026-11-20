@@ -16,7 +16,9 @@ The RPC-only browser and CLI paths remain available for direct archive recovery 
 
 Use stock IQ Gateway by default for supported archive and catalog reads. Offer a primary gateway and ordered alternatives, with advanced RPC fields for visitors who bring their own providers. The visitor's wallet signs writes.
 
-Local magnet import uses the standalone peer's torrent workspace. The workspace downloads originals from reachable swarm peers. The browser verifies the completed snapshot and signs the IQ archive publication with the user's wallet.
+Keep the main navigation focused on browsing, publishing, and importing magnets. Optional shared collections remain available through About and existing workspace links.
+
+Local magnet import uses the standalone peer's torrent workspace. The workspace downloads originals from reachable swarm peers. The browser verifies the completed snapshot and signs the IQ archive publication with the user's wallet. The hosted site can look up an existing archive by magnet or publish a supplied file and matching .torrent. Fetching a new payload from the swarm requires the loopback peer and local frontend.
 
 ## 1. Prepare the release locally
 
@@ -27,7 +29,7 @@ Local magnet import uses the standalone peer's torrent workspace. The workspace 
 
 ## 2. Publish the frontend to IQ Git Pages after approval
 
-1. Use a separate IQ Git checkout for the reviewed static export. Copy the contents of `dist-mainnet-rehearsal/` into its root so `iqpages.json` points to `index.html`. Preserve the source license and attribution with the release.
+1. Use a separate IQ Git checkout for the reviewed static export. Copy the contents of `dist-mainnet-rehearsal/` into its root so `iqpages.json` points to `index.html`. Keep the bundled `LICENSE.txt` and `NOTICE.txt` with the release.
 2. Verify the publisher wallet and publishing budget. Once authorized, use `iqgit init`, register a public `forever-magnet` **site** repo with `iqgit create` if needed, stage and commit the reviewed assets, and run `iqgit push`. The private GitHub repo is separate from the public IQ Git site repo.
 3. Run `iqgit pages deploy` for the initial registration and use the read-only `iqgit pages status` to record the served URL. Record the IQ repo's commit-table address, the exact tree transaction, and the reviewed Git commit. Later IQ pushes update the registered site's latest tree. Keep the dedicated checkout's `.iqgit/` state for updates. [IQ Git Pages](https://github.com/IQCoreTeam/iq-git-cli#pages) · [BlockChan's deployment example](https://github.com/IQCoreTeam/iq-chan#iq-git-pages-solana)
 

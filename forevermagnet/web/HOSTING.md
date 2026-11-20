@@ -20,7 +20,7 @@ npm run preview
 
 Set `VITE_FM_SEED_PEER_URL` to the HTTP origin of the standalone Forever Magnet peer. **Copy Forever Magnet** appears below the opened archive's filename and verifies the peer's archive identity before using its tracker. The peer reads and serves the bytes published by the wallet. Copying a magnet creates no additional inscription. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
 
-The home page lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
+**Browse Torrents** lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
 
 On the local preview at port 19114, the [reference peer](../README.md#reference-rust-gateway) can serve HTTP on port 19271 and BitTorrent on port 19272. When a pasted public v1 magnet has no match, **Import magnet from peers** uses that loopback helper to download it. Choose **Prepare file** and verify the original infohash before publishing with the browser wallet. The helper needs no signing key to import or serve torrents. The app and CLI can still recover archives by RPC.
 
@@ -28,7 +28,7 @@ On the local preview at port 19114, the [reference peer](../README.md#reference-
 
 Open an archive's **Links** tab and choose **Publish web seed**. The local prototype supports public single-file v1 archives up to 512 KiB, the Code-In object read limit. The browser publishes a public raw copy and a small site manifest. Both use ordinary IQ Code-In and have applicable fees. The compressed archive and its existing share link still work.
 
-Set `VITE_FM_WEB_SEED_GATEWAY_URL` in the build or choose an IQ Gateway in **Tools → Settings**. The gateway must serve the same Solana ledger as the app. Before offering **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. Share the .torrent so the client can start with the metadata in hand. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
+Set `VITE_FM_WEB_SEED_GATEWAY_URL` in the build or choose an IQ Gateway in **Settings**. The gateway must serve the same Solana ledger as the app. Before offering **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. Share the .torrent so the client can start with the metadata in hand. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
 
 The first read can be slow while a stock gateway reconstructs the raw object from transaction history. The 64 KiB Surfpool fixture took about 53 seconds on a cold stock gateway. The browser allows up to 75 seconds for the full read. If the gateway times out or is temporarily unavailable, use **Verify web seed** in the same browser tab. Confirmed receipts are kept in session storage so rechecking does not publish another copy.
 
@@ -65,19 +65,19 @@ Serve the static export from any HTTPS origin with these build settings.
 
 ### Visitor connection settings
 
-**Tools → Settings** lets visitors supply a live Solana RPC, its optional WebSocket URL, an archive RPC, and an optional IQ Gateway. Overrides are saved in the visitor's browser for this app path and network. **Restore defaults** clears the override. The app checks that the live and archive RPCs share the site's configured network before saving them. Wallet actions still require the site's pinned genesis hash.
+**Settings** lets visitors supply a live Solana RPC, its optional WebSocket URL, an archive RPC, and an optional IQ Gateway. Overrides are saved in the visitor's browser for this app path and network. **Restore defaults** clears the override. The app checks that the live and archive RPCs share the site's configured network before saving them. Wallet actions still require the site's pinned genesis hash.
 
 Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to the stock public IQ Gateway. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification and fresh workspace history. Visitors can clear the gateway list to read through RPC alone.
 
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. Workspace history uses the live and archive RPC signature indexes. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
-For the local Surfpool demo, use `http://127.0.0.1:19112` in **Tools → Settings → IQ Gateway cache**. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for workspace history, archive manifests, and wallet operations.
+For the local Surfpool demo, use `http://127.0.0.1:19112` in the **Primary gateway** field in Settings. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for workspace history, archive manifests, and wallet operations.
 
 ### Archive catalog
 
 An exact v1 infohash lookup scans confirmed signatures at a deterministic read-only Solana reference, with the same-network archive RPC available for older results. The reference is attached to the normal IQ manifest transaction for new publications. It allocates no account and creates no table. The browser validates the underlying Code-In manifest and infohash before it offers a match. Before publication it also checks file size and SHA-256. [Solana reference keys](https://docs.solanapay.com/spec#reference)
 
-Use **Add Link** with a magnet, infohash, or local .torrent. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return. The catalog does not fetch from trackers or the swarm.
+Use **Import magnet** with a magnet, infohash, or local .torrent. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return. The catalog does not fetch from trackers or the swarm.
 
 ### PublicNode and Old Faithful
 
@@ -129,11 +129,11 @@ node scripts/test-local-workspace.mjs --archive SIGNATURE --report /path/to/work
 
 The test creates a disposable app database root with a 3,000,000-lamport table fee. A separate wallet opens a workspace. The test records the confirmed transfers, changes to both recipient balances, rent, and network fee. It also adds a reference with the invited editor, reads the workspace directly from Solana RPC, and simulates a write from an unauthorized wallet.
 
-Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WORKSPACE_ROOT`, `VITE_FM_WORKSPACE_OWNER`, and `VITE_FM_GENESIS_HASH` when building the local preview. Open **Workspaces** and use the workspace ID in the report, or append it as `?workspace=<id>` to the preview URL.
+Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WORKSPACE_ROOT`, `VITE_FM_WORKSPACE_OWNER`, and `VITE_FM_GENESIS_HASH` when building the local preview. Open **Help → About Forever Magnet → Shared collections** and use the workspace ID in the report, or append it as `?workspace=<id>` to the preview URL.
 
 Creation requires a configured on-chain table fee override. The app checks the database root owner and the fee before and after wallet approval. The current table instruction does not take a maximum-fee argument. The table lists existing Code-In archives, and viewers can open the share link without a wallet. The workspace creator can add one optional editor at creation.
 
-To add an archive from a link, paste it in **Add Link**, then return to **Workspaces** and select **Add selected archive**. A legacy Forever Magnet torrent URL or matching magnet can identify its existing inscription.
+To add an archive from a link, paste it in **Import magnet**, then return to the shared collection and select **Add selected archive**. A legacy Forever Magnet torrent URL or matching magnet can identify its existing inscription.
 
 ## Optional local site inscription
 

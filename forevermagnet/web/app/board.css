@@ -1,90 +1,187 @@
+/* Visual rules adapted from the authorized torrindex.net/static/tpb.css. */
 :root {
-  --chrome: #f3eddf;
-  --panel: #f7efe0;
-  --surface: #fffaf0;
-  --line: #bcaa92;
-  --subtle: #e2d4bf;
-  --ink: #33271e;
-  --muted: #664d3b;
-  --selection: #f0dfc0;
-  --accent: #762f28;
-  --bevel: linear-gradient(#fff7e7, #eaddc5);
-  font: 14px Arial, Helvetica, sans-serif;
+  --chrome: #fff;
+  --panel: #f6f1ee;
+  --surface: #fff;
+  --line: #d2b9a6;
+  --subtle: #e8dcd2;
+  --table-head: #d2b9a6;
+  --label-ink: #7b563a;
+  --ink: #111;
+  --muted: #666;
+  --selection: #f2ece7;
+  --accent: #009;
+  --bevel: linear-gradient(#fff, #f2ece7);
+  --heading: Verdana, Arial, Helvetica, sans-serif;
+  font: 11.2px/1.5 var(--heading);
 }
 
 .client-header {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 18px;
-  padding: 12px max(16px, calc((100% - 1100px) / 2));
-  background: #e7d7bb;
-  border-bottom: 2px solid #8a4b39;
+  gap: 6px 16px;
+  padding: 7px max(10px, calc((100% - 1240px) / 2));
+  background: #fff;
+  border-bottom: 1px solid var(--line);
 }
 
 .client-header .commandbar-title { padding: 0; background: none; border: 0; }
-.client-header .commandbar-brand { color: #57291f; font: bold 25px Georgia, serif; white-space: nowrap; }
-.site-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.client-header .commandbar-brand { color: #7b563a; font: 700 17px/1.25 var(--heading); white-space: nowrap; }
+.site-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .site-navigation button, .board-table button, .board-recent button {
   color: var(--accent);
-  padding: 5px 8px;
+  padding: 3px 7px;
   border: 1px solid transparent;
   background: transparent;
 }
 .site-navigation button[aria-current="page"], .site-navigation button:hover,
 .board-table button:hover, .board-recent button:hover {
-  border-color: #b68e70;
+  border-color: var(--line);
   background: var(--selection);
 }
-.client-header .commandbar-menus { margin-left: auto; padding: 0; background: none; border: 0; overflow: visible; }
-.client-header .commandbar-tools { padding: 0; gap: 5px; background: none; border: 0; }
+.client-header .commandbar-tools { margin-inline-start: auto; padding: 0; gap: 5px; background: none; border: 0; }
 .client-header .commandbar-tools button { min-height: 26px; height: auto; padding: 3px 6px; }
-.client-header .commandbar-tools svg { width: 17px; height: 17px; }
 
 .client-workspace {
   display: block;
-  width: min(100%, 1100px);
+  width: min(100%, 1240px);
   margin-inline: auto;
-  padding: 26px 16px 36px;
+  padding: 10px 10px 26px;
   background: none;
 }
 .main-pane { display: block; }
-.main-pane .pane-body { height: auto; min-height: 0; padding: 16px; background: var(--surface); }
-.archive-details .archive-heading h2, .draft-head h2, .lookup-form h2 { font: bold 21px Georgia, serif; }
-.archive-details .archive-heading { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--subtle); }
+.main-pane .pane-body { padding: 10px; }
+.draft-form, .lookup-form, .archive-details { max-width: none; }
+.archive-details .archive-heading, .draft-head, .lookup-form h2 {
+  padding: 6px 8px 8px 10px;
+  margin: 0 0 8px;
+  border-bottom: 1px solid #fff;
+  background: var(--table-head);
+}
+.archive-details .archive-heading h2, .draft-head h2, .lookup-form h2 {
+  letter-spacing: .07em;
+  font: 700 1.2em/1.4 var(--heading);
+}
+.archive-details .properties { padding: 1px 5px; row-gap: 3px; }
+.archive-details .properties dt { color: var(--label-ink); font-weight: bold; }
+.archive-details .properties :is(dt, dd) { border-bottom: 1px dashed var(--subtle); }
 .archive-details section[aria-label="Forever Magnet link"] { max-width: 620px; margin: 10px 0; }
 .archive-details section[aria-label="Forever Magnet link"] input { width: 100%; }
+.archive-details .link-pane a {
+  color: #008e00;
+  font-weight: bold;
+  text-transform: uppercase;
+  text-decoration: none;
+  border-bottom: 1px dotted #80c780;
+}
+.archive-details .dialog-actions { justify-content: flex-start; }
+.pane-tabs { background: var(--panel); }
+.pane-tabs-bottom button[aria-pressed="true"] { border-color: var(--line); }
+.pane-body button:enabled:hover, .pane-body .default-button { border-color: var(--line); background: var(--selection); }
+.content-table thead th, .commandbar-dialog-title { background: var(--table-head); }
+.content-table tbody tr:nth-child(even) { background: var(--selection); }
+.connection-rpc summary { padding: 3px 0; }
 
-.archive-board { display: grid; gap: 14px; }
-.board-intro { padding: 32px 16px 34px; text-align: center; }
-.board-intro h1 { font: bold clamp(30px, 5.5vw, 51px) Georgia, serif; letter-spacing: -.025em; color: #612f24; }
-.board-intro p { margin-top: 8px; color: var(--muted); }
-.board-search { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin: 20px auto 0; max-width: 700px; }
-.board-search input { flex: 1 1 280px; padding: 8px; background: var(--surface); border-color: var(--line); }
+.boot-status { margin: 10px; font: 12px Verdana, Arial, sans-serif; }
+.pending-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  color: var(--label-ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.pending-status-track {
+  position: relative;
+  flex: 0 0 36px;
+  height: 9px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+.pending-status-track::after {
+  content: "";
+  position: absolute;
+  inset: 1px auto 1px 1px;
+  width: 12px;
+  background: repeating-linear-gradient(to right, #7b563a 0 3px, transparent 3px 4px);
+  animation: pending-segments .9s steps(5) infinite alternate;
+}
+@keyframes pending-segments { to { transform: translateX(20px); } }
+@media (prefers-reduced-motion: reduce) {
+  .pending-status-track::after { animation: none; }
+}
+.meter { border-color: var(--line); background: #fff; }
+.meter progress::-webkit-progress-value {
+  background: repeating-linear-gradient(to right, #d2b9a6 0 7px, #f6f1ee 7px 8px);
+}
+.meter progress::-moz-progress-bar {
+  background: repeating-linear-gradient(to right, #d2b9a6 0 7px, #f6f1ee 7px 8px);
+}
+
+.archive-board { display: grid; gap: 10px; }
+.board-intro h1 { padding: 5px; border-bottom: 1px solid #d2b9a6; background: #f6f1ee; font: 700 1.5em/1 var(--heading); }
+.board-search { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; max-width: 630px; }
+.board-search input { flex: 1 1 240px; padding: 5px 7px; background: var(--surface); border-color: var(--line); }
 .board-search button, .archive-board > button { border: 1px solid var(--line); background: var(--bevel); padding: 6px 10px; }
-.board-search .default-button { border-color: #a66a52; background: var(--selection); }
-.board-heading { border: 1px solid var(--line); padding: 8px 10px; background: var(--bevel); }
-.board-heading h2 { font: bold 16px Georgia, serif; }
-.board-table-wrap { overflow: auto; border: 1px solid var(--line); margin-top: -14px; }
+.board-table-wrap { overflow: auto; }
 .board-table { width: 100%; border-collapse: collapse; text-align: left; background: var(--surface); }
-.board-table th, .board-table td { padding: 8px 10px; border-bottom: 1px solid var(--subtle); }
-.board-table thead { background: #eee1ca; }
-.board-table tbody tr:nth-child(even) { background: #f6eddb; }
+.board-table th, .board-table td { padding: 3px; border: 1px solid #fff; }
+.board-table thead { background: #d2b9a6; }
+.board-table tbody tr { background: #f6f1ee; }
+.board-table tbody tr:nth-child(even) { background: #f2ece7; }
+.board-table tbody tr:hover { background: #fff; }
 .board-table tbody th { width: 60%; }
-.board-table tbody th a { overflow-wrap: anywhere; }
+.board-table tbody th a { overflow-wrap: anywhere; text-decoration: none; }
+.board-table tbody th a:hover { text-decoration: underline; }
 .board-table tbody th small { display: block; margin-top: 3px; color: var(--muted); font: 11px var(--mono); }
 .board-table tbody td { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .archive-board > button { justify-self: start; }
 .board-recent { color: var(--muted); }
 .board-recent ul { padding-left: 18px; }
-.statusbar { grid-template-columns: 1fr auto; background: #e7d7bb; }
+.statusbar { grid-template-columns: 1fr auto; background: #fff; }
+
+.partner-home .client-header { justify-content: flex-end; border-bottom: 0; }
+.partner-home .client-header .commandbar-title,
+.partner-home .site-navigation { display: none; }
+.partner-lobby { width: min(100%, 460px); margin: 10px auto; text-align: center; gap: 1em; }
+.partner-lobby-header { display: grid; justify-items: center; gap: 1em; }
+.partner-lobby-header h1 { width: 100%; }
+.partner-lobby-header img { display: block; width: min(240px, 100%); height: auto; margin-inline: auto; }
+.partner-lobby-header nav { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 0 .5em; }
+.partner-lobby-header nav button { color: #009; background: none; padding: 0; border: 0; border-bottom: 1px dotted #000; }
+.partner-lobby-header nav button:hover { border-bottom-style: solid; }
+.partner-search input[type="search"] { width: min(20em, 100%); margin: .75em .25em; padding: 4px; border: 1px solid #777; }
+.partner-categories label { display: inline-flex; align-items: center; margin-right: .1em; }
+.partner-categories input { margin: .75em .25em; }
+.partner-search > button { margin-top: .75em; padding: 3px 7px; }
 
 @media (max-width: 680px) {
+  :root { font-size: 13px; }
   .client-header { padding: 9px 12px; gap: 6px 9px; }
   .site-navigation { order: 2; flex: 1 0 100%; border-top: 1px solid var(--line); padding-top: 4px; }
+  .client-header .connection-settings { order: 3; }
   .client-workspace { padding: 16px 8px 30px; }
-  .board-intro { padding: 20px 8px 24px; }
-  .board-table th, .board-table td { padding: 6px; }
-  .board-table :is(th, td):nth-child(3) { display: none; }
+  .client-window input:not([type="file"]):not([type="checkbox"]) { font-size: 16px; }
+  .client-window button, .client-header .commandbar-tools button, .workspace-panel .workspace-body button {
+    min-height: 40px;
+    white-space: normal;
+  }
+  .connection-rpc summary { min-height: 40px; padding: 8px 0; }
+  .partner-search input[type="search"] { margin-inline: 0; }
+  .open-row, .workspace-open-controls { flex-wrap: wrap; }
+  .open-row input { flex: 1 1 175px; }
+  .pane-tabs { flex-wrap: wrap; }
+  .main-pane .pane-body { padding: 8px; }
+  .content-table, .workspace-archives { table-layout: fixed; }
+  .content-table th, .content-table td { white-space: normal; overflow-wrap: anywhere; }
+  .workspace-archives th:last-child, .workspace-archives td:last-child { width: 105px; }
+  .workspace-list-scroll { max-height: none; }
+  .connection-add-fallback { grid-template-columns: minmax(0, 1fr); }
+  .connection-add-fallback button { justify-self: end; }
+  .board-table :is(th, td):nth-child(2) { display: none; }
   .statusbar span:nth-child(2) { grid-row: 1; grid-column: auto; }
 }

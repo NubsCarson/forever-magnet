@@ -17,6 +17,7 @@ const contentTypes = {
   ".html": "text/html", ".css": "text/css", ".js": "application/javascript",
   ".gz": "application/octet-stream", ".png": "image/png", ".svg": "image/svg+xml",
   ".webp": "image/webp", ".woff2": "font/woff2", ".json": "application/json", ".md": "application/octet-stream",
+  ".txt": "text/plain",
 };
 
 async function readExport(directory, directoryPrefix = "") {

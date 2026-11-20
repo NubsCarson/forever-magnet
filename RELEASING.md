@@ -30,7 +30,7 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 
 - Complete the Mainnet rehearsal and check provider rate limits against expected traffic. If serving legacy gateway archive routes, verify their RPC budgets separately.
 - Verify the staged frontend and workspace share links at the HTTPS origin that will serve [`forevermagnet.sol`](forevermagnet/web/HOSTING.md#forevermagnetsol). Set the site's SNS record only after the Mainnet deployment has been approved and checked.
-- Review outstanding dependency advisories for the components included in the deployment. A static browser build uses IQ Gateway only when a deployment uses it to host assets or a visitor enables the optional block cache.
+- Review outstanding dependency advisories for the exact IQ Gateway and standalone BitTorrent peer builds in the deployment. The Mainnet frontend uses stock IQ Gateway for catalog hints and cached archive blocks by default and verifies reads through Solana. Browsers can switch to direct RPC reads in Settings.
 - For a paid-seeding launch, settle escrow refunds and rent recovery, verify control of the payout wallet, and test independent probe operators keeping their keys and signing across restarts. The Surfpool payout and same-host probe checks use simulated funds.
 
 ## Public repository handoff
@@ -39,7 +39,7 @@ The GitHub repository is `forever-magnet` and stays private pending review. Its 
 
 > Publish files to Solana. Share archives and workspaces anyone can download without a wallet.
 
-After Nubs manually tests and approves the release, confirm the commit that should be the public default branch. Review every ref and history that would become public, along with GitHub issues, pull requests, release assets, and Actions logs and artifacts. Keep the upstream attribution and Apache 2.0 [license](LICENSE) in the source release, and include the license and [notice](NOTICE) when distributing release packages. [GitHub visibility changes](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
+After Nubs manually tests and approves the release, confirm the commit that should be the public default branch. Review every ref and history that would become public, along with GitHub issues, pull requests, release assets, and Actions logs and artifacts. Keep the [MIT license](LICENSE) and [attribution notice](NOTICE) with the source and release packages. The static export includes both as plain-text assets. [GitHub visibility changes](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
 
 Complete the [scrub in the launch plan](plan/iq-pages-launch.md#scrub-before-opening-the-source), verify the resulting source against the tested private build, and change visibility after the owner's approval.
 

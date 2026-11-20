@@ -5,6 +5,7 @@ import WorkspacePanel from "./workspace-panel.jsx";
 import WebSeedPanel from "./web-seed-panel.jsx";
 import MagnetShare from "./magnet-share.jsx";
 import ArchiveBoard from "./archive-board.jsx";
+import PendingStatus from "./pending-status.jsx";
 import { findCatalogArchive } from "./catalog.js";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
 import {
@@ -84,6 +85,7 @@ export default function Home() {
     if (query.has("workspace") || query.get("view") === "workspaces") return "workspace";
     return query.get("view") === "publish" ? "draft" : "board";
   });
+  const [browsing, setBrowsing] = useState(() => new URLSearchParams(window.location.search).get("view") === "browse");
   const [tab, setTab] = useState("General");
   const writing = stage?.phase === "preparing" || stage?.phase === "checking" || stage?.phase === "publishing";
   const busy = writing || Boolean(download) || workspaceBusy || Boolean(listing?.busy) || Boolean(lookup.importing);
@@ -351,6 +353,7 @@ export default function Home() {
       setLookup({ busy: false, error: "" });
       setCopied("");
       const query = new URLSearchParams(window.location.search);
+      setBrowsing(query.get("view") === "browse");
       const id = query.get("id");
       if (query.has("id")) {
         if (query.has("workspace")) setWorkspaceSeed(query.get("workspace"));
@@ -461,17 +464,19 @@ export default function Home() {
     setPane("workspace");
   }
 
-  function openBoard() {
+  function openBoard(browse = false) {
     if (busy || active.current || workspaceWrite.current) return;
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
-    navigate(shareUrl());
+    navigate(browse ? shareUrl("view", "browse") : shareUrl());
+    setBrowsing(browse);
     setPane("board");
   }
 
   return (
-    <div className="client-window">
-      <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} copy={copy} goHome={openBoard}
+    <div className={pane === "board" && !browsing ? "client-window partner-home" : "client-window"}>
+      <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} copy={copy} goHome={() => openBoard()}
+        openBrowse={() => openBoard(true)}
         openPublish={inspectDraft} pane={pane}
         onSaveConnections={saveConnections} onResetConnections={() => installConnections(DEFAULT_CONNECTION_SETTINGS)}
         downloadArchive={() => void downloadFromSolana(asset.singleFile ? asset.files[0] : null)}
@@ -481,16 +486,15 @@ export default function Home() {
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
-        {pane === "board" ? <ArchiveBoard key={connectionRevision} openArchive={openArchive} openPublish={inspectDraft} recent={recent} />
+        {pane === "board" ? <ArchiveBoard key={connectionRevision} browsing={browsing} openArchive={openArchive}
+          openPublish={inspectDraft} openImport={openInscription}
+          openBrowse={() => openBoard(true)} openSearch={() => openBoard()} recent={recent} />
           : pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
           archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={walletError}
           routeSeed={workspaceSeed} onWorkspaceOpen={openWorkspaceRoute} onWriteBusy={onWriteBusy}
           connectionRevision={connectionRevision} />
           : <div className="main-pane">
-          <section className="inspector" aria-label="Archive details">
-            {!activeArchive && <div className="pane-tabs">
-              <span className="pane-tab">{pane === "lookup" ? "Add Link" : "Publish"}</span>
-            </div>}
+          <section className="inspector" aria-label={activeArchive ? "Archive details" : pane === "lookup" ? "Open an archive" : "Publish"}>
             <div className="pane-body">
               {pane === "draft" && <form onSubmit={prepare} className="draft-form">
                 <div className="draft-head">
@@ -538,9 +542,10 @@ export default function Home() {
                     The catalog search was incomplete. A matching archive may still exist.
                   </p>}
                 </div>}
-                {writing && <div className="progress-status" role="status">
+                {stage?.phase === "checking" && <PendingStatus>Checking the archive catalog…</PendingStatus>}
+                {writing && stage.phase !== "checking" && <div className="progress-status" role="status">
                   <span>{stage.phase === "publishing" ? `Writing on IQ · ${stage.done}/${stage.total} verified`
-                    : stage.phase === "checking" ? "Checking the archive catalog" : "Preparing in this browser"}</span>
+                    : "Preparing in this browser"}</span>
                   <Meter value={draftPercent} label="Preparation or publication progress" />
                 </div>}
                 <div className="dialog-actions">
@@ -560,7 +565,7 @@ export default function Home() {
                 event.preventDefault();
                 void openArchive(signature);
               }}>
-                <h2>Add Link</h2>
+                <h2>Open an archive</h2>
                 <label htmlFor="signature">Archive link, magnet, or v1 infohash</label>
                 <div className="open-row">
                   <input id="signature" ref={lookupField} disabled={lookup.importing} value={signature} onChange={(event) => {
@@ -583,10 +588,14 @@ export default function Home() {
                   }} />
                 <div className="dialog-actions"><button type="button" disabled={lookup.busy || lookup.importing}
                   onClick={() => catalogPicker.current?.click()}>Find using .torrent…</button></div>
+                {lookup.busy && <PendingStatus>Opening archive…</PendingStatus>}
                 {lookup.notice && <p className="muted" role="status">{lookup.notice}</p>}
                 {lookup.importSource && localTorrentOrigin() && <div className="dialog-actions">
                   {lookup.importing ? <>
-                    <span role="status">{lookup.progress == null ? "Waiting for torrent peers…" : `Downloading from peers · ${lookup.progress}%`}</span>
+                    {lookup.progress == null ? <PendingStatus>Waiting for torrent peers…</PendingStatus>
+                      : <div className="progress-status" role="status"><span>Downloading from peers</span>
+                        <Meter value={lookup.progress} label="Torrent download progress" />
+                      </div>}
                     <button type="button" onClick={() => {
                       pendingLookup.current?.abort();
                       setLookup({ importSource: lookup.importSource, notice: "Stopped waiting. The local peer may continue the download.", error: "" });
@@ -642,6 +651,7 @@ export default function Home() {
                         onClick={wallet ? listArchive : connect}>{listing?.busy ? "Checking catalog…"
                           : wallet ? "List on board" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
                     </div>
+                    {listing?.busy && <PendingStatus>Checking the board listing…</PendingStatus>}
                     {listing?.message && <p role="status">{listing.message}</p>}
                     {(listing?.error || (!wallet && walletError)) &&
                       <p className="error" role="alert">{listing?.error || walletError}</p>}
@@ -666,7 +676,7 @@ export default function Home() {
           : copied === "donation" ? "Donation address copied"
             : copied === "workspace" ? "Workspace link copied"
             : copied === "failure" ? "Clipboard unavailable. Select the text to copy it."
-              : download ? `Solana download · ${downloadPercent}%` : "Built by the IQ Labs community for the IQ Labs community"}</span>
+              : download ? `Solana download · ${downloadPercent}%` : null}</span>
         <span title={wallet?.address}><i className={wallet ? "connected" : ""} aria-hidden="true" />
           {wallet ? `Wallet ${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : "Wallet disconnected"}</span>
       </footer>

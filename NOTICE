@@ -2,7 +2,9 @@ Forever Magnet
 
 This project incorporates and modifies the original ForeverMagnet code,
 used with permission from its author.
-The upstream work and this project use the Apache License, Version 2.0.
+The Forever Magnet codebase,
+including the incorporated ForeverMagnet code, is available under the MIT
+License in LICENSE. Third-party materials retain their own terms.
 
 Forever Magnet adds browser-side archive verification and wallet-signed
 publication, shared workspace links, direct Solana RPC and optional
@@ -10,3 +12,6 @@ archive cache support, and a Surfpool test harness for seed payouts.
 
 The browser package manifest and generated lockfile in forevermagnet/web/
 were modified from the upstream files to adopt Vite and update dependencies.
+
+The classic theme adapts visual rules from The Pirate Bay stylesheet at
+https://torrindex.net/static/tpb.css.

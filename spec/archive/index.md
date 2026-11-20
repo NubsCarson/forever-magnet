@@ -16,11 +16,15 @@ The lookup accepts magnets and .torrent URLs that identify a Forever Magnet insc
 
 Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks and stays below 100% until verification and browser handoff. Stop cancels the active download. The archive detail view shows the last completed file and lets visitors inspect files, share links, Code-In block signatures and codecs. The browser cannot observe where the visitor saves the file.
 
+Archive and board lookups, peer connection checks, workspace operations, and settings validation show a text status while work is pending. Unknown-length operations use an indeterminate indicator. Its motion stops when the visitor prefers reduced motion, and text remains visible. A failed or finished operation replaces the pending state.
+
 ### Share links open the selected item
 
 Archive and workspace share links identify a single item on the current frontend. Back and Forward restore the selected view. Closing the file chooser preserves the current view. An invalid replacement preserves the earlier draft. Starting a new file replacement clears the earlier torrent attachment.
 
 Forever Magnet opens archives and workspaces created under its earlier name. Archive manifests and workspace references keep their format, and the browser keeps its stored connection settings and history on the same app URL.
+
+Browsing, publishing, and importing magnets work without a workspace. Visitors can open shared collections from About or from existing workspace links. The browser supplies the URL and history observations for these checks.
 
 ## Story: Download an archive from Solana
 
@@ -133,6 +137,8 @@ Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. I
 ### Board entries come from verified archive references
 
 New archive publications and explicit listings tag a shared Solana reference in their existing IQ transaction. The board queries that reference through RPC and only displays candidates whose archive manifests can be verified. Older publications can be listed explicitly. The model observes the address index and the existing archive verifier. An index page can omit history that the configured RPC does not retain.
+
+The search home opens an archive directly for a supported share link, magnet, or infohash. Name searches and file-type filters narrow the verified listings on the browse page. The hosted static assets include the Forever Magnet masthead artwork. The search and listings read from the Forever Magnet catalog.
 
 ```quint
 type BoardEntry = { indexed: bool, archiveVerified: bool }

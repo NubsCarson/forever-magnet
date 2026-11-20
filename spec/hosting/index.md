@@ -8,7 +8,11 @@
 
 The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` points to the app entry.
 
-The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name.
+The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name. The header has one control each for Settings and Help. The browser checks that the two Help choices fit inside the viewport and that Escape returns focus to Help.
+
+The home page, inner-page header, About dialog, and browser tab use the same ship artwork from the static export. The header and dialog crop the wordmark because each already shows the site name as text.
+
+The static export includes plain-text copies of the project's MIT license and attribution notice. A packaging check compares the files served by the local preview with the repository documents.
 
 ### Connection overrides keep the site's network
 

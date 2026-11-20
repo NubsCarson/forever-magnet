@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { seedPeerOrigin } from "./gateway.js";
 import { loadSeedLinks } from "./magnet.js";
+import PendingStatus from "./pending-status.jsx";
 
 export default function MagnetShare({ archive, busy }) {
   const [links, setLinks] = useState(null);
@@ -38,7 +39,8 @@ export default function MagnetShare({ archive, busy }) {
   if (!seedPeerOrigin()) return null;
   return <section className="link-pane" aria-label="Forever Magnet link">
     <div className="dialog-actions"><button type="button" className="default-button"
-      disabled={busy || loading} onClick={getMagnet}>{loading ? "Checking BitTorrent peer…" : "Copy Forever Magnet"}</button></div>
+      disabled={busy || loading} onClick={getMagnet}>Copy Forever Magnet</button></div>
+    {loading && <PendingStatus>Checking BitTorrent peer…</PendingStatus>}
     {status && <p className="muted" role="status">{status}</p>}
     {links && <>
       <input aria-label="BitTorrent magnet" value={links.magnet} readOnly onFocus={(event) => event.target.select()} />

@@ -22,15 +22,10 @@
   text-decoration: none;
 }
 
-.commandbar-brand img { flex: none; }
-
-.commandbar-menus {
-  display: flex;
-  align-items: center;
-  padding: 0 4px;
-  min-height: 24px;
-  background: #f7f7f7;
-  border-bottom: 1px solid #ddd;
+.commandbar-ship {
+  flex: none;
+  object-fit: cover;
+  object-position: top;
 }
 
 .commandbar-menu { position: relative; }
@@ -45,19 +40,21 @@
 
 .commandbar-menu > button:hover,
 .commandbar-menu > button[aria-expanded="true"],
-.commandbar-popup button:not([aria-disabled="true"]):hover,
-.commandbar-popup button:focus-visible {
-  border-color: #9ac9f2;
-  background: #dceeff;
+.commandbar-popup :is(button, a):hover,
+.commandbar-popup :is(button, a):focus-visible {
+  border-color: var(--line);
+  background: var(--selection);
 }
 
 .commandbar-popup {
   position: absolute;
   z-index: 4;
   top: 100%;
-  left: 0;
+  inset-inline-end: 0;
   display: grid;
-  min-width: 172px;
+  width: max-content;
+  min-width: min(172px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   padding: 2px;
   border: 1px solid #a9a9a9;
   background: #fbfbfb;
@@ -66,7 +63,7 @@
 
 .commandbar-popup[hidden] { display: none; }
 
-.commandbar-popup button {
+.commandbar-popup :is(button, a) {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -75,12 +72,17 @@
   border: 1px solid transparent;
   background: transparent;
   text-align: left;
-  white-space: nowrap;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: normal;
 }
 
 .commandbar-tools {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 2px;
   min-height: 41px;
   padding: 3px 6px;
@@ -88,7 +90,7 @@
   background: linear-gradient(#fafafa, #ececec);
 }
 
-.commandbar-tools button {
+.commandbar-tools > button, .commandbar-menu > button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -103,40 +105,17 @@
   white-space: nowrap;
 }
 
-.commandbar-tools button svg { flex: none; }
-
-.commandbar-tools .commandbar-filter {
-  width: 194px;
-  min-height: 25px;
-  margin-inline-start: auto;
-  padding: 3px 6px;
-}
-
-.commandbar-tools button[data-command="save"],
-.commandbar-tools button[data-command="list"],
-.commandbar-tools button[data-command="help"] {
-  margin-inline-start: 6px;
-}
-
 .commandbar-tools button:enabled:hover,
-.commandbar-tools button[data-command="save"]:enabled {
-  border-color: #a2c5e5;
-  background: linear-gradient(#f2f8fe, #d9ebfb);
+.commandbar-tools button:enabled[aria-expanded="true"] {
+  border-color: var(--line);
+  background: var(--selection);
 }
 
-.commandbar-tools button:enabled:active,
-.commandbar-tools button[data-command="save"]:enabled:hover {
-  border-color: #75a9d5;
-  background: #cde8ff;
+.commandbar-tools button:enabled:active {
+  border-color: var(--line);
+  background: var(--panel);
 }
 
-.commandbar-tools button:disabled svg,
-.commandbar-popup button[aria-disabled="true"] svg {
-  filter: grayscale(1);
-  opacity: .46;
-}
-
-.commandbar-popup button[aria-disabled="true"],
 .commandbar-dialog-body button[aria-disabled="true"] { color: var(--muted); cursor: default; }
 
 .commandbar-dialog {
@@ -202,20 +181,10 @@
 .commandbar-dialog-actions { display: flex; justify-content: end; }
 
 @media (max-width: 480px) {
-  .commandbar-tools { flex-wrap: wrap; padding-inline: 3px; }
+  .commandbar-tools { padding-inline: 3px; }
 
-  .commandbar-tools .commandbar-filter { flex: 1 1 100%; }
-
-  .commandbar-tools button {
+  .commandbar-tools > button, .commandbar-menu > button {
     min-width: 29px;
     padding-inline: 3px;
-  }
-
-  .commandbar-tools button svg { width: 20px; height: 20px; }
-
-  .commandbar-tools button[data-command="save"],
-  .commandbar-tools button[data-command="list"],
-  .commandbar-tools button[data-command="help"] {
-    margin-inline-start: 3px;
   }
 }

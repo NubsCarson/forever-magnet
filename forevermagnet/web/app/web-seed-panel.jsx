@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { GENESIS_HASH, size, validSignature, WALLET_WRITES_ENABLED, webSeedGateway } from "./gateway.js";
 import { saveDownload } from "./navigation.js";
 import { exportWebSeed, WEB_SEED_LIMIT } from "./web-seed.js";
+import PendingStatus from "./pending-status.jsx";
 
 export default function WebSeedPanel({ archive, wallet, connect, connecting, walletError, busy, onWriteBusy }) {
   const storageKey = `forever-magnet:web-seed:v1:${GENESIS_HASH}:${archive.signature}`;
@@ -60,11 +61,11 @@ export default function WebSeedPanel({ archive, wallet, connect, connecting, wal
       <div className="dialog-actions">
         <button type="button" disabled={busy || connecting || (!receipt.manifest && !WALLET_WRITES_ENABLED)}
           onClick={wallet || receipt.manifest ? create : connect}>
-          {working ? (receipt.manifest ? "Checking web seed…" : "Publishing web seed…")
-            : receipt.manifest ? "Verify web seed" : wallet
+          {receipt.manifest ? "Verify web seed" : wallet
             ? "Publish web seed" : connecting ? "Connecting…" : "Connect wallet for web seed"}
         </button>
       </div>
+      {working && <PendingStatus>{receipt.manifest ? "Checking web seed…" : "Publishing web seed…"}</PendingStatus>}
     </>}
     {result && <>
       <p className="muted" role="status">Web seed verified. Share the .torrent with a BitTorrent client.</p>

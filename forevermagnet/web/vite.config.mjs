@@ -3,8 +3,8 @@ import { PublicKey } from "@solana/web3.js";
 import { defineConfig, loadEnv } from "vite";
 
 const guide = new URL("../../.agents/skills/forever-magnet/SKILL.md", import.meta.url);
-const agentGuide = {
-  name: "forever-magnet-agent-guide",
+const siteDocuments = {
+  name: "forever-magnet-site-documents",
   configureServer(server) {
     server.middlewares.use((request, response, next) => {
       if (request.url?.split("?")[0] !== "/skill.md" || !["GET", "HEAD"].includes(request.method)) return next();
@@ -14,6 +14,9 @@ const agentGuide = {
   },
   generateBundle() {
     this.emitFile({ type: "asset", fileName: "skill.md", source: readFileSync(guide) });
+    for (const name of ["LICENSE", "NOTICE"]) {
+      this.emitFile({ type: "asset", fileName: `${name}.txt`, source: readFileSync(new URL(`../../${name}`, import.meta.url)) });
+    }
   },
 };
 
@@ -28,7 +31,7 @@ export default defineConfig(({ mode }) => {
   }
   return {
     base: "./",
-    plugins: [agentGuide],
+    plugins: [siteDocuments],
     oxc: { jsx: { runtime: "automatic" } },
     define: { global: "globalThis", "process.env": {} },
   };
