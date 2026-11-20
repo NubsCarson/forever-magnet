@@ -106,7 +106,7 @@ Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env
 Run the profile check from `forevermagnet/web` without network requests. It validates the configuration and derives the workspace root PDA locally.
 
 ```sh
-node --env-file=.env.mainnet-rehearsal.local scripts/check-rehearsal-rpc.mjs --config-only
+node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts --config-only
 ```
 
 When preparing the reviewed artifact, keep the output separate from the Surfpool build.
@@ -124,7 +124,7 @@ Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyab
 Start the existing [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the workspace proof with an archive signature on the Surfpool ledger.
 
 ```sh
-node scripts/test-local-workspace.mjs --archive SIGNATURE --report /path/to/workspace-proof.json
+node --import tsx scripts/test-local-workspace.ts --archive SIGNATURE --report /path/to/workspace-proof.json
 ```
 
 The test creates a disposable app database root with a 3,000,000-lamport table fee. A separate wallet opens a workspace. The test records the confirmed transfers, changes to both recipient balances, rent, and network fee. It also adds a reference with the invited editor, reads the workspace directly from Solana RPC, and simulates a write from an unauthorized wallet.
@@ -140,7 +140,7 @@ To add an archive from a link, paste it in **Import magnet**, then return to the
 With offline Surfpool on port 19109 and the local IQ Gateway on port 19112, inscribe and verify the static export.
 
 ```sh
-node scripts/publish-local-site.mjs
+node --import tsx scripts/publish-local-site.ts
 ```
 
 The script uses a new simulated wallet, inscribes each static file, then inscribes an IQ Gateway manifest. It checks the site's normalized manifest, response MIME types and exact asset bytes. Use `--gateway-port` for a different loopback HTTP port or `--report PATH` to save its JSON evidence. If gateway verification fails after the manifest was written, rerun with `--verify SIGNATURE` to check it without writing another inscription.

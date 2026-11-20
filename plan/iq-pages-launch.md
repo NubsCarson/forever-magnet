@@ -25,7 +25,7 @@ Local magnet import uses the standalone peer's torrent workspace. The workspace 
 - Pick the release commit from `main` after Nubs tests the browser and terminal flows. Use the [release checks](../RELEASING.md) and the [hosting guide](../forevermagnet/web/HOSTING.md).
 - In the ignored [Mainnet rehearsal profile](../forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile), record the intended HTTPS origin, live RPC, archival RPC, expected genesis hash, workspace root ID and owner, and the disposable rehearsal wallet and spend cap. Confirm the archival provider can serve both older Code-In transactions and workspace address history from that origin.
 - Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, and archive and workspace share links. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
-- From `forevermagnet/web`, inspect the asset list and transaction estimate with `node scripts/publish-local-site.mjs --plan --git-tree --dist dist-mainnet-rehearsal`. The dry run writes no transactions. Its estimate covers the local publisher's asset format, so budget separately for the IQ Git push, Pages registration, and SNS changes.
+- From `forevermagnet/web`, inspect the asset list and transaction estimate with `node --import tsx scripts/publish-local-site.ts --plan --git-tree --dist dist-mainnet-rehearsal`. The dry run writes no transactions. Its estimate covers the local publisher's asset format, so budget separately for the IQ Git push, Pages registration, and SNS changes.
 
 ## 2. Publish the frontend to IQ Git Pages after approval
 

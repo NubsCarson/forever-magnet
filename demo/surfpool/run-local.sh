@@ -118,11 +118,11 @@ if [[ -z "$resume" ]]; then
   solana --url "$rpc" --keypair "$runtime/sponsor.json" program deploy \
     --use-rpc --commitment confirmed --max-sign-attempts 1 \
     --program-id "$runtime/program.json" "$escrow_so"
-  node load-code-in.mjs "$iq_so"
+  node --import tsx load-code-in.ts "$iq_so"
 fi
 program_address=$(solana-keygen pubkey "$runtime/program.json")
 if [[ "$live" == false ]]; then
-  node demo.mjs "$program_address" "$runtime/sponsor.json"
+  node --import tsx demo.ts "$program_address" "$runtime/sponsor.json"
   exit
 fi
 
@@ -156,7 +156,7 @@ if [[ -n "$gateway_bin" ]]; then
   fi
 fi
 
-node live.mjs "$program_address" "$runtime/sponsor.json" "$runtime" &
+node --import tsx live.ts "$program_address" "$runtime/sponsor.json" "$runtime" &
 controller_pid=$!
 status=0
 children=("$surfpool_pid" "$controller_pid")

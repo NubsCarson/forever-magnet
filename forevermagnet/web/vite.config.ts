@@ -1,0 +1,41 @@
+import { readFileSync } from "node:fs";
+import { PublicKey } from "@solana/web3.js";
+import { defineConfig, loadEnv } from "vite";
+import type { Plugin } from "vite";
+
+const guide = new URL("../../.agents/skills/forever-magnet/SKILL.md", import.meta.url);
+const siteDocuments: Plugin = {
+  name: "forever-magnet-site-documents",
+  configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (request.url?.split("?")[0] !== "/skill.md" || !["GET", "HEAD"].includes(request.method ?? "")) return next();
+      response.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      response.end(request.method === "HEAD" ? undefined : readFileSync(guide));
+    });
+  },
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "skill.md", source: readFileSync(guide) });
+    for (const name of ["LICENSE", "NOTICE"]) {
+      this.emitFile({ type: "asset", fileName: `${name}.txt`, source: readFileSync(new URL(`../../${name}`, import.meta.url)) });
+    }
+  },
+};
+
+export default defineConfig(({ mode }) => {
+  const address = loadEnv(mode, process.cwd()).VITE_FM_DONATION_ADDRESS?.trim();
+  if (address) {
+    try {
+      if (new PublicKey(address).toBase58() !== address) throw new Error("Noncanonical public key");
+    } catch {
+      throw new Error("VITE_FM_DONATION_ADDRESS must be a Solana public key.");
+    }
+  }
+  return {
+    base: "./",
+    // The IQ site export serves the worker beside the gzip-compressed codec.
+    worker: { rolldownOptions: { output: { entryFileNames: "compression-worker.js" } } },
+    plugins: [siteDocuments],
+    oxc: { jsx: { runtime: "automatic" } },
+    define: { global: "globalThis", "process.env": {} },
+  };
+});

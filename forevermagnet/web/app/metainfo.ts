@@ -1,0 +1,127 @@
+import { isBencodeDictionary, readMetainfo } from "./bencode.ts";
+import type { Bencode, BencodeDictionary } from "./bencode.ts";
+import { Buffer } from "buffer";
+import { sha1 } from "@noble/hashes/legacy";
+import { bytesToHex } from "@noble/hashes/utils";
+
+export { readMetainfo } from "./bencode.ts";
+
+interface PieceHash { sha1: string }
+
+const MAX_METAINFO_BYTES = 4 * 1024 * 1024;
+export const BLOCK_SIZE = 256 * 1024;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+export function safeName(value: string) {
+  return Array.from(value).slice(0, 120)
+    .map((character) => /[\p{Alphabetic}\p{Number} ._-]/u.test(character) ? character : "_")
+    .join("").replace(/^[ .]+|[ .]+$/g, "") || "file";
+}
+
+export function directInfo(name: string, bytes: number, blocks: readonly PieceHash[]) {
+  const pieceHashes = Buffer.concat(blocks.map((block) => Buffer.from(block.sha1, "hex")));
+  return Buffer.concat([
+    Buffer.from(`d6:lengthi${bytes}e4:name${Buffer.byteLength(name)}:${name}12:piece lengthi${BLOCK_SIZE}e6:pieces${pieceHashes.length}:`),
+    pieceHashes,
+    Buffer.from("e"),
+  ]);
+}
+
+export function directInfoHash(name: string, bytes: number, blocks: readonly PieceHash[]) {
+  return bytesToHex(sha1(directInfo(name, bytes, blocks)));
+}
+
+export function torrentWithWebSeed(infoBytes: Uint8Array, webSeedUrl: string) {
+  const url = Buffer.from(webSeedUrl);
+  return Buffer.concat([Buffer.from("d4:info"), infoBytes,
+    Buffer.from(`8:url-listl${url.length}:`), url, Buffer.from("ee")]);
+}
+
+function pathComponent(value: Bencode | undefined) {
+  if (!Buffer.isBuffer(value)) throw new Error("The torrent is missing a file name.");
+  let name;
+  try { name = utf8.decode(value); }
+  catch { throw new Error("The torrent has a file name that is not valid UTF-8."); }
+  if (!name || /[\\/:\x00-\x1f\x7f]/.test(name) || name === "." || name === "..") {
+    throw new Error("The torrent has an invalid file name.");
+  }
+  return name;
+}
+
+export function torrentLayout(info: BencodeDictionary, payloadBytes: number) {
+  if (Object.hasOwn(info, "meta version") || (info.private !== undefined && info.private !== 0)) {
+    throw new Error("Only public BitTorrent v1 metadata is supported.");
+  }
+  const pieceLength = info["piece length"];
+  if (typeof pieceLength !== "number" || !Number.isInteger(pieceLength) || pieceLength < 1 || pieceLength > 0xffffffff
+    || !Buffer.isBuffer(info.pieces) || info.pieces.length !== Math.ceil(payloadBytes / pieceLength) * 20) {
+    throw new Error("The torrent has invalid piece hashes.");
+  }
+  const rootName = pathComponent(info["name.utf-8"] ?? info.name);
+  const singleFile = !Object.hasOwn(info, "files");
+  const entries = singleFile ? [info] : info.files;
+  if (!Array.isArray(entries) || !entries.length || (!singleFile && Object.hasOwn(info, "length"))) {
+    throw new Error("The torrent has an invalid file list.");
+  }
+  let offset = 0;
+  const seen = new Set();
+  const files = entries.map((entry) => {
+    if (!isBencodeDictionary(entry)) throw new Error("The torrent has an invalid file entry.");
+    const path = entry["path.utf-8"] ?? entry?.path;
+    const attr = entry?.attr;
+    const length = entry.length;
+    if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0 || length > payloadBytes - offset
+      || (attr !== undefined && (!Buffer.isBuffer(attr) || attr.includes(0x6c)))) {
+      throw new Error("The torrent has an invalid file entry or unsupported attributes.");
+    }
+    let name = rootName;
+    if (!singleFile) {
+      if (!Array.isArray(path) || !path.length) throw new Error("The torrent has an invalid file path.");
+      name = path.map(pathComponent).join("/");
+    }
+    if (seen.has(name)) throw new Error("The torrent has a duplicate file path.");
+    seen.add(name);
+    const file = { name, bytes: length, offset };
+    offset += file.bytes;
+    return file;
+  });
+  if (offset !== payloadBytes) throw new Error("The torrent’s file sizes do not match the payload.");
+  return { files, singleFile, pieceLength, pieceHashes: info.pieces, rootName };
+}
+
+async function readMetainfoFile(metadata: Blob, signal: AbortSignal) {
+  if (!metadata.size || metadata.size > MAX_METAINFO_BYTES) {
+    throw new Error("Choose a nonempty .torrent up to 4 MiB.");
+  }
+  const { info, infoBytes } = readMetainfo(Buffer.from(await metadata.arrayBuffer()));
+  signal.throwIfAborted();
+  return { info, infoBytes, infoHash: bytesToHex(sha1(infoBytes)) };
+}
+
+export async function torrentFileInfoHash(metadata: Blob, signal: AbortSignal) {
+  const { info, infoHash } = await readMetainfoFile(metadata, signal);
+  if (!Buffer.isBuffer(info.pieces) || !info.pieces.length || info.pieces.length % 20 !== 0) {
+    throw new Error("Choose a .torrent with BitTorrent v1 piece hashes.");
+  }
+  return infoHash;
+}
+
+export async function matchTorrent(metadata: Blob, file: Blob, signal: AbortSignal) {
+  const { info, infoBytes, infoHash } = await readMetainfoFile(metadata, signal);
+  const { rootName, pieceLength, pieceHashes } = torrentLayout(info, file.size);
+  const count = pieceHashes.length / 20;
+  for (let index = 0; index < count; index++) {
+    const start = index * pieceLength;
+    const end = Math.min(start + pieceLength, file.size);
+    const hash = sha1.create();
+    for (let offset = start; offset < end; offset += BLOCK_SIZE) {
+      signal.throwIfAborted();
+      hash.update(new Uint8Array(await file.slice(offset, Math.min(offset + BLOCK_SIZE, end)).arrayBuffer()));
+    }
+    if (!Buffer.from(hash.digest()).equals(pieceHashes.subarray(index * 20, (index + 1) * 20))) {
+      throw new Error(`The selected file does not match torrent piece ${index + 1}.`);
+    }
+  }
+  signal.throwIfAborted();
+  return { infoBytes, name: rootName, torrent: { info_bytes: infoBytes.length, info_hash: infoHash } };
+}

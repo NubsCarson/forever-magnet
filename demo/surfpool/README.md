@@ -9,9 +9,9 @@ The [settlement spec](spec/index.md) defines the payout and probe rules in Vibes
 With the live service running, open PowerShell or WSL in this directory. Supply the `.torrent` and the complete local payload it describes.
 
 ```powershell
-node live-cli.mjs status
-node live-cli.mjs load --torrent "C:\path\to\my.torrent" --data "C:\path\to\my-payload"
-node live-cli.mjs claim
+node --import tsx live-cli.ts status
+node --import tsx live-cli.ts load --torrent "C:\path\to\my.torrent" --data "C:\path\to\my-payload"
+node --import tsx live-cli.ts claim
 ```
 
 For a single-file torrent, `--data` is the payload file. For a multi-file torrent, it is the torrent's top-level data folder, with the torrent's relative file paths beneath it. WSL users can supply Linux paths such as `/mnt/c/data/my.torrent`. The local seeder reads the supplied files as probes request blocks. Supported metainfo is BitTorrent v1 or hybrid with v1 hashes, up to 4 MiB.
@@ -29,26 +29,26 @@ FOREVER_SEED_GATEWAY_HTTP_PORT=19112 FOREVER_SEED_GATEWAY_PEER_PORT=19113 bash s
 From another terminal, run the end-to-end test.
 
 ```sh
-node test-gateway.mjs --gateway-port 19112
+node --import tsx test-gateway.ts --gateway-port 19112
 ```
 
 To use an archive that is already on this Surfpool ledger, load its inscription and claim.
 
 ```sh
-node live-cli.mjs load-gateway --inscription SIGNATURE
-node live-cli.mjs claim
+node --import tsx live-cli.ts load-gateway --inscription SIGNATURE
+node --import tsx live-cli.ts claim
 ```
 
-`test-gateway.mjs` publishes a synthetic archive using the IQLabs SDK's default string upload, checks the linked-list history, downloads the full payload through the gateway's BitTorrent peer, and tests the three live probes and the daily escrow. It leaves the tested archive selected and saves receipts in `run/live/gateway-proof.json`. `load-gateway` checks that the gateway's .torrent has the archive's v1 infohash. The campaign inscription commits the archive signature, torrent metadata, and gateway peer endpoint.
+`test-gateway.ts` publishes a synthetic archive using the IQLabs SDK's default string upload, checks the linked-list history, downloads the full payload through the gateway's BitTorrent peer, and tests the three live probes and the daily escrow. It leaves the tested archive selected and saves receipts in `run/live/gateway-proof.json`. `load-gateway` checks that the gateway's .torrent has the archive's v1 infohash. The campaign inscription commits the archive signature, torrent metadata, and gateway peer endpoint.
 
 `FOREVER_SEED_GATEWAY_HTTP_PORT` and `FOREVER_SEED_GATEWAY_PEER_PORT` must match the gateway's loopback ports. For testing the reference Rust peer separately, `FOREVER_SEED_GATEWAY_BIN` still accepts its binary and defaults to ports 18686 and 16889.
 
 ## Advance a simulated day or reload the fixture
 
 ```powershell
-node live-cli.mjs next-day
-node live-cli.mjs claim
-node live-cli.mjs fixture
+node --import tsx live-cli.ts next-day
+node --import tsx live-cli.ts claim
+node --import tsx live-cli.ts fixture
 ```
 
 `next-day` advances the local chain to the following UTC day. `fixture` loads a fresh campaign for the built-in test torrent. Each campaign starts with 30 simulated daily payouts funded. The startup fixture settles once automatically. Subsequent claims are manual. The latest manifest and status are saved under `run/live/`.

@@ -6,7 +6,7 @@ Use the [static frontend build](forevermagnet/web/HOSTING.md) with the [local ar
 
 Run the Rust gateway tests, the demo smoke checks, the IQ Gateway tests, and the Vibestack checks for the [application](spec/index.md), the [demo](demo/surfpool/spec/index.md), and the IQ Gateway checkout. Review the spec changes before accepting them. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
 
-Run `npm ci`, `npm audit`, and `npm audit --omit=dev` in the browser and demo projects. Audit both Rust lockfiles with Cargo Audit. If the release uses IQ Gateway, check its Bun lockfile with `bun audit --production` and rerun its Linux tests. Run the demo and backend checks on an isolated Surfpool ledger so the running local campaign and probes can stay online.
+Run `npm ci`, `npm run typecheck`, `npm audit`, and `npm audit --omit=dev` in the browser and demo projects. Audit both Rust lockfiles with Cargo Audit. If the release uses IQ Gateway, check its Bun lockfile with `bun audit --production` and rerun its Linux tests. Run the demo and backend checks on an isolated Surfpool ledger so the running local campaign and probes can stay online.
 
 The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. The patched versions sit outside the upstream version ranges. Recheck browser wallet writes, Code-In readback, and the local payout rehearsal when changing them. The optional Rust reference gateway still pulls `ringbuf` through `librqbit-utp`. Its current caller stores bytes, which have no destructor, but the advisory remains in the native lockfile. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0293.html)
 
@@ -16,7 +16,7 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 2. Run the read-only preflight from `forevermagnet/web`. Pick an archived transaction and an address with enough indexed history for two pages. Use an older `--before` cursor when the head of the index would only test recent records.
 
    ```sh
-   node --env-file=.env.mainnet-rehearsal.local scripts/check-rehearsal-rpc.mjs \
+   node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts \
      --address "$PUBLIC_INDEXED_ADDRESS" \
      --signature "$ARCHIVED_TRANSACTION" \
      --before "$HISTORICAL_CURSOR"

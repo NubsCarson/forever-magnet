@@ -15,9 +15,9 @@ Use the local checkout of [Forever Magnet](https://github.com/NubsCarson/forever
 
 ## Terminal commands
 
-From `forevermagnet/web`, run `npm ci` and build the codec with `node scripts/build-codec.mjs` if it is missing. Use Node 20.19+ or 22.12+ and the WASM Rust toolchain described in `forevermagnet/web/HOSTING.md`. Invoke `node scripts/forever-magnet.mjs --help` for the flags. You can use `--codec PATH` for a known, locally built codec.
+From `forevermagnet/web`, run `npm ci` and build the codec with `node --import tsx scripts/build-codec.ts` if it is missing. Use Node 20.19+ or 22.12+ and the WASM Rust toolchain described in `forevermagnet/web/HOSTING.md`. Invoke `node --import tsx scripts/forever-magnet.ts --help` for the flags. You can use `--codec PATH` for a known, locally built codec.
 
-| Request | Command after `node scripts/forever-magnet.mjs` |
+| Request | Command after `node --import tsx scripts/forever-magnet.ts` |
 | --- | --- |
 | Find an archive | `find INFOHASH_OR_LINK` or `find --torrent PATH`. Quotes preserve a complete magnet or share URL. |
 | Download a file | `download INFOHASH_OR_LINK --out PATH`. Use `--entry NAME` for a multi-file archive. The verified download writes a new file and protects an existing output. |
@@ -34,4 +34,4 @@ Report the archive signature, infohash and output path for a download, or the co
 
 ## Surfpool probe demo
 
-Use `demo/surfpool/README.md` for the local seeding controller. From `demo/surfpool`, `node live-cli.mjs status` reads the current campaign and probe processes. When requested, use `load --torrent PATH --data PATH` for a local torrent and its full payload, or `load-gateway --inscription SIGNATURE` for the local IQ peer. These change the active local campaign. `claim` asks the three probes to attest and can pay simulated SOL from the local escrow. Leave the existing controller and probes running.
+Use `demo/surfpool/README.md` for the local seeding controller. From `demo/surfpool`, `node --import tsx live-cli.ts status` reads the current campaign and probe processes. When requested, use `load --torrent PATH --data PATH` for a local torrent and its full payload, or `load-gateway --inscription SIGNATURE` for the local IQ peer. These change the active local campaign. `claim` asks the three probes to attest and can pay simulated SOL from the local escrow. Leave the existing controller and probes running.
