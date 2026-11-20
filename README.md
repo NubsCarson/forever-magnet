@@ -1,9 +1,28 @@
 # Forever Magnet
 
-We will open source Forever Magnet after Nubs manually tests and approves the full release.
+**Publish files to Solana. Share archives and workspaces anyone can download without a wallet.**
 
-Publish files to Solana through IQLabs Code-In. The browser compresses uploads with WebAssembly and reconstructs downloads from Solana transaction history. A share link lets anyone with access to the same ledger download and verify the original bytes without a wallet.
+Forever Magnet is a browser archive client built by the IQLabs community. Publish a file with your Solana wallet to store its compressed blocks through IQLabs Code-In. Share one file or collect archives in a workspace. The recipient's browser reads the transaction history, checks the content hashes, and reconstructs the original file.
 
-[Browser build and local hosting](forevermagnet/web/HOSTING.md) · [Surfpool probe demo](demo/surfpool/README.md) · [Product spec](spec/index.md) · [Release checks](RELEASING.md) · [Archive format and Rust reference](forevermagnet/README.md)
+Archive recovery depends on an RPC retaining the relevant transaction history. Visitors can supply their own live and archive RPCs. The frontend is a static build and the IQ Gateway block cache is optional.
 
-This downstream project starts from the Apache-2.0 ForeverMagnet snapshot from the original project. The downstream app adds wallet-signed publishing, shared workspaces, and browser archive recovery. See [LICENSE](LICENSE).
+## Run it locally
+
+1. Start the [Surfpool demo](demo/surfpool/README.md) for a local Solana ledger with simulated funds.
+2. Build the [browser app](forevermagnet/web/HOSTING.md) and start its static preview. Follow the workspace setup in that guide to enable new workspace creation.
+3. Publish a small file, add it to a workspace, and open its share link in a second browser session. Publishing and workspace creation incur their applicable Solana and IQ fees on a real network. Downloads do not require a wallet.
+
+The Surfpool demo also includes an experimental BitTorrent probe and escrow program for testing seed payouts. Archive download uses Solana RPC.
+
+## Project and contributions
+
+- [Archive format and Rust reference](forevermagnet/README.md)
+- [Product stories and Quint rules](spec/index.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Release and hosting checks](RELEASING.md)
+
+The repository will open after Nubs manually tests and approves the release. The planned site address is `forevermagnet.sol`. See the [domain setup](forevermagnet/web/HOSTING.md#forevermagnetsol) for the Mainnet hosting steps.
+
+## License and credits
+
+Forever Magnet is licensed under [Apache License 2.0](LICENSE) and builds on the original ForeverMagnet snapshot. See [NOTICE](NOTICE) for provenance and modifications.

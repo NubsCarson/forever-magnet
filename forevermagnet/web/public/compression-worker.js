@@ -1,4 +1,4 @@
-// Forever Magnet loads a gzip-compressed codec asset from the site manifest.
+// Modified for Forever Magnet to load the gzip-compressed codec from the site manifest.
 let codec;
 
 async function loadCodec() {

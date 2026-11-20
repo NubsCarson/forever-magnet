@@ -1,3 +1,4 @@
+// Modified for Forever Magnet. See the repository NOTICE.
 import { Buffer } from "buffer";
 
 export const GENESIS_HASH = (import.meta.env?.VITE_FM_GENESIS_HASH || "").trim();

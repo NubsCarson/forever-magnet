@@ -1,3 +1,4 @@
+// Modified for Forever Magnet. See the repository NOTICE.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

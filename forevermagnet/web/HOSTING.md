@@ -19,6 +19,21 @@ npm run preview
 - **GitHub Pages:** Use the contents of `dist/` as the static artifact. A project site can serve it under `/<repository>/` because scripts, styles, the worker, and share links resolve beneath the app URL. Use `npm run build` on the builder so the codec gets compiled. GitHub Pages from a private repository requires an eligible plan, and the site can be public even when the source repository is private. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 - **IQ Git Pages:** The export includes root `iqpages.json` with `index.html` as its entry. The contents of `dist/` are the IQ Git site tree. The local `--git-tree` proof exercises the IQ Git tree structure and blob encoding through the existing local gateway. [IQ Git Pages format](https://github.com/IQCoreTeam/iq-git-cli#pages)
 
+## `forevermagnet.sol`
+
+Use the SNS name as the entry point to a reviewed release. The local Surfpool manifest rehearses the same static site format. Launch requires a Mainnet manifest and the domain owner's approval to change the SNS record.
+
+1. Prepare the Mainnet browser build for the actual HTTPS origin. For the IQ Gateway site, use `FM_REHEARSAL_ORIGIN=https://gateway.iqlabs.dev` for the RPC CORS checks. Stage the build locally and finish the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives-and-workspaces) once approved.
+2. After the release is authorized, publish the reviewed static build as a Mainnet IQ site. Check the exact entry and assets on the gateway. Use the confirmed Mainnet site manifest signature in the SNS **URL** record on `forevermagnet.sol`.
+
+   ```text
+   https://gateway.iqlabs.dev/site/<MAINNET_SITE_MANIFEST_SIGNATURE>/index.html
+   ```
+
+3. Open `forevermagnet.sol` in an SNS-enabled browser and check the DNS-compatible [IQ Gateway resolver](https://gateway.iqlabs.dev/sns/forevermagnet.sol/record). Confirm that both reach the reviewed entry. Copy a workspace link from the app, reopen it with no wallet, and download and verify the original bytes. The app creates links on the HTTPS URL that serves it. [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
+
+`forevermagnet.sol.site` is an optional follow-up for a branded HTTPS origin. IQ Gateway documents a CNAME to `sns.iqlabs.dev`. Its public API also describes a TLS gate that requires an SNS host-routing pointer. Confirm the appropriate pointer and TLS setup with the gateway operator before changing those records. If enabled, repeat the RPC CORS, asset, and share-link checks on that HTTPS origin. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
+
 ## Direct RPC configuration
 
 Serve the static export from any HTTPS origin with these build settings.

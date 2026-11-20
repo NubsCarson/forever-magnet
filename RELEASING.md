@@ -29,8 +29,19 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 ## Public launch gates
 
 - Complete the Mainnet rehearsal and check provider rate limits against expected traffic. If serving legacy gateway archive routes, verify their RPC budgets separately.
+- Verify the staged frontend and workspace share links at the HTTPS origin that will serve [`forevermagnet.sol`](forevermagnet/web/HOSTING.md#forevermagnetsol). Set the site's SNS record only after the Mainnet deployment has been approved and checked.
 - Review outstanding dependency advisories for the components included in the deployment. A static browser build uses IQ Gateway only when a deployment uses it to host assets or a visitor enables the optional block cache.
 - For a paid-seeding launch, settle escrow refunds and rent recovery, verify control of the payout wallet, and test independent probe operators keeping their keys and signing across restarts. The Surfpool payout and same-host probe checks use simulated funds.
+
+## Public repository handoff
+
+Proposed repository name is `forever-magnet`. Use this GitHub description.
+
+> Publish files to Solana. Share archives and workspaces anyone can download without a wallet.
+
+After Nubs manually tests and approves the release, confirm the commit that should be the public default branch. Review every ref and history that would become public, along with GitHub issues, pull requests, release assets, and Actions logs and artifacts. Keep the upstream attribution and Apache 2.0 [license](LICENSE) in the source release, and include the license and [notice](NOTICE) when distributing release packages. [GitHub visibility changes](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
+
+Once the owner approves the new name, verify the slug is available, rename the repository, and update clones and links to the new address. Change visibility only after the public review and approval. [GitHub repository renaming](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)
 
 ## Fees and donations
 

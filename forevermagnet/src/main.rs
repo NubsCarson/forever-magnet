@@ -1,3 +1,4 @@
+// Modified for Forever Magnet. See the repository NOTICE.
 mod archive;
 mod asset;
 mod iq;

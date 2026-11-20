@@ -1,3 +1,4 @@
+// Modified for Forever Magnet. See the repository NOTICE.
 use std::{
     borrow::Cow,
     io::{self, Read, Write},
