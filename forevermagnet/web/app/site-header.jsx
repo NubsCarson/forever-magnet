@@ -30,7 +30,11 @@ export default function SiteHeader({
     ] },
     { label: "View", commands: [{ label: "Workspaces", icon: "list", run: openWorkspaces, disabled: busy }] },
     { label: "Tools", commands: [{ label: "Settings", icon: "settings", run: () => setSettingsOpen(true), disabled: busy }] },
-    { label: "Help", commands: [{ label: "About Forever Magnet", icon: "help", run: showAbout }] },
+    { label: "Help", commands: [
+      { label: "Agent guide", icon: "link",
+        run: () => window.open(new URL("./skill.md", document.baseURI), "_blank", "noopener,noreferrer") },
+      { label: "About Forever Magnet", icon: "help", run: showAbout },
+    ] },
   ];
 
   function showAbout() {

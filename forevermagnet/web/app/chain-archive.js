@@ -11,7 +11,7 @@ const GATEWAY_RESPONSE_LIMIT = ENCODED_LIMIT + 16 * 1024;
 const MAX_INFO = 4 * 1024 * 1024;
 const MAX_BLOCKS = 4096;
 const MAX_CHUNKS = 1024;
-const FINALIZE = new Set(["user_inventory_code_in", "user_inventory_code_in_for_free"]);
+export const ARCHIVE_CODE_IN_FINALIZERS = new Set(["user_inventory_code_in", "user_inventory_code_in_for_free"]);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function requireValid(condition, message) {
@@ -254,7 +254,7 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
     isSignature, historyConnection, signaturePage, readWorkspaceRows,
     async read(signature) {
       requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
-      const finalize = instructions(await transaction(signature), (name) => FINALIZE.has(name))[0];
+      const finalize = instructions(await transaction(signature), (name) => ARCHIVE_CODE_IN_FINALIZERS.has(name))[0];
       requireValid(finalize?.writer, "The transaction is missing a signed IQ Code-In inscription.");
       const reference = describe(finalize);
       requireValid(!reference.error, reference.error);
@@ -377,7 +377,11 @@ async function readBlock(reader, decoder, archive, index, signal) {
 export async function loadChainArchive(signature, signal) {
   requireValid(validSignature(signature), "Enter a valid IQ inscription signature.");
   const reader = await openCodeInReader(await connectArchiveRpc(signal), signal, true);
-  const archive = parseManifest(await reader.read(signature), reader.isSignature);
+  return readArchiveManifest(reader, signature, await reader.read(signature), signal);
+}
+
+export async function readArchiveManifest(reader, signature, bytes, signal) {
+  const archive = parseManifest(bytes, reader.isSignature);
   if (!archive.torrent) {
     return { ...archive, signature, pieces: archive.blocks.length,
       info_hash: directInfoHash(archive.name, archive.bytes, archive.blocks),

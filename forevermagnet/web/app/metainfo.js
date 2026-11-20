@@ -134,12 +134,25 @@ export function torrentLayout(info, payloadBytes) {
   return { files, singleFile, pieceLength, pieceHashes: info.pieces };
 }
 
-export async function matchTorrent(metadata, file, signal) {
+async function readMetainfoFile(metadata, signal) {
   if (!metadata.size || metadata.size > MAX_METAINFO_BYTES) {
     throw new Error("Choose a nonempty .torrent up to 4 MiB.");
   }
   const { info, infoBytes } = readMetainfo(Buffer.from(await metadata.arrayBuffer()));
   signal.throwIfAborted();
+  return { info, infoBytes, infoHash: bytesToHex(sha1(infoBytes)) };
+}
+
+export async function torrentFileInfoHash(metadata, signal) {
+  const { info, infoHash } = await readMetainfoFile(metadata, signal);
+  if (!Buffer.isBuffer(info.pieces) || !info.pieces.length || info.pieces.length % 20 !== 0) {
+    throw new Error("Choose a .torrent with BitTorrent v1 piece hashes.");
+  }
+  return infoHash;
+}
+
+export async function matchTorrent(metadata, file, signal) {
+  const { info, infoBytes, infoHash } = await readMetainfoFile(metadata, signal);
   if (Object.hasOwn(info, "files")) throw new Error("Choose a single-file .torrent.");
   if (info.length !== file.size) throw new Error("The selected file does not match the torrent’s length.");
   const { files, pieceLength, pieceHashes } = torrentLayout(info, file.size);
@@ -157,5 +170,5 @@ export async function matchTorrent(metadata, file, signal) {
     }
   }
   signal.throwIfAborted();
-  return { infoBytes, name: files[0].name, torrent: { info_bytes: infoBytes.length, info_hash: bytesToHex(sha1(infoBytes)) } };
+  return { infoBytes, name: files[0].name, torrent: { info_bytes: infoBytes.length, info_hash: infoHash } };
 }

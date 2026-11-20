@@ -10,7 +10,7 @@ The workspace stores up to eight recently resolved archives in this browser. Eac
 
 ### Pasted torrent links keep the archive verification boundary
 
-The lookup accepts magnets and .torrent URLs that identify a Forever Magnet inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. For links without an inscription, the app asks for a Forever Magnet share link. The browser does not fetch URLs embedded in pasted links.
+The lookup accepts magnets and .torrent URLs that identify a Forever Magnet inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. A v1 magnet without an inscription, a bare v1 infohash, or a local .torrent file searches the archive catalog. The browser does not fetch URLs embedded in pasted links.
 
 ### The transfer list shows archive state
 
@@ -59,6 +59,36 @@ pure def lawInvalidArchiveCannotDownload(read: BrowserRead): bool =
 
 > As a publisher, I want to open the frontend from a static host, prepare a file in my browser, and sign its Code-In writes with my wallet.
 
+### A catalog lookup verifies a match before offering reuse
+
+A browser publication adds a deterministic, read-only reference derived from the v1 infohash to its ordinary IQ manifest transaction. A legacy archive can be listed with a tagged IQ Code-In receipt that contains only its archive signature. The reference needs no account initialization and does not create an IQ table. The browser asks its live RPC for transactions by reference and can try its same-genesis archive RPC for older hits. It treats the index only as a list of candidates.
+
+Before showing a match the app verifies the referenced Code-In archive and checks its actual v1 infohash. The pre-upload check also compares the prepared payload's size and SHA-256. Reuse does not sign or publish. An exact match is offered before an upload. Publishing another copy still requires a deliberate action and wallet approval. An unavailable or bounded index lookup never proves no prior copy exists.
+
+The model observes confirmed transactions, signed Code-In contents, verified infohashes and the prepared payload fingerprint. It assumes the configured RPCs report the right network. A catalog match checks archive identity and metadata. Downloading still verifies the payload separately.
+
+```quint
+type CatalogMatch = { archiveVerified: bool, infohashMatches: bool, uploadCheck: bool, payloadMatches: bool }
+pure val catalogHit: CatalogMatch =
+  { archiveVerified: true, infohashMatches: true, uploadCheck: true, payloadMatches: true }
+pure val hitValues = Set(
+  catalogHit,
+  { ...catalogHit, archiveVerified: false },
+  { ...catalogHit, infohashMatches: false },
+  { ...catalogHit, payloadMatches: false },
+  { ...catalogHit, uploadCheck: false, payloadMatches: false }
+)
+
+pure def catalogMatchVisible(hit: CatalogMatch): bool =
+  hit.archiveVerified and hit.infohashMatches and (not(hit.uploadCheck) or hit.payloadMatches)
+
+pure def lawUnverifiedCatalogCandidateIsHidden(hit: CatalogMatch): bool =
+  not(hit.archiveVerified and hit.infohashMatches) implies not(catalogMatchVisible(hit))
+
+pure def lawUploadReuseRequiresSamePayload(hit: CatalogMatch): bool =
+  (hit.uploadCheck and catalogMatchVisible(hit)) implies hit.payloadMatches
+```
+
 ### Code-In writes require the connected wallet and the configured network
 
 The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published objects and opens the on-chain manifest before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
@@ -66,6 +96,8 @@ The browser compresses the payload, asks the wallet to sign, and submits the wri
 Preparation and recovery share the same torrent filename and attribute validation. The publisher reuses a recorded Code-In receipt if verification needs to be retried.
 
 Browser publishing requires a configured network genesis hash. Before requesting the first signature, the browser checks that the publishing RPC returns that hash.
+
+The terminal uses the same codec, manifest verification, catalog check, and IQ SDK. Terminal writes require an explicit send request, an expected genesis hash, and a local wallet. The operator confirms the requested network, fees, and output path. A completed download can write a new file only after verification.
 
 ```quint
 type BrowserWrite = { connected: bool, matchingNetwork: bool, approved: bool, archiveVerified: bool }

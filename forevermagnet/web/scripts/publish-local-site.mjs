@@ -12,11 +12,11 @@ const rpc = "http://127.0.0.1:19109";
 const wsEndpoint = "ws://127.0.0.1:19110";
 const siteIndex = "index.html";
 const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{80,88}$/;
-const requiredFiles = [siteIndex, "compression-worker.js", "forevermagnet-codec.wasm.gz"];
+const requiredFiles = [siteIndex, "compression-worker.js", "forevermagnet-codec.wasm.gz", "skill.md"];
 const contentTypes = {
   ".html": "text/html", ".css": "text/css", ".js": "application/javascript",
   ".gz": "application/octet-stream", ".png": "image/png", ".svg": "image/svg+xml",
-  ".webp": "image/webp", ".woff2": "font/woff2", ".json": "application/json",
+  ".webp": "image/webp", ".woff2": "font/woff2", ".json": "application/json", ".md": "application/octet-stream",
 };
 
 async function readExport(directory, directoryPrefix = "") {

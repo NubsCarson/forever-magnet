@@ -46,3 +46,5 @@ Once the owner approves the new name, verify the slug is available, rename the r
 ## Fees and donations
 
 Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. It has no configured Forever Magnet fee share. A donation address is a separate build setting and the dialog only copies a public key. Use a fresh wallet whose private key has been kept private.
+
+Catalog search is read-only. New publications add an infohash reference to the existing manifest transaction. Listing an older archive writes a small Code-In reference and pays the applicable fees. Workspaces still use one table per collection. On Surfpool a configured 0.003 SOL table fee sent 0.00207 SOL to the root owner and 0.00093 SOL to the IQ protocol receiver. Treat this as a rehearsal amount. Verify the actual root owner and the live fee before Mainnet use.

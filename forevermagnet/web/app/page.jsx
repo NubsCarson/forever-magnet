@@ -2,13 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.jsx";
 import ClientIcon from "./client-icon.jsx";
 import WorkspacePanel from "./workspace-panel.jsx";
+import { findCatalogArchive } from "./catalog.js";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
 import {
   applyConnectionSettings, DEFAULT_CONNECTION_SETTINGS, GENESIS_HASH, parseArchiveInput, size,
   validateConnectionSettings, validSignature, WALLET_WRITES_ENABLED,
 } from "./gateway.js";
+import { torrentFileInfoHash } from "./metainfo.js";
 import { shareUrl } from "./navigation.js";
-import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive } from "./publisher.js";
+import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, publishCatalogPointer } from "./publisher.js";
 
 const HISTORY_KEY = "forever-seed:recent-archives";
 const HISTORY_LIMIT = 8;
@@ -37,9 +39,18 @@ function recentArchives() {
   }
 }
 
+async function checkPreparedCatalog(plan, signal) {
+  try { return await findCatalogArchive(plan.infoHash, signal, plan); }
+  catch {
+    signal.throwIfAborted();
+    return { archive: null, incomplete: true };
+  }
+}
+
 export default function Home() {
   const picker = useRef(null);
   const torrentPicker = useRef(null);
+  const catalogPicker = useRef(null);
   const lookupField = useRef(null);
   const active = useRef(null);
   const pendingLookup = useRef(null);
@@ -57,6 +68,8 @@ export default function Home() {
   const [file, setFile] = useState(null);
   const [metainfo, setMetainfo] = useState(null);
   const [plan, setPlan] = useState(null);
+  const [catalog, setCatalog] = useState(null);
+  const [listing, setListing] = useState(null);
   const [stage, setStage] = useState(null);
   const [error, setError] = useState("");
   const [signature, setSignature] = useState("");
@@ -77,8 +90,8 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState(null);
   const [detailHeight, setDetailHeight] = useState(null);
-  const writing = stage?.phase === "preparing" || stage?.phase === "publishing";
-  const busy = writing || Boolean(download) || workspaceBusy;
+  const writing = stage?.phase === "preparing" || stage?.phase === "checking" || stage?.phase === "publishing";
+  const busy = writing || Boolean(download) || workspaceBusy || Boolean(listing?.busy);
 
   const navigate = useCallback((url) => {
     if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
@@ -108,6 +121,7 @@ export default function Home() {
     setPane("archive");
     setTab("General");
     setLookup({ busy: false, error: "" });
+    setListing(null);
     setRecent((entries) => [{ signature: id, name, bytes, pieces },
       ...entries.filter((entry) => entry.signature !== id)].slice(0, HISTORY_LIMIT));
   }, [navigate]);
@@ -128,6 +142,7 @@ export default function Home() {
   function clearPlan() {
     receipts.current = [];
     setPlan(null);
+    setCatalog(null);
     setStage(null);
     setError("");
   }
@@ -167,8 +182,12 @@ export default function Home() {
       const result = await prepareArchive(file, control.signal, (progress) =>
         setStage({ phase: "preparing", progress }), metainfo);
       control.signal.throwIfAborted();
+      setStage({ phase: "checking", progress: 100 });
+      const matches = await checkPreparedCatalog(result, control.signal);
+      control.signal.throwIfAborted();
       receipts.current = [];
       setPlan(result);
+      setCatalog(matches);
       setStage({ phase: "prepared" });
     } catch (failure) {
       if (!control.signal.aborted) {
@@ -186,8 +205,18 @@ export default function Home() {
     active.current = control;
     setError("");
     setCopied("");
-    setStage({ phase: "publishing", done: 0, total: plan.blocks.length + 1, percent: 0 });
     try {
+      if (!catalog?.archive && !receipts.current.some(Boolean)) {
+        setStage({ phase: "checking", progress: 100 });
+        const matches = await checkPreparedCatalog(plan, control.signal);
+        control.signal.throwIfAborted();
+        setCatalog(matches);
+        if (matches.archive) {
+          setStage({ phase: "prepared" });
+          return;
+        }
+      }
+      setStage({ phase: "publishing", done: 0, total: plan.blocks.length + 1, percent: 0 });
       const id = await publishArchive(plan, wallet, receipts.current, control.signal, (progress) =>
         setStage({ phase: "publishing", ...progress }));
       control.signal.throwIfAborted();
@@ -203,6 +232,7 @@ export default function Home() {
       setFile(null);
       setMetainfo(null);
       setPlan(null);
+      setCatalog(null);
       receipts.current = [];
       setFilter("all");
       setSearch("");
@@ -221,13 +251,26 @@ export default function Home() {
     pendingLookup.current?.abort();
     const control = new AbortController();
     pendingLookup.current = control;
-    setSignature(value);
+    setSignature(typeof value === "string" ? value : "");
     setPane("lookup");
     setLookup({ busy: true, error: "" });
     setCopied("");
     try {
-      const parsed = parseArchiveInput(value);
-      if (parsed.kind === "external") throw new Error("This link has no Forever Magnet inscription. Ask the uploader for its share link.");
+      const parsed = typeof value === "string" ? parseArchiveInput(value) :
+        { kind: "catalog", infoHash: await torrentFileInfoHash(value, control.signal) };
+      if (parsed.kind === "external") {
+        throw new Error("Use a v1 magnet, a local .torrent file, or a Forever Magnet share link.");
+      }
+      if (parsed.kind === "catalog") {
+        setSignature(parsed.infoHash);
+        const { archive, incomplete } = await findCatalogArchive(parsed.infoHash, control.signal);
+        control.signal.throwIfAborted();
+        if (archive) showArchive(archive);
+        else setLookup({ busy: false, error: "", notice: incomplete
+          ? "The catalog search was incomplete. A matching archive may still exist."
+          : "No matching archive was found in the configured RPC history." });
+        return;
+      }
       const archive = await loadChainArchive(parsed.id, control.signal);
       if (parsed.expectedHash && archive.info_hash !== parsed.expectedHash) {
         throw new Error("The magnet does not match the verified archive’s infohash.");
@@ -242,12 +285,32 @@ export default function Home() {
     }
   }, [showArchive]);
 
+  async function listArchive() {
+    if (!activeArchive || !wallet || !WALLET_WRITES_ENABLED || active.current || workspaceWrite.current) return;
+    const control = new AbortController();
+    active.current = control;
+    setListing({ busy: true });
+    try {
+      const match = await findCatalogArchive(activeArchive.info_hash, control.signal, activeArchive);
+      if (match.incomplete) throw new Error("The catalog could not be checked. Try again before paying to list this archive.");
+      if (!match.archive) await publishCatalogPointer(activeArchive, wallet, control.signal);
+      control.signal.throwIfAborted();
+      setListing({ message: match.archive ? "A matching archive is already listed." : "Archive listed in the catalog." });
+    } catch (failure) {
+      if (!control.signal.aborted) setListing({ error: failure.message });
+    } finally {
+      active.current = null;
+    }
+  }
+
   function installConnections(settings) {
     if (active.current || workspaceWrite.current) throw new Error("Wait for the active transfer or workspace write to finish.");
     const saved = applyConnectionSettings(settings);
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
     setError("");
+    setCatalog(null);
+    setListing(null);
     setWalletError("");
     setConnectionRevision((revision) => revision + 1);
     if (!GENESIS_HASH) {
@@ -298,11 +361,11 @@ export default function Home() {
   }, [openArchive]);
 
   useEffect(() => {
-    if (stage?.phase !== "publishing" && !workspaceBusy) return;
+    if (stage?.phase !== "publishing" && !workspaceBusy && !listing?.busy) return;
     function confirmLeave(event) { event.preventDefault(); event.returnValue = true; }
     window.addEventListener("beforeunload", confirmLeave);
     return () => window.removeEventListener("beforeunload", confirmLeave);
-  }, [stage?.phase, workspaceBusy]);
+  }, [stage?.phase, workspaceBusy, listing?.busy]);
 
   async function downloadFromSolana(entry) {
     if (!asset || active.current) return;
@@ -383,7 +446,8 @@ export default function Home() {
   for (const { status } of rows) {
     if (status) counts[status] = (counts[status] ?? 0) + 1;
   }
-  const draftStatus = stage?.phase === "preparing" ? "Preparing" : stage?.phase === "publishing" ? "Publishing"
+  const draftStatus = stage?.phase === "preparing" ? "Preparing" : stage?.phase === "checking" ? "Checking catalog"
+    : stage?.phase === "publishing" ? "Publishing"
     : stage?.phase === "prepared" ? "Prepared" : "Draft";
   const draftPercent = writing ? Math.min(100, Math.max(0, percent ?? 0)) : plan ? 100 : 0;
   const archiveLink = activeArchive ? shareUrl("id", activeArchive.signature).href : undefined;
@@ -597,18 +661,28 @@ export default function Home() {
                     <dt>Infohash</dt><dd className="digest">{plan.infoHash}</dd>
                   </dl>
                   <p className="muted">Your wallet approves the Code-In transactions and pays the fees.</p>
+                  {catalog?.archive && <p role="status">
+                    Matching archive found. Open it to reuse the existing copy without paying to upload.
+                  </p>}
+                  {catalog?.incomplete && <p className="muted" role="status">
+                    The catalog search was incomplete. A matching archive may still exist.
+                  </p>}
                 </div>}
                 {writing && <div className="progress-status" role="status">
-                  <span>{stage.phase === "publishing" ? `Writing on IQ · ${stage.done}/${stage.total} verified` : "Preparing in this browser"}</span>
+                  <span>{stage.phase === "publishing" ? `Writing on IQ · ${stage.done}/${stage.total} verified`
+                    : stage.phase === "checking" ? "Checking the archive catalog" : "Preparing in this browser"}</span>
                   <Meter value={draftPercent} label="Preparation or publication progress" />
                 </div>}
                 <div className="dialog-actions">
                   {!plan ? <button type="submit" className="default-button" disabled={!file || busy}>Prepare file</button>
                     : <>
+                      {catalog?.archive && <button type="button" className="default-button" disabled={busy}
+                        onClick={() => showArchive(catalog.archive)}>Open existing archive</button>}
                       {!wallet && <button type="button" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
                         onClick={connect}>{connecting ? "Connecting…" : "Connect wallet"}</button>}
-                      <button type="button" className="default-button" disabled={!wallet || busy || !WALLET_WRITES_ENABLED || stage?.phase === "ready"}
-                        onClick={publish}>Publish with wallet</button>
+                      <button type="button" className={catalog?.archive ? undefined : "default-button"}
+                        disabled={!wallet || busy || !WALLET_WRITES_ENABLED || stage?.phase === "ready"}
+                        onClick={publish}>{catalog?.archive ? "Publish another copy" : "Publish with wallet"}</button>
                     </>}
                 </div>
               </form>}
@@ -617,19 +691,29 @@ export default function Home() {
                 void openArchive(signature);
               }}>
                 <h2>Add Link</h2>
-                <label htmlFor="signature">Archive link or inscription signature</label>
+                <label htmlFor="signature">Archive link, magnet, or v1 infohash</label>
                 <div className="open-row">
                   <input id="signature" ref={lookupField} value={signature} onChange={(event) => {
                     pendingLookup.current?.abort();
                     setSignature(event.target.value);
                     setLookup({ busy: false, error: "" });
                   }}
-                    placeholder="Signature, share link, or Forever Magnet torrent link" spellCheck={false}
+                    placeholder="Enter a signature, link, or infohash" spellCheck={false}
                     autoFocus={new URLSearchParams(window.location.search).get("view") === "add-link"} />
                   <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
                 </div>
+                <input className="visually-hidden" type="file" ref={catalogPicker} tabIndex={-1}
+                  aria-label="Torrent file for catalog lookup" accept=".torrent,application/x-bittorrent"
+                  onChange={(event) => {
+                    const torrent = event.target.files?.[0];
+                    event.target.value = "";
+                    if (torrent) void openArchive(torrent);
+                  }} />
+                <div className="dialog-actions"><button type="button" disabled={lookup.busy}
+                  onClick={() => catalogPicker.current?.click()}>Find using .torrent…</button></div>
+                {lookup.notice && <p className="muted" role="status">{lookup.notice}</p>}
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
               </form>}
               {activeArchive && <div className="archive-details">
@@ -671,6 +755,17 @@ export default function Home() {
                 {tab === "Links" && <div className="link-pane">
                   <label htmlFor="archive-link">Archive share link</label>
                   <input id="archive-link" value={archiveLink} readOnly onFocus={(event) => event.target.select()} />
+                  {WALLET_WRITES_ENABLED && <>
+                    <p className="muted">Older archives can be listed by infohash. A new listing pays IQ and Solana fees.</p>
+                    <div className="dialog-actions">
+                      <button type="button" disabled={busy || connecting || Boolean(listing?.message)}
+                        onClick={wallet ? listArchive : connect}>{listing?.busy ? "Checking catalog…"
+                          : wallet ? "List in catalog" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
+                    </div>
+                    {listing?.message && <p role="status">{listing.message}</p>}
+                    {(listing?.error || (!wallet && walletError)) &&
+                      <p className="error" role="alert">{listing?.error || walletError}</p>}
+                  </>}
                 </div>}
               </div>}
             </div>

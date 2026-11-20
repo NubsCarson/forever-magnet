@@ -2,6 +2,8 @@
 
 The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. Any static HTTP host can serve the export. The browser talks to Solana RPC for archive reads, workspace listings, and wallet writes. IQ Gateway can also serve the static files from a site manifest at `/site/<signature>/`. Keep the trailing slash when serving from a directory.
 
+The static export includes `skill.md` from the [agent guide](../../.agents/skills/forever-magnet/SKILL.md). **Help → Agent guide** opens the Markdown beneath the site path. Run the commands in the repository checkout.
+
 From this directory, use Node 20.19+ in the 20.x line or Node 22.12+ and a Rust toolchain with the `wasm32-unknown-unknown` target. The codec build accepts the Rust `llvm-tools` component or system `llvm-ar`. Set `AR_wasm32_unknown_unknown` to an explicit archiver path when needed.
 
 ```sh
@@ -52,6 +54,12 @@ Serve the static export from any HTTPS origin with these build settings.
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. Workspace history uses the live and archive RPC signature indexes. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
 For the local Surfpool demo, use `http://127.0.0.1:19112` in **Tools → Settings → IQ Gateway cache**. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for workspace history, archive manifests, and wallet operations.
+
+### Archive catalog
+
+An exact v1 infohash lookup scans confirmed signatures at a deterministic read-only Solana reference, with the same-network archive RPC available for older results. The reference is attached to the normal IQ manifest transaction for new publications. It allocates no account and creates no table. The browser validates the underlying Code-In manifest and infohash before it offers a match. Before publication it also checks file size and SHA-256. [Solana reference keys](https://docs.solanapay.com/spec#reference)
+
+Use **Add Link** with a magnet, infohash, or local .torrent. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return. The catalog does not fetch from trackers or the swarm.
 
 ### PublicNode and Old Faithful
 

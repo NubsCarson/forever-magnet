@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { openCodeInReader } from "./chain-archive.js";
+import { CATALOG_REFERENCE_PREFIX, catalogSigner } from "./catalog.js";
 import { connectArchiveRpc, GENESIS_HASH } from "./gateway.js";
 import { BLOCK_SIZE, directInfoHash, matchTorrent, safeName } from "./metainfo.js";
 
@@ -155,8 +156,9 @@ export async function publishArchive(plan, wallet, receipts, signal, onProgress)
     signal.throwIfAborted();
     const original = Buffer.from(bytes);
     if (!receipts[index]) {
+      const writer = index === plan.blocks.length ? await catalogSigner(signer, plan.infoHash) : signer;
       receipts[index] = await codeIn(
-        { connection, signer }, original.toString("base64"), filename, 0, "text/plain",
+        { connection, signer: writer }, original.toString("base64"), filename, 0, "text/plain",
         (percent) => onProgress({ done: index, total, percent }),
       );
     }
@@ -179,4 +181,19 @@ export async function publishArchive(plan, wallet, receipts, signal, onProgress)
     ...(plan.torrent ? { torrent: plan.torrent } : {}),
   };
   return inscribe(new TextEncoder().encode(JSON.stringify(manifest)), total - 1, "forever-magnet-manifest.json");
+}
+
+export async function publishCatalogPointer(archive, wallet, signal) {
+  const [{ connection, signer }, { codeIn }] = await Promise.all([
+    connectSdk(wallet, signal), import("@iqlabs-official/solana-sdk/writer"),
+  ]);
+  const writer = await catalogSigner(signer, archive.info_hash);
+  const pointer = Buffer.from(CATALOG_REFERENCE_PREFIX + archive.signature);
+  signal.throwIfAborted();
+  const receipt = await codeIn({ connection, signer: writer }, pointer.toString("base64"),
+    "forever-magnet-catalog.txt", 0, "text/plain");
+  const reader = await openCodeInReader(connection, signal);
+  if (!(await reader.read(receipt)).equals(pointer)) {
+    throw new Error("The catalog reference could not be verified. Search the catalog before retrying.");
+  }
 }

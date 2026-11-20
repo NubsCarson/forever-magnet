@@ -8,6 +8,8 @@
 
 The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` points to the app entry.
 
+The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name.
+
 ### Connection overrides keep the site's network
 
 The settings dialog stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. If supplied, an archive RPC must report the live RPC's genesis hash and an IQ Gateway must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.

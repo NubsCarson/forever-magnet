@@ -6,6 +6,8 @@ Forever Magnet is a browser archive client built by the IQLabs community. Publis
 
 Archive recovery depends on an RPC retaining the relevant transaction history. Visitors can supply their own live and archive RPCs. The frontend is a static build and the IQ Gateway block cache is optional.
 
+Use **Add Link** to search the catalog by v1 infohash, magnet, or local .torrent. Preparing a new archive checks for an existing copy before asking for wallet approval.
+
 ## Run it locally
 
 1. Start the [Surfpool demo](demo/surfpool/README.md) for a local Solana ledger with simulated funds.
@@ -18,6 +20,7 @@ The Surfpool demo also includes an experimental BitTorrent probe and escrow prog
 
 - [Archive format and Rust reference](forevermagnet/README.md)
 - [Product stories and Quint rules](spec/index.md)
+- [Agent guide and terminal commands](.agents/skills/forever-magnet/SKILL.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Release and hosting checks](RELEASING.md)
 

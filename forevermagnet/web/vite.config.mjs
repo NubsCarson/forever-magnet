@@ -1,5 +1,21 @@
+import { readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
 import { defineConfig, loadEnv } from "vite";
+
+const guide = new URL("../../.agents/skills/forever-magnet/SKILL.md", import.meta.url);
+const agentGuide = {
+  name: "forever-magnet-agent-guide",
+  configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (request.url?.split("?")[0] !== "/skill.md" || !["GET", "HEAD"].includes(request.method)) return next();
+      response.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      response.end(request.method === "HEAD" ? undefined : readFileSync(guide));
+    });
+  },
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "skill.md", source: readFileSync(guide) });
+  },
+};
 
 export default defineConfig(({ mode }) => {
   const address = loadEnv(mode, process.cwd()).VITE_FM_DONATION_ADDRESS?.trim();
@@ -12,6 +28,7 @@ export default defineConfig(({ mode }) => {
   }
   return {
     base: "./",
+    plugins: [agentGuide],
     oxc: { jsx: { runtime: "automatic" } },
     define: { global: "globalThis", "process.env": {} },
   };

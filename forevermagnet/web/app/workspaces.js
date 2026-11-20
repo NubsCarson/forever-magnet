@@ -1,9 +1,10 @@
 import { Buffer } from "buffer";
 import { loadChainArchive, openCodeInReader } from "./chain-archive.js";
+import { appEnvironment } from "./gateway.js";
 import { connectIqRpc, connectSdk } from "./publisher.js";
 
-export const WORKSPACE_ROOT = (import.meta.env?.VITE_FM_WORKSPACE_ROOT || "").trim();
-export const WORKSPACE_OWNER = (import.meta.env?.VITE_FM_WORKSPACE_OWNER || "").trim();
+export const WORKSPACE_ROOT = (appEnvironment.VITE_FM_WORKSPACE_ROOT || "").trim();
+export const WORKSPACE_OWNER = (appEnvironment.VITE_FM_WORKSPACE_OWNER || "").trim();
 const COLUMN = "signature";
 const PAGE_SIZE = 50;
 const READ_CONCURRENCY = 4;

@@ -1,11 +1,12 @@
 // Modified for Forever Magnet. See the repository NOTICE.
 import { Buffer } from "buffer";
 
-export const GENESIS_HASH = (import.meta.env?.VITE_FM_GENESIS_HASH || "").trim();
+export const appEnvironment = import.meta.env ?? globalThis.process?.env ?? {};
+export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
 export const DEFAULT_CONNECTION_SETTINGS = Object.freeze({
-  rpc: (import.meta.env?.VITE_FM_RPC_URL || "").trim(),
-  websocket: (import.meta.env?.VITE_FM_RPC_WS_URL || "").trim(),
-  archive: (import.meta.env?.VITE_FM_HISTORY_RPC_URL || "").trim(),
+  rpc: (appEnvironment.VITE_FM_RPC_URL || "").trim(),
+  websocket: (appEnvironment.VITE_FM_RPC_WS_URL || "").trim(),
+  archive: (appEnvironment.VITE_FM_HISTORY_RPC_URL || "").trim(),
   gateway: "",
 });
 const basePath = typeof document === "undefined" ? "" : new URL(".", document.baseURI).pathname;
@@ -168,6 +169,7 @@ function v1InfoHash(topic) {
 export function parseArchiveInput(value) {
   const input = typeof value === "string" ? value.trim() : "";
   if (validSignature(input)) return { kind: "archive", id: input };
+  if (/^[a-f\d]{40}$/i.test(input)) return { kind: "catalog", infoHash: input.toLowerCase() };
 
   if (/^magnet:\?/i.test(input) && !/[\x00-\x1f\x7f]/.test(input)) {
     const url = new URL(input);
@@ -185,6 +187,7 @@ export function parseArchiveInput(value) {
       if (hashes.size === 1 && hints.size === 1) {
         return { kind: "archive", id: [...hints][0], expectedHash: [...hashes][0] };
       }
+      if (hashes.size === 1) return { kind: "catalog", infoHash: [...hashes][0] };
       return { kind: "external" };
     }
   }
@@ -200,7 +203,7 @@ export function parseArchiveInput(value) {
     if (ids.length === 1 && validSignature(ids[0])) return { kind: "archive", id: ids[0] };
   }
 
-  throw new Error("Enter an IQ inscription signature, Forever Magnet share link, magnet link, or .torrent URL.");
+  throw new Error("Enter an archive link, IQ inscription signature, v1 magnet, or v1 infohash.");
 }
 
 export function size(bytes = 0) {
