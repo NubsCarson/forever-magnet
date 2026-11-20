@@ -227,7 +227,7 @@ export default function Home() {
     setCopied("");
     try {
       const parsed = parseArchiveInput(value);
-      if (parsed.kind === "external") throw new Error("This link has no Forever Seed inscription. Ask the uploader for its share link.");
+      if (parsed.kind === "external") throw new Error("This link has no Forever Magnet inscription. Ask the uploader for its share link.");
       const archive = await loadChainArchive(parsed.id, control.signal);
       if (parsed.expectedHash && archive.info_hash !== parsed.expectedHash) {
         throw new Error("The magnet does not match the verified archive’s infohash.");
@@ -624,7 +624,7 @@ export default function Home() {
                     setSignature(event.target.value);
                     setLookup({ busy: false, error: "" });
                   }}
-                    placeholder="Signature, share link, or Forever Seed torrent link" spellCheck={false}
+                    placeholder="Signature, share link, or Forever Magnet torrent link" spellCheck={false}
                     autoFocus={new URLSearchParams(window.location.search).get("view") === "add-link"} />
                   <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy}>
                     {lookup.busy ? "Opening…" : "Open"}

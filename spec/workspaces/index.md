@@ -2,11 +2,11 @@
 
 ## Story: Create a shared archive workspace
 
-> As a workspace creator, I want to open a public collection under the Forever Seed database root and see its table fee before signing.
+> As a workspace creator, I want to open a public collection under the Forever Magnet database root and see its table fee before signing.
 
 ### The approved quote must still match the app root and its live fee
 
-Forever Seed checks the configured database root owner and reads its table fee before showing a quote. It checks both again before constructing the table transaction. The user's wallet pays the table fee, account funding, and network fees. The model observes the configured root, its on-chain owner, the approved quote, and the live fee.
+Forever Magnet checks the configured database root owner and reads its table fee before showing a quote. It checks both again before constructing the table transaction. The user's wallet pays the table fee, account funding, and network fees. The model observes the configured root, its on-chain owner, the approved quote, and the live fee.
 
 The browser validates the name and collaborator address before quoting the fee. After wallet approval and the final fee check, it saves the pending workspace ID in the current tab before submitting the transaction. The workspace view retains that receipt across reloads or readback failure so the user can check the existing workspace. Transaction submission, confirmation and subsequent reads are independent observations from Surfpool or the configured Solana RPC.
 

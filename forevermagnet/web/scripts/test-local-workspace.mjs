@@ -78,7 +78,7 @@ process.env.RECENT_RPC_URL = RPC;
 iq.setRpcUrl(RPC);
 const reader = await openCodeInReader(connection, AbortSignal.timeout(30_000));
 const manifest = JSON.parse((await reader.read(values.archive)).toString("utf8"));
-assert(typeof manifest?.name === "string" && Array.isArray(manifest.pieces), "Expected a Forever Seed archive manifest");
+assert(typeof manifest?.name === "string" && Array.isArray(manifest.pieces), "Expected a Forever Magnet archive manifest");
 
 const app = Keypair.generate();
 const payer = Keypair.generate();

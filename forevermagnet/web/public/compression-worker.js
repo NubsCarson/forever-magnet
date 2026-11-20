@@ -1,4 +1,4 @@
-// Forever Seed loads a gzip-compressed codec asset from the site manifest.
+// Forever Magnet loads a gzip-compressed codec asset from the site manifest.
 let codec;
 
 async function loadCodec() {

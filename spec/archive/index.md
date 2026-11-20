@@ -10,7 +10,7 @@ The workspace stores up to eight recently resolved archives in this browser. Eac
 
 ### Pasted torrent links keep the archive verification boundary
 
-The lookup accepts magnets and .torrent URLs that identify a Forever Seed inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. For links without an inscription, the app asks for a Forever Seed share link. The browser does not fetch URLs embedded in pasted links.
+The lookup accepts magnets and .torrent URLs that identify a Forever Magnet inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. For links without an inscription, the app asks for a Forever Magnet share link. The browser does not fetch URLs embedded in pasted links.
 
 ### The transfer list shows archive state
 
@@ -19,6 +19,8 @@ The transfer list sorts local drafts and recent archives together. Draft progres
 ### Share links open the selected item
 
 Archive and workspace share links identify a single item on the current frontend. Back and Forward restore the selected view. Closing the file chooser preserves the current view. An invalid replacement preserves the earlier draft. Starting a new file replacement clears the earlier torrent attachment.
+
+Forever Magnet opens archives and workspaces created under its earlier name. Archive manifests and workspace references keep their format, and the browser keeps its stored connection settings and history on the same app URL.
 
 ## Story: Download an archive from Solana
 

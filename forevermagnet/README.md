@@ -1,6 +1,6 @@
-# Forever Seed archive reference
+# Forever Magnet archive reference
 
-> Modified for Forever Seed to use wallet-signed browser publication and make the reference Rust gateway fee opt-in.
+> Modified for Forever Magnet to use wallet-signed browser publication and make the reference Rust gateway fee opt-in.
 
 The [static frontend](web/HOSTING.md) compresses a local file with WebAssembly and uses the connected wallet to publish its archive through the IQLabs SDK. Open a share URL or Code-In signature and select **Download from Solana** to reconstruct and save the original file in the browser. Start with the [Surfpool demo](../demo/surfpool/README.md) for local testing.
 

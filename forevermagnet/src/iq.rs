@@ -1,4 +1,4 @@
-// Modified for Forever Seed to make the application service fee opt-in and read linked Code-In objects.
+// Modified for Forever Magnet to make the application service fee opt-in and read linked Code-In objects.
 use std::{
     collections::{BTreeMap, HashSet},
     env,

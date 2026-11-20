@@ -270,14 +270,14 @@ function isHex(value, length) {
 function parseManifest(bytes, isSignature) {
   let manifest;
   try { manifest = JSON.parse(utf8.decode(bytes)); }
-  catch { throw new Error("This inscription does not contain a Forever Seed archive manifest."); }
+  catch { throw new Error("This inscription does not contain a Forever Magnet archive manifest."); }
   requireValid(manifest && typeof manifest.name === "string" && manifest.name === safeName(manifest.name)
     && Number.isSafeInteger(manifest.bytes) && manifest.bytes > 0
     && typeof manifest.mime === "string" && /^[\x20-\x7e]+\/[\x20-\x7e]+$/.test(manifest.mime)
-    && isHex(manifest.sha256, 64) && Array.isArray(manifest.pieces), "Invalid Forever Seed archive manifest.");
+    && isHex(manifest.sha256, 64) && Array.isArray(manifest.pieces), "Invalid Forever Magnet archive manifest.");
   const torrent = manifest.torrent;
   if (torrent == null) {
-    requireValid(manifest.version === 1 || manifest.version === 3, "Unsupported Forever Seed archive version.");
+    requireValid(manifest.version === 1 || manifest.version === 3, "Unsupported Forever Magnet archive version.");
   } else {
     requireValid((manifest.version === 2 || manifest.version === 3)
       && Number.isInteger(torrent.info_bytes) && torrent.info_bytes >= 1 && torrent.info_bytes <= MAX_INFO

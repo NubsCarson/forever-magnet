@@ -20,7 +20,7 @@ For a single-file torrent, `--data` is the payload file. For a multi-file torren
 
 ## Test a Code-In archive through IQ Gateway
 
-Run the IQ Gateway checkout with Forever Seed enabled against the same offline Surfpool ledger. For the local gateway using HTTP port 19112 and BitTorrent port 19113, configure the probes as follows.
+Run the IQ Gateway checkout with Forever Magnet enabled against the same offline Surfpool ledger. For the local gateway using HTTP port 19112 and BitTorrent port 19113, configure the probes as follows.
 
 ```sh
 FOREVER_SEED_GATEWAY_HTTP_PORT=19112 FOREVER_SEED_GATEWAY_PEER_PORT=19113 bash start-live.sh

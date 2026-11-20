@@ -1,4 +1,4 @@
-# Forever Seed release checks
+# Forever Magnet release checks
 
 ## Rehearse on Surfpool
 
@@ -34,4 +34,4 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 
 ## Fees and donations
 
-Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. It has no configured Forever Seed fee share. A donation address is a separate build setting and the dialog only copies a public key. Use a fresh wallet whose private key has been kept private.
+Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. It has no configured Forever Magnet fee share. A donation address is a separate build setting and the dialog only copies a public key. Use a fresh wallet whose private key has been kept private.

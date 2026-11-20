@@ -36,6 +36,8 @@ Serve the static export from any HTTPS origin with these build settings.
 
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. Workspace history uses the live and archive RPC signature indexes. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
+For the local Surfpool demo, use `http://127.0.0.1:19112` in **Tools → Settings → IQ Gateway cache**. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for workspace history, archive manifests, and wallet operations.
+
 ### PublicNode and Old Faithful
 
 For a mainnet Pages build, PublicNode can serve live account state and recent transactions. Set `VITE_FM_RPC_URL=https://solana-rpc.publicnode.com`, `VITE_FM_RPC_WS_URL=wss://solana-rpc.publicnode.com` for wallet confirmations, and `VITE_FM_GENESIS_HASH=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`. Point `VITE_FM_HISTORY_RPC_URL` at a browser-accessible Old Faithful RPC serving the same genesis hash. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
@@ -56,7 +58,7 @@ The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archi
 
 Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env.mainnet-rehearsal.local` in `forevermagnet/web`. The file is ignored by Git. Keep the Surfpool configuration in its existing profile. The template pins Mainnet and supplies PublicNode as a live RPC candidate. Set the archive URL after selecting an endpoint with address-index and transaction history.
 
-- Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-seed/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
+- Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-magnet/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
 - Set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. Check the matching on-chain root and its table fee before any wallet approval.
 - Record a disposable wallet's public address in `FM_REHEARSAL_TEST_WALLET` and the total rehearsal budget in `FM_REHEARSAL_MAX_SPEND_LAMPORTS`. The budget is an operator limit. Keep wallet credentials in the wallet.
 
@@ -90,7 +92,7 @@ Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WOR
 
 Creation requires a configured on-chain table fee override. The app checks the database root owner and the fee before and after wallet approval. The current table instruction does not take a maximum-fee argument. The table lists existing Code-In archives, and viewers can open the share link without a wallet. The workspace creator can add one optional editor at creation.
 
-To add an archive from a link, paste it in **Add Link**, then return to **Workspaces** and select **Add selected archive**. A legacy Forever Seed torrent URL or matching magnet can identify its existing inscription.
+To add an archive from a link, paste it in **Add Link**, then return to **Workspaces** and select **Add selected archive**. A legacy Forever Magnet torrent URL or matching magnet can identify its existing inscription.
 
 ## Optional local site inscription
 

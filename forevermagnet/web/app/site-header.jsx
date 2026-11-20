@@ -30,7 +30,7 @@ export default function SiteHeader({
     ] },
     { label: "View", commands: [{ label: "Workspaces", icon: "list", run: openWorkspaces, disabled: busy }] },
     { label: "Tools", commands: [{ label: "Settings", icon: "settings", run: () => setSettingsOpen(true), disabled: busy }] },
-    { label: "Help", commands: [{ label: "About Forever Seed", icon: "help", run: showAbout }] },
+    { label: "Help", commands: [{ label: "About Forever Magnet", icon: "help", run: showAbout }] },
   ];
 
   function showAbout() {
@@ -82,12 +82,12 @@ export default function SiteHeader({
   return (
     <header className="client-header">
       <div className="commandbar-title">
-        <a className="commandbar-brand" href="./" aria-label="Forever Seed home" onClick={(event) => {
+        <a className="commandbar-brand" href="./" aria-label="Forever Magnet home" onClick={(event) => {
           if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           event.preventDefault();
           goHome();
         }}>
-          <img src="./forever-seed.svg" width="19" height="19" alt="" />Forever Seed
+          <img src="./forever-magnet.svg" width="19" height="19" alt="" />Forever Magnet
         </a>
       </div>
       <nav className="commandbar-menus" aria-label="Application menus" ref={menuBar}>
@@ -153,10 +153,10 @@ export default function SiteHeader({
       {settingsOpen && <ConnectionSettings busy={busy} onSaveConnections={onSaveConnections}
         onResetConnections={onResetConnections} onClose={() => setSettingsOpen(false)} />}
       <dialog className="commandbar-dialog" ref={about} aria-labelledby="about-title">
-        <div className="commandbar-dialog-title"><h2 id="about-title">About Forever Seed</h2></div>
+        <div className="commandbar-dialog-title"><h2 id="about-title">About Forever Magnet</h2></div>
         <div className="commandbar-dialog-body">
-          <div className="commandbar-dialog-brand"><img src="./forever-seed.svg" width="44" height="44" alt="" />
-            <div><strong>Forever Seed</strong><span>Archives on Solana</span></div>
+          <div className="commandbar-dialog-brand"><img src="./forever-magnet.svg" width="44" height="44" alt="" />
+            <div><strong>Forever Magnet</strong><span>Archives on Solana</span></div>
           </div>
           <p>Built in the IQ Labs community for people who keep torrents alive.</p>
           <p><a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noreferrer">Apache License 2.0</a></p>

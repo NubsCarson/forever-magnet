@@ -1,4 +1,4 @@
-# Forever Seed local prototype
+# Forever Magnet local prototype
 
 A sponsor funds one escrow per torrent campaign. The demo can serve a local
 payload or use the gateway to seed an archived payload. It uses three separate

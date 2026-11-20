@@ -189,7 +189,7 @@ export function parseArchiveInput(value) {
   }
 
   const relative = /^(?:\?(?=.)|\/(?!\/))/.test(input) && !/[\\\x00-\x1f\x7f]/.test(input);
-  const url = relative ? new URL(input, "https://forever-seed.invalid/") : webUrl(input);
+  const url = relative ? new URL(input, "https://forever-magnet.invalid/") : webUrl(input);
   if (url) {
     const route = url.pathname.match(/^\/api\/seed\/([^/]+)(?:\/(?:torrent|file(?:\/.*)?))?\/?$/);
     const id = route?.[1] ?? url.pathname.match(/^\/announce\/([^/]+)\/?$/)?.[1];
@@ -199,7 +199,7 @@ export function parseArchiveInput(value) {
     if (ids.length === 1 && validSignature(ids[0])) return { kind: "archive", id: ids[0] };
   }
 
-  throw new Error("Enter an IQ inscription signature, Forever Seed share link, magnet link, or .torrent URL.");
+  throw new Error("Enter an IQ inscription signature, Forever Magnet share link, magnet link, or .torrent URL.");
 }
 
 export function size(bytes = 0) {

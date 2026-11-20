@@ -1,4 +1,4 @@
-# Forever Seed
+# Forever Magnet
 
 Publish files to IQLabs Code-In and reconstruct them from Solana transaction history in the browser.
 

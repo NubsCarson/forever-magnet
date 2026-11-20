@@ -171,12 +171,12 @@ export async function publishArchive(plan, wallet, receipts, signal, onProgress)
   const pieces = [];
   onProgress({ done: 0, total, percent: 0 });
   for (const [index, block] of plan.blocks.entries()) {
-    const signature = await inscribe(await block.object.arrayBuffer(), index, `forever-seed-block-${index}`);
+    const signature = await inscribe(await block.object.arrayBuffer(), index, `forever-magnet-block-${index}`);
     pieces.push({ signature, sha1: block.sha1, sha256: block.sha256, codec: block.codec });
   }
   const manifest = {
     version: 3, name: plan.name, mime: plan.mime, bytes: plan.bytes, sha256: plan.sha256, pieces,
     ...(plan.torrent ? { torrent: plan.torrent } : {}),
   };
-  return inscribe(new TextEncoder().encode(JSON.stringify(manifest)), total - 1, "forever-seed-manifest.json");
+  return inscribe(new TextEncoder().encode(JSON.stringify(manifest)), total - 1, "forever-magnet-manifest.json");
 }
