@@ -22,11 +22,11 @@ Use **Connect Wallet** in the header to connect a compatible browser wallet. It 
 
 Set `VITE_FM_SERVICE_FEE_RECIPIENT` to a funded Solana wallet on the build's pinned network to enable a Forever Magnet fee of 0.005 SOL per MiB of original file data, rounded up to a lamport. The browser shows the fee, maximum burner funding, and any first-time IQ account rent before authorizing a deposit. A resumed funding session keeps its saved quote. IQ account rent stays in the IQ accounts. The browser returns the burner's spendable remainder to the same funding wallet, less the return transaction fee. **Return unused funds** is available on the Publish page for an interrupted upload.
 
-The wallet signs a message to unlock its reusable, site- and network-specific burner and a transaction to fund it. For hosted paid uploads, set `VITE_FM_UPLOAD_FEE_ORIGIN` to the app's dedicated HTTPS origin, using scheme and hostname with no trailing slash. Use an origin controlled by the app, since scripts on a shared gateway origin can access the same browser storage. Loopback development works without this setting. Keep using the same origin and browser profile to resume an interrupted upload. A paid upload collects the service fee atomically with its final Code-In manifest. The fee applies to this browser publish flow. An existing archive can be reused without creating an on-chain write.
+The wallet signs a message to unlock its reusable, site- and network-specific burner and a transaction to fund it. For hosted paid uploads, set `VITE_FM_UPLOAD_FEE_ORIGIN` to the app's dedicated HTTPS origin, using scheme and hostname with no trailing slash. Verify that the hostname serves only the approved app and its assets. A vanity hostname may still expose the gateway's shared `/site` routes and let other sites use the same browser storage. Loopback development works without this setting. Keep using the same origin and browser profile to resume an interrupted upload. A paid upload collects the service fee atomically with its final Code-In manifest. The fee applies to this browser publish flow. An existing archive can be reused without creating an on-chain write.
 
 ## Forever Magnet links
 
-The [public deployment](../README.md#public-mainnet-deployment) hosts the BitTorrent tracker and peer API with the frontend. It uses the site's HTTPS origin for torrent links by default. A site hosted on IQ Gateway or `.sol.site` uses the web-seed workflow unless `VITE_FM_SEED_PEER_URL` points to a separate peer's HTTPS origin. For a local demo that setting can be a loopback HTTP URL. **Copy Forever Magnet** appears below the opened archive's filename and verifies the peer's archive identity before using its tracker. The peer reads and serves the bytes published by the wallet. Copying a magnet creates no additional inscription. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
+The [standalone deployment](../README.md#public-mainnet-deployment) sets `VITE_FM_SEED_PEER_URL` to the HTTPS origin shared by its frontend and Rust peer. A frontend hosted on IQ Git Pages can point that setting to an external Forever Magnet peer and set the peer's `FM_UI_ORIGIN` to the frontend origin. Leave the setting empty for archive downloads and IQ Gateway web seeds alone. For a local demo it can be a loopback HTTP URL. **Copy Forever Magnet** verifies the peer's archive identity before using its tracker. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
 
 **Browse Torrents** lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
 
@@ -49,7 +49,7 @@ The first read can be slow while a stock gateway reconstructs the raw object fro
 
 Use the SNS name as the entry point to a reviewed release. The local Surfpool manifest rehearses the same static site format. Launch requires a Mainnet manifest and the domain owner's approval to change the SNS record.
 
-1. Prepare the Mainnet browser build for the actual HTTPS origin. For the IQ Gateway site, use `FM_REHEARSAL_ORIGIN=https://gateway.iqlabs.dev` for the RPC CORS checks. Stage the build locally and finish the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
+1. Prepare the Mainnet browser build for the actual HTTPS origin. For a shared IQ Gateway site URL, use `FM_REHEARSAL_ORIGIN=https://gateway.iqlabs.dev` for the RPC CORS checks. Test the dedicated HTTPS origin separately before enabling the browser upload fee. Stage the build locally and finish the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
 2. After the release is authorized, publish the reviewed static build as a Mainnet IQ site. Check the exact entry and assets on the gateway. Use the confirmed Mainnet site manifest signature in the SNS **URL** record on `forevermagnet.sol`.
 
    ```text
@@ -74,6 +74,8 @@ Serve the static export from any HTTPS origin with these build settings.
 ### Visitor connection settings
 
 **Settings** lets visitors supply a live Solana RPC, its optional WebSocket URL, an archive RPC, and an optional IQ Gateway. Overrides are saved in the visitor's browser for this app path and network. **Restore defaults** clears the override. The app checks that the live and archive RPCs share the site's configured network before saving them. Wallet actions still require the site's pinned genesis hash.
+
+The live RPC in **Settings** submits all wallet and burner inscriptions. The archive RPC serves historical reads. The IQ Gateway settings select the read cache and optional web-seed host. Changing those gateway settings does not change where transactions are sent.
 
 Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to the stock public IQ Gateway. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification. Visitors can clear the gateway list to read through RPC alone.
 
@@ -110,6 +112,7 @@ Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env
 - Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-magnet/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
 - To serve existing workspace links, set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. These settings are optional for archive publishing and downloads.
 - Record a disposable wallet's public address in `FM_REHEARSAL_TEST_WALLET` and the total rehearsal budget in `FM_REHEARSAL_MAX_SPEND_LAMPORTS`. The budget is an operator limit. Keep wallet credentials in the wallet.
+- For the paid rehearsal, set `VITE_FM_SERVICE_FEE_RECIPIENT` to the approved Mainnet public key and `VITE_FM_UPLOAD_FEE_ORIGIN` to the dedicated `FM_REHEARSAL_ORIGIN`.
 
 Run the profile check from `forevermagnet/web` without network requests. It validates the archive profile and derives the workspace root PDA if both workspace settings are present.
 

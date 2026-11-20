@@ -13,7 +13,10 @@ import { uploadFeeRecipient, paidUploadKey } from "./upload-fee-config.ts";
 const LAMPORTS_PER_MIB = 5_000_000;
 const USER_STATE_SPACE = 1_146;
 const SESSION_RENT_BUDGET_SPACE = 94;
+// Solana keeps recent statuses for 300 rooted slots. Leave room for RPC lag.
+const RECENT_STATUS_WINDOW = 256;
 const unlocks = new WeakMap<ConnectedWallet, Keypair>();
+type TrackedBlockhash = BlockhashWithExpiryBlockHeight & { observedSlot: number };
 
 export interface ArchivePublishQuote {
   appFeeLamports: number;
@@ -27,6 +30,7 @@ export interface ArchivePublishSession { started?: boolean; receipt?: string }
 interface PendingTransaction extends BlockhashWithExpiryBlockHeight {
   signature: string;
   raw: string;
+  observedSlot?: number;
 }
 
 interface UploadState extends ArchivePublishQuote {
@@ -137,7 +141,12 @@ async function transferFee(connection: Connection, from: PublicKey, to: PublicKe
   return value;
 }
 
-function pendingTransaction(signed: Transaction, block: BlockhashWithExpiryBlockHeight): PendingTransaction {
+async function trackedBlockhash(connection: Connection): Promise<TrackedBlockhash> {
+  const { context, value } = await connection.getLatestBlockhashAndContext("confirmed");
+  return { ...value, observedSlot: context.slot };
+}
+
+function pendingTransaction(signed: Transaction, block: TrackedBlockhash): PendingTransaction {
   if (!signed.signature || signed.recentBlockhash !== block.blockhash) throw new Error("The upload transaction signature is missing.");
   return { ...block, signature: utils.bytes.bs58.encode(signed.signature), raw: signed.serialize().toString("base64") };
 }
@@ -152,9 +161,20 @@ async function submitPending(connection: Connection, pending: PendingTransaction
   if (status?.confirmationStatus === "finalized") return !status.err;
   if (await connection.getBlockHeight("finalized") > pending.lastValidBlockHeight) {
     const settled = await readStatus();
-    if (!settled) return await finalizedResult() ?? false;
-    if (settled.confirmationStatus === "finalized") return !settled.err;
-    throw new Error("The upload transaction is still settling. Retry to check its signature again.");
+    if (settled) {
+      if (settled.confirmationStatus === "finalized") return !settled.err;
+      throw new Error("The upload transaction is still settling. Retry to check its signature again.");
+    }
+    const result = await finalizedResult();
+    if (result !== undefined) return result;
+    const [{ absoluteSlot, blockHeight }, { context, value: [recent] }] = await Promise.all([
+      connection.getEpochInfo("finalized"), connection.getSignatureStatuses([pending.signature]),
+    ]);
+    if (recent?.confirmationStatus === "finalized") return !recent.err;
+    if (!recent && pending.observedSlot !== undefined && blockHeight !== undefined && blockHeight > pending.lastValidBlockHeight
+        && context.slot >= Math.max(pending.observedSlot, absoluteSlot)
+        && context.slot - pending.observedSlot < RECENT_STATUS_WINDOW) return false;
+    throw new Error(`The RPC cannot establish the status of upload transaction ${pending.signature}. Use a Solana RPC with the transaction's history and retry.`);
   }
   signal.throwIfAborted();
   let sendFailure: unknown;
@@ -206,7 +226,7 @@ async function returnBalance(connection: Connection, signer: WalletSigner, owner
     save();
   }
   const [balance, block] = await Promise.all([
-    connection.getBalance(signer.publicKey, "finalized"), connection.getLatestBlockhash("confirmed"),
+    connection.getBalance(signer.publicKey, "finalized"), trackedBlockhash(connection),
   ]);
   const refund = transfer(signer.publicKey, owner, 1, block);
   const { value: fee } = await connection.getFeeForMessage(refund.compileMessage(), "confirmed");
@@ -280,7 +300,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     session.started = true;
     if (!state.funded) {
       if (!state.funding && state.fundingLamports) {
-        const block = await connection.getLatestBlockhash("confirmed");
+        const block = await trackedBlockhash(connection);
         const deposit = transfer(fundingSigner.publicKey, burner.publicKey, state.fundingLamports, block);
         const message = deposit.serializeMessage();
         const signed = await fundingSigner.signTransaction(deposit);
@@ -303,11 +323,11 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
       recordBlock(index, signature) { state.receipts[index] = signature; save(); },
       async writeObject(send) {
         let writing = true;
-        const blocks = new Map<string, BlockhashWithExpiryBlockHeight>();
+        const blocks = new Map<string, TrackedBlockhash>();
         const tracked = new Proxy(connection, {
           get(target, property) {
             if (property === "getLatestBlockhash") return async () => {
-              const block = await target.getLatestBlockhash();
+              const block = await trackedBlockhash(target);
               blocks.set(block.blockhash, block);
               return block;
             };

@@ -6,6 +6,7 @@ services:
       target: site
       args:
         FM_BROWSER_RPC: ${FM_BROWSER_RPC:-https://solana-rpc.publicnode.com}
+        FM_BROWSER_SEED_ORIGIN: https://${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
     environment:
       FM_DOMAIN: ${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
     ports:
@@ -28,7 +29,7 @@ services:
       FM_SOLANA_GENESIS_HASH: 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
       FM_HTTP_BIND: 0.0.0.0:8686
       FM_PUBLIC_URL: https://${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
-      FM_UI_ORIGIN: https://${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}
+      FM_UI_ORIGIN: ${FM_UI_ORIGIN:-https://${FM_DOMAIN:?Set FM_DOMAIN to the public DNS name}}
       FM_BT_BIND: 0.0.0.0:6889
       FM_BT_PUBLIC: ${FM_PUBLIC_IP:?Set FM_PUBLIC_IP to the public IPv4 address}:6889
       FM_TORRENT_WORKSPACE: "0"

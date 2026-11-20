@@ -68,7 +68,7 @@ pure def lawOverrideRequiresTheConfiguredNetwork(settings: ConnectionOverride): 
 
 The preflight checks the proposed HTTPS origin against both RPCs and their Mainnet genesis hashes. It reads an older transaction and two distinct cursor pages from the archival address index. The model takes URL validation, CORS headers, genesis hashes, transaction status, and indexed history as observations of the configured endpoints. An unrelated public sample establishes transport coverage. Signed archive writes and archive content still need their own rehearsal evidence.
 
-The separate local Mainnet profile records the target origin, endpoints, test wallet address, and rehearsal budget. An IQ root ID and creator address can be supplied together for existing collection reads. The offline check validates the profile and derives the root address when supplied. Funded balance, root ownership, endpoint coverage, and transaction approval are separate observations.
+The separate local Mainnet profile records the target origin, endpoints, test wallet address, and rehearsal budget. An IQ root ID and creator address can be supplied together for existing collection reads. A fee-enabled rehearsal also records the approved recipient address and a dedicated paid-upload origin that matches the rehearsal origin. The offline check validates the profile and derives the root address when supplied. Funded balance, root ownership, endpoint coverage, and transaction approval are separate observations.
 
 ```quint
 type RehearsalTransport = {

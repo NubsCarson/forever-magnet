@@ -14,7 +14,7 @@ Lead with the gateway-backed Forever Magnet experience. IQ Git Pages and stock I
 
 The RPC-only browser and CLI paths remain available for direct archive recovery and development. Defer a separate RPC-only launch while we finish the gateway-backed magnet workflow. Wallet writes still go directly to Solana RPC. Users can supply their own compatible live and archive RPCs.
 
-Use stock IQ Gateway by default for supported archive and catalog reads. Offer a primary gateway and ordered alternatives, with advanced RPC fields for visitors who bring their own providers. The visitor's wallet signs writes.
+Use stock IQ Gateway by default for supported archive and catalog reads. Offer a primary gateway and ordered alternatives, with advanced RPC fields for visitors who bring their own providers. The selected live Solana RPC submits wallet and burner writes. A dedicated HTTPS origin, approved fee wallet, and Mainnet payment rehearsal are required for enabling the browser upload fee.
 
 Keep the main navigation focused on browsing, publishing, and importing magnets. Existing workspace links open in a read-only compatibility viewer when the build sets the original IQ root and owner.
 

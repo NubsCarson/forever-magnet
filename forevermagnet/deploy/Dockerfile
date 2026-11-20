@@ -26,9 +26,11 @@ COPY forevermagnet/web/package.json forevermagnet/web/package-lock.json ./
 RUN npm ci
 COPY forevermagnet/web .
 ARG FM_BROWSER_RPC=https://solana-rpc.publicnode.com
+ARG FM_BROWSER_SEED_ORIGIN
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fm-wasm,target=/build/forevermagnet/target \
     VITE_FM_RPC_URL="${FM_BROWSER_RPC}" \
+    VITE_FM_SEED_PEER_URL="${FM_BROWSER_SEED_ORIGIN}" \
     VITE_FM_GATEWAY_URL=https://gateway.iqlabs.dev \
     VITE_FM_GENESIS_HASH=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d npm run build
 

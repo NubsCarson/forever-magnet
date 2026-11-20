@@ -64,8 +64,17 @@ async function checkLocalConfig() {
     throw new Error("Set both VITE_FM_WORKSPACE_ROOT and VITE_FM_WORKSPACE_OWNER to read existing workspace links.");
   }
   const { PublicKey } = await import("@solana/web3.js");
-  const addresses = { FM_REHEARSAL_TEST_WALLET: config.FM_REHEARSAL_TEST_WALLET ?? "" };
-  for (const [key, input] of Object.entries(owner ? { ...addresses, VITE_FM_WORKSPACE_OWNER: owner } : addresses)) {
+  const feeRecipient = process.env.VITE_FM_SERVICE_FEE_RECIPIENT?.trim() ?? "";
+  const feeOrigin = process.env.VITE_FM_UPLOAD_FEE_ORIGIN?.trim() ?? "";
+  if (Boolean(feeRecipient) !== Boolean(feeOrigin) || (feeOrigin && feeOrigin !== origin)) {
+    throw new Error("Set both VITE_FM_SERVICE_FEE_RECIPIENT and VITE_FM_UPLOAD_FEE_ORIGIN to rehearse a paid upload. The fee origin must match the dedicated HTTPS rehearsal origin.");
+  }
+  const addresses = {
+    FM_REHEARSAL_TEST_WALLET: config.FM_REHEARSAL_TEST_WALLET ?? "",
+    ...(owner ? { VITE_FM_WORKSPACE_OWNER: owner } : {}),
+    ...(feeRecipient ? { VITE_FM_SERVICE_FEE_RECIPIENT: feeRecipient } : {}),
+  };
+  for (const [key, input] of Object.entries(addresses)) {
     try {
       const address = new PublicKey(input);
       if (address.equals(PublicKey.default) || address.toBase58() !== input) throw new Error("Noncanonical address");
@@ -83,7 +92,8 @@ async function checkLocalConfig() {
   if (!/^[1-9][0-9]{0,19}$/.test(budget) || BigInt(budget) > 18_446_744_073_709_551_615n) {
     throw new Error("FM_REHEARSAL_MAX_SPEND_LAMPORTS must be a positive whole number of lamports.");
   }
-  console.log(JSON.stringify({ scope: "Local configuration only", origin, workspaceRootPda, maxSpendLamports: budget }, null, 2));
+  console.log(JSON.stringify({ scope: "Local configuration only", origin, workspaceRootPda,
+    paidUploads: Boolean(feeRecipient), maxSpendLamports: budget }, null, 2));
   console.log("Run the RPC preflight and review the archive publishing budget before a wallet rehearsal.");
 }
 

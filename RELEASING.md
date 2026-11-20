@@ -2,7 +2,7 @@
 
 ## Rehearse on Surfpool
 
-Use the [static frontend build](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Serve the export on a static preview host and allow only that host and Surfpool in the browser. Use a disposable wallet to publish an archive. Reopen its share link without a wallet and compare the download with the original payload. Use a [Surfpool fixture](forevermagnet/web/HOSTING.md#existing-workspace-links) to check the read-only workspace viewer.
+Use the [static frontend build](forevermagnet/web/HOSTING.md) with the [local archive and probe demo](demo/surfpool/README.md). Serve the export on a static preview host and through the stock IQ Gateway. Limit browser requests to the test hosts and Surfpool. Use a disposable wallet to publish an archive. Reopen its share link without a wallet and compare the download with the original payload. Use a [Surfpool fixture](forevermagnet/web/HOSTING.md#existing-workspace-links) to check the read-only workspace viewer. For a fee-enabled build, verify the app recipient's credit, the burner's refund, and recovery after a lost finalization response.
 
 Run the Rust gateway tests, the demo smoke checks, the IQ Gateway tests, and the Vibestack checks for the [application](spec/index.md), the [demo](demo/surfpool/spec/index.md), and the IQ Gateway checkout. Review the spec changes before accepting them. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
 
@@ -30,6 +30,7 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 
 - Complete the Mainnet rehearsal and check provider rate limits against expected traffic. If serving legacy gateway archive routes, verify their RPC budgets separately.
 - Verify the staged frontend and archive share links at the HTTPS origin that will serve [`forevermagnet.sol`](forevermagnet/web/HOSTING.md#forevermagnetsol). Set the site's SNS record only after the Mainnet deployment has been approved and checked.
+- To enable the browser upload fee, verify the funded treasury address and rehearse an upload from the app's dedicated HTTPS origin with an approved budget. Keep the paid settings empty on a shared site-hosting origin.
 - Review outstanding dependency advisories for the exact IQ Gateway and standalone BitTorrent peer builds in the deployment. The Mainnet frontend uses stock IQ Gateway for catalog hints and cached archive blocks by default and verifies reads through Solana. Browsers can switch to direct RPC reads in Settings.
 - For a paid-seeding launch, settle escrow refunds and rent recovery, verify control of the payout wallet, and test independent probe operators keeping their keys and signing across restarts. The Surfpool payout and same-host probe checks use simulated funds.
 
@@ -45,6 +46,6 @@ Complete the [scrub in the launch plan](plan/iq-pages-launch.md#scrub-before-ope
 
 ## Fees and donations
 
-Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. It has no configured Forever Magnet fee share. A donation address is a separate build setting and the dialog only copies a public key. Use a fresh wallet whose private key has been kept private.
+Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. Setting the [browser fee recipient and origin](forevermagnet/web/HOSTING.md#browser-upload-fees) enables a 0.005 SOL per MiB service fee collected from the browser burner on archive finalization. The Surfpool recipient is a test account. A production fee build uses an approved, funded treasury address on Mainnet. The donation setting displays a separate public address in About.
 
 Catalog search and the existing-workspace viewer are read-only. New publications add an infohash reference to the existing manifest transaction. Listing an older archive writes a small Code-In reference and pays the applicable fees.

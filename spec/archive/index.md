@@ -136,7 +136,7 @@ pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
 
 When the build names a fee recipient, the browser quotes a service fee of 5,000,000 lamports per MiB of the original file, rounded up to the next lamport, alongside a maximum SOL deposit for this upload. An upload with a saved funding session uses its recorded quote when resumed. The publisher sees both amounts before approving the transfer from their wallet. A wallet message derives a reusable burner scoped to the site and network. Its private key stays in memory. The deposit covers the service fee, Code-In costs, and Solana transaction fees. The browser serializes paid uploads for this burner. Builds without a recipient use the connected-wallet flow.
 
-The browser adds the fee transfer to the same transaction as the final Code-In manifest. It does not add fees to storage blocks, catalog reuse, or download. Before submitting a final transaction, it records the signed transaction and its expiry and checks that transaction before trying another. It reuses a successful receipt. The browser can return the burner's spendable balance to the funding wallet, minus the Solana return fee. Funds locked by IQ accounts and protocol or network fees are separate from that return.
+The browser adds the fee transfer to the same transaction as the final Code-In manifest. It does not add fees to storage blocks, catalog reuse, or download. Before submitting a funding, finalization, or return transaction, it records the signed transaction, its expiry, and the slot that supplied its blockhash. It reuses a successful receipt. A replacement requires a finalized failure or expiry and a recent signature cache that covers the attempted transaction and shows no record. A journal that outlives the cache needs matching finalized history before another transaction is attempted. The browser can return the burner's spendable balance to the funding wallet once its transactions have settled, minus the Solana return fee. Funds locked by IQ accounts and protocol or network fees are separate from that return.
 
 Paid uploads require a loopback or explicitly configured HTTPS origin controlled by the app. The model assumes that Solana applies the entire final transaction atomically and that the publishing RPC provides correct transaction status and expiry. It models which action can introduce a service fee, while browser runs check real transaction contents and balances.
 
@@ -161,6 +161,12 @@ pure def lawFeeRequiresApprovedSuccessfulFinalization(feeWrite: FeeWrite): bool 
 
 pure def lawFeeDoesNotSettleTwice(feeWrite: FeeWrite): bool =
   feeWrite.earlierPayment implies not(applicationFeeSettles(feeWrite))
+
+pure def feeReplacementAllowed(failed: bool, expired: bool, cacheCoversSigning: bool, noStatus: bool): bool =
+  failed or (expired and cacheCoversSigning and noStatus)
+
+pure def lawUnknownExpiredFeeCannotBeReplaced(expired: bool, noStatus: bool): bool =
+  not(feeReplacementAllowed(false, expired, false, noStatus))
 ```
 
 ### A hosted release loads its assets from its own site inscription
@@ -202,7 +208,7 @@ pure def lawBoardShowsOnlyVerifiedEntries(board: BoardEntry): bool =
 
 ### A magnet points to a peer serving the same archive
 
-The public mainnet deployment serves the Forever Magnet peer API and HTTPS tracker on the app's origin. A hosted mainnet build uses this origin by default and can specify an explicit peer origin. A public tracker advertises an externally reachable peer. The Forever Magnet peer resolves an inscription and advertises its tracker and torrent metadata. The app offers a magnet only after the configured peer reports the matching inscription, length, digest and v1 infohash, and provides a tracker for that inscription. The peer supplies the original bytes and metadata from the ledger. Direct archive links continue to use RPC without the peer. A supported single-file archive also carries the peer's verified HTTPS web seed in its share magnet and its .torrent, outside the info dictionary. Hosted read paths can use Solana's public mainnet RPC when the primary is unavailable or missing history. The fallback must match the pinned network and does not receive writes. Loopback and non-mainnet primaries do not select the mainnet fallback automatically.
+The standalone mainnet deployment builds with the app's HTTPS origin as its peer API and tracker origin. A separately hosted app can configure a reachable peer that permits the frontend's origin. When a build omits the peer origin, the app uses direct archive links and any configured IQ Gateway web seed. A public tracker advertises an externally reachable peer. The Forever Magnet peer resolves an inscription and advertises its tracker and torrent metadata. The app offers a magnet only after the configured peer reports the matching inscription, length, digest and v1 infohash, and provides a tracker for that inscription. The peer supplies the original bytes and metadata from the ledger. A supported single-file archive also carries the peer's verified HTTPS web seed in its share magnet and its .torrent, outside the info dictionary. Hosted read paths can use Solana's public mainnet RPC when the primary is unavailable or missing history. The fallback must match the pinned network and does not receive writes. Loopback and non-mainnet primaries do not select the mainnet fallback automatically.
 
 When a pasted public v1 magnet has no catalog match, the user may explicitly ask the local torrent workspace to download it. The local workspace provides a completed snapshot with the original info dictionary. The browser checks that the infohash matches the magnet and verifies the torrent pieces before preparing a wallet-signed publication. An unavailable swarm cannot supply a snapshot or trigger a wallet write.
 
@@ -242,10 +248,10 @@ pure val hostedValues = Set(
   { ...hostedRead, read: false },
   { ...hostedRead, fallbackMatches: false }
 )
-pure def usePublicHistory(config: HostedDefaults): bool =
-  config.mainnet and config.hostedHttps and config.read and config.fallbackMatches
-pure def lawPublicFallbackRequiresHostedMainnetRead(config: HostedDefaults): bool =
-  usePublicHistory(config) implies (config.mainnet and config.hostedHttps and config.read and config.fallbackMatches)
+pure def usePublicHistory(hosted: HostedDefaults): bool =
+  hosted.mainnet and hosted.hostedHttps and hosted.read and hosted.fallbackMatches
+pure def lawPublicFallbackRequiresHostedMainnetRead(hosted: HostedDefaults): bool =
+  usePublicHistory(hosted) implies (hosted.mainnet and hosted.hostedHttps and hosted.read and hosted.fallbackMatches)
 ```
 
 ## Story: Export a torrent with an IQ web seed

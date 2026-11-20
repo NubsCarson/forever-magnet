@@ -32,7 +32,7 @@ FM_DOMAIN=seed.example.com FM_PUBLIC_IP=203.0.113.10 \
 
 Caddy serves the static app and proxies the tracker and torrent downloads on the same HTTPS origin. The app uses that origin for its seed links. The Rust peer serves BitTorrent over TCP on 6889 and reconstructs original bytes from mainnet IQ Code-In. The public peer runs without a signing key. Users publish with their browser wallets. The public deployment serves archived torrents. Importing magnets from arbitrary swarms uses the local torrent workspace.
 
-Set `FM_SOLANA_RPC` on the host to a mainnet RPC with complete history for the Rust peer. `FM_BROWSER_RPC` selects the browser's public RPC at build time. Both default to PublicNode. The official Solana public mainnet RPC is the default read fallback. Older inscriptions still depend on an RPC with the relevant history, and public RPCs are rate-limited.
+Set `FM_SOLANA_RPC` on the host to a mainnet RPC with complete history for the Rust peer. `FM_BROWSER_RPC` selects the browser's public RPC at build time. Both default to PublicNode. The official Solana public mainnet RPC is the default read fallback. Older inscriptions still depend on an RPC with the relevant history, and public RPCs are rate-limited. For an IQ Pages frontend on a separate origin, set `FM_UI_ORIGIN` on the peer to allow that frontend. Build the paid browser frontend with the dedicated origin and recipient settings in the [hosting guide](web/HOSTING.md#browser-upload-fees).
 
 Open a known archive from another network, copy its magnet into a BitTorrent client, and verify the downloaded bytes. A second host can seed the same archive with the same infohash.
 
