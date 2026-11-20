@@ -12,9 +12,9 @@ The workspace stores up to eight recently resolved archives in this browser. Eac
 
 The lookup accepts magnets and .torrent URLs that identify a Forever Magnet inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. A v1 magnet without an inscription, a bare v1 infohash, or a local .torrent file searches the archive catalog. The browser does not fetch URLs embedded in pasted links.
 
-### The transfer list shows archive state
+### The app shows progress for active work
 
-The transfer list sorts local drafts and recent archives together. Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks. The status filters reflect actual downloads in the current browser session. Stop cancels the active download. Selecting an archive opens its file list, sharing link, and Code-In block signatures and codecs. A download reaches Completed after payload verification and handoff to the browser.
+Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks and stays below 100% until verification and browser handoff. Stop cancels the active download. The archive detail view shows the last completed file and lets visitors inspect files, share links, Code-In block signatures and codecs. The browser cannot observe where the visitor saves the file.
 
 ### Share links open the selected item
 
@@ -125,6 +125,85 @@ pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
 ### A hosted release loads its assets from its own site inscription
 
 Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. IQ Gateway serves the site's assets. The browser reads archives from the configured Solana RPC.
+
+## Story: Browse the on-chain torrent board
+
+> As a visitor, I want to browse the public Forever Magnet entries and open their archives without a wallet.
+
+### Board entries come from verified archive references
+
+New archive publications and explicit listings tag a shared Solana reference in their existing IQ transaction. The board queries that reference through RPC and only displays candidates whose archive manifests can be verified. Older publications can be listed explicitly. The model observes the address index and the existing archive verifier. An index page can omit history that the configured RPC does not retain.
+
+```quint
+type BoardEntry = { indexed: bool, archiveVerified: bool }
+pure val listedBoardEntry: BoardEntry = { indexed: true, archiveVerified: true }
+pure val boardValues = Set(
+  listedBoardEntry,
+  { ...listedBoardEntry, indexed: false },
+  { ...listedBoardEntry, archiveVerified: false }
+)
+pure def boardEntryVisible(board: BoardEntry): bool = board.indexed and board.archiveVerified
+pure def lawBoardShowsOnlyVerifiedEntries(board: BoardEntry): bool =
+  boardEntryVisible(board) implies (board.indexed and board.archiveVerified)
+```
+
+## Story: Publish an archive as a Forever Magnet
+
+> As a publisher, I want a magnet I can send to a BitTorrent user after publishing an archive, and I want to bring an existing public v1 swarm into the same flow.
+
+### A magnet points to a peer serving the same archive
+
+The optional Forever Magnet peer resolves an inscription and advertises its tracker and torrent metadata. The app offers a magnet only after the configured peer reports the matching inscription, length, digest and v1 infohash, and provides a tracker for that inscription. The peer supplies the original bytes and metadata from the ledger. Direct archive links continue to use RPC without the peer.
+
+When a pasted public v1 magnet has no catalog match, the user may explicitly ask the local torrent workspace to download it. The local workspace provides a completed snapshot with the original info dictionary. The browser checks that the infohash matches the magnet and verifies the torrent pieces before preparing a wallet-signed publication. An unavailable swarm cannot supply a snapshot or trigger a wallet write.
+
+The model observes the configured peer's identity, the archive reader, the v1 metadata digest, and the local workspace's completion and verification results. Reachable swarm peers, tracker accessibility and RPC history are external dependencies.
+
+```quint
+type MagnetCheck = { peerMatches: bool, trackerAvailable: bool, snapshotComplete: bool, originalHashMatches: bool }
+pure val matchedMagnet: MagnetCheck =
+  { peerMatches: true, trackerAvailable: true, snapshotComplete: true, originalHashMatches: true }
+pure val magnetValues = Set(
+  matchedMagnet,
+  { ...matchedMagnet, peerMatches: false },
+  { ...matchedMagnet, trackerAvailable: false },
+  { ...matchedMagnet, snapshotComplete: false },
+  { ...matchedMagnet, originalHashMatches: false }
+)
+pure def magnetCanBeShared(magnet: MagnetCheck): bool =
+  magnet.peerMatches and magnet.trackerAvailable
+pure def importCanBePrepared(magnet: MagnetCheck): bool =
+  magnet.snapshotComplete and magnet.originalHashMatches
+pure def lawSharedMagnetHasArchivePeer(magnet: MagnetCheck): bool =
+  magnetCanBeShared(magnet) implies (magnet.peerMatches and magnet.trackerAvailable)
+pure def lawImportedMagnetKeepsOriginalHash(magnet: MagnetCheck): bool =
+  importCanBePrepared(magnet) implies (magnet.snapshotComplete and magnet.originalHashMatches)
+```
+
+## Story: Export a torrent with an IQ web seed
+
+> As an archive publisher, I want to export a .torrent that can download the same file from a stock IQ Gateway.
+
+### A web seed preserves the info dictionary and serves the verified original bytes
+
+The optional export supports a public single-file v1 archive up to the Code-In object read limit. The user explicitly approves any new wallet writes. The browser recovers and verifies the original file before storing a raw Code-In object and a stock IQ site manifest. It saves confirmed receipts for retry. The export is available after the selected gateway serves the matching file digest and a matching HTTP byte range. The original bencoded info dictionary stays byte-for-byte identical and the web seed URL lives outside it. The model observes the archive reader, wallet authorization, confirmed receipts, gateway responses, and the torrent encoder. RPC retention and availability of the chosen gateway are external dependencies.
+
+```quint
+type WebSeedCheck = { rawMatches: bool, rangeMatches: bool, sameInfo: bool }
+pure val availableWebSeed: WebSeedCheck = { rawMatches: true, rangeMatches: true, sameInfo: true }
+pure val seedValues = Set(
+  availableWebSeed,
+  { ...availableWebSeed, rawMatches: false },
+  { ...availableWebSeed, rangeMatches: false },
+  { ...availableWebSeed, sameInfo: false }
+)
+
+pure def webSeedExportAvailable(seed: WebSeedCheck): bool =
+  seed.rawMatches and seed.rangeMatches and seed.sameInfo
+
+pure def lawExportRequiresMatchingBytesAndIdentity(seed: WebSeedCheck): bool =
+  webSeedExportAvailable(seed) implies (seed.rawMatches and seed.rangeMatches and seed.sameInfo)
+```
 
 ## Story: Recover the original torrent
 

@@ -1,0 +1,46 @@
+# Forever Magnet on IQ Git Pages
+
+Host the Forever Magnet frontend on the IQLabs Git Pages stack and use `forevermagnet.sol` as the public entry point. The source repo stays private until Nubs approves opening it. The IQ Pages release will contain the reviewed static export from `forevermagnet/web`, including `index.html`, `iqpages.json`, the codec, and `skill.md`.
+
+This is a local plan. The current stage is Surfpool testing with all three probes running. A public IQ repo, Mainnet transactions, and SNS changes belong to a later approved release.
+
+## Scrub before opening the source
+
+Keep the GitHub repository private until Nubs reviews and approves a scrubbed release. Check the current tree and every ref and history intended for publication for credentials, key material, private configuration, personal data, and unpublished fixtures. Review GitHub issues, pull requests, release assets, and Actions logs and artifacts as well. Keep the license and valid upstream attribution in the release. Compare the scrubbed public tip against the tested private build before changing visibility.
+
+## Launch scope
+
+Lead with the gateway-backed Forever Magnet experience. IQ Git Pages and stock IQ Gateway serve the site and optional HTTP web seeds. The separate Forever Magnet peer provides the tracker, metadata, and BitTorrent piece delivery for **Copy Forever Magnet**. Verify the public tracker URL and the advertised TCP peer from outside the host before publishing magnet links.
+
+The RPC-only browser and CLI paths remain available for direct archive recovery and development. Defer a separate RPC-only launch while we finish the gateway-backed magnet workflow. Wallet writes still go directly to Solana RPC. Users can supply their own compatible live and archive RPCs.
+
+Use stock IQ Gateway by default for supported archive and catalog reads. Offer a primary gateway and ordered alternatives, with advanced RPC fields for visitors who bring their own providers. The visitor's wallet signs writes.
+
+Local magnet import uses the standalone peer's torrent workspace. The workspace downloads originals from reachable swarm peers. The browser verifies the completed snapshot and signs the IQ archive publication with the user's wallet.
+
+## 1. Prepare the release locally
+
+- Pick the release commit from `rpc-only-workspaces` after Nubs tests the browser and terminal flows. Use the [release checks](../RELEASING.md) and the [hosting guide](../forevermagnet/web/HOSTING.md).
+- In the ignored [Mainnet rehearsal profile](../forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile), record the intended HTTPS origin, live RPC, archival RPC, expected genesis hash, workspace root ID and owner, and the disposable rehearsal wallet and spend cap. Confirm the archival provider can serve both older Code-In transactions and workspace address history from that origin.
+- Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, and archive and workspace share links. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
+- From `forevermagnet/web`, inspect the asset list and transaction estimate with `node scripts/publish-local-site.mjs --plan --git-tree --dist dist-mainnet-rehearsal`. The dry run writes no transactions. Its estimate covers the local publisher's asset format, so budget separately for the IQ Git push, Pages registration, and SNS changes.
+
+## 2. Publish the frontend to IQ Git Pages after approval
+
+1. Use a separate IQ Git checkout for the reviewed static export. Copy the contents of `dist-mainnet-rehearsal/` into its root so `iqpages.json` points to `index.html`. Preserve the source license and attribution with the release.
+2. Verify the publisher wallet and publishing budget. Once authorized, use `iqgit init`, register a public `forever-magnet` **site** repo with `iqgit create` if needed, stage and commit the reviewed assets, and run `iqgit push`. The private GitHub repo is separate from the public IQ Git site repo.
+3. Run `iqgit pages deploy` for the initial registration and use the read-only `iqgit pages status` to record the served URL. Record the IQ repo's commit-table address, the exact tree transaction, and the reviewed Git commit. Later IQ pushes update the registered site's latest tree. Keep the dedicated checkout's `.iqgit/` state for updates. [IQ Git Pages](https://github.com/IQCoreTeam/iq-git-cli#pages) · [BlockChan's deployment example](https://github.com/IQCoreTeam/iq-chan#iq-git-pages-solana)
+
+## 3. Point `forevermagnet.sol` at the verified site
+
+Ask Zo or the IQ hosting operator which production URL tracks the registered Pages repo's latest commit and whether it supports relative assets, deep links, and `skill.md`. IQ Wide Web documents routing by the repo's commit-table address. Verify that route on the deployed build before using it as the permanent SNS destination. [IQ Wide Web routing](https://github.com/IQCoreTeam/iq-wide-web#concrete-example--two-scenarios-for-an-sns-domain-owner)
+
+Once the HTTPS site has passed its checks, the domain owner can set the SNS **URL** record to the verified Pages URL. If the available URL points to a specific `/site/<treeTxId>/index.html`, it pins the current release and needs an SNS update when the tree changes. Record the previous value before changing it. Test the bare name through an SNS-enabled browser. [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway SNS integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
+
+For an ordinary HTTPS hostname, confirm `https://forevermagnet.sol.site/` with the IQ hosting operator. Verify the required CNAME, host-routing record, and TLS setup for the chosen Pages route before changing records. Check DNS, the certificate, and browser RPC CORS from the exact final HTTPS origin. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
+
+## 4. Verify the live release and retain a rollback target
+
+- Confirm both the Pages URL and the configured domain serve the approved app and `skill.md`. Open a shared workspace and archive link in a fresh browser without a wallet and compare the downloaded bytes with the original. Run the approved wallet rehearsal from the same origin and record the fee and transaction evidence.
+- Keep the last verified tree URL and export. If routing breaks, restore the last working SNS pointer. If the latest Pages build breaks, an approved corrective IQ Git commit can republish the known-good export.
+- Paid BitTorrent seeding remains a separate launch decision. Continue using Surfpool and the local probes for that rehearsal.

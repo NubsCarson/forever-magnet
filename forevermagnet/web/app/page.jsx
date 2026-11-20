@@ -2,22 +2,22 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.jsx";
 import ClientIcon from "./client-icon.jsx";
 import WorkspacePanel from "./workspace-panel.jsx";
+import WebSeedPanel from "./web-seed-panel.jsx";
+import MagnetShare from "./magnet-share.jsx";
+import ArchiveBoard from "./archive-board.jsx";
 import { findCatalogArchive } from "./catalog.js";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.js";
 import {
   applyConnectionSettings, DEFAULT_CONNECTION_SETTINGS, GENESIS_HASH, parseArchiveInput, size,
-  validateConnectionSettings, validSignature, WALLET_WRITES_ENABLED,
+  localTorrentOrigin, validateConnectionSettings, validSignature, WALLET_WRITES_ENABLED,
 } from "./gateway.js";
+import { importTorrent } from "./magnet.js";
 import { torrentFileInfoHash } from "./metainfo.js";
-import { shareUrl } from "./navigation.js";
+import { saveDownload, shareUrl } from "./navigation.js";
 import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, publishCatalogPointer } from "./publisher.js";
 
 const HISTORY_KEY = "forever-seed:recent-archives";
 const HISTORY_LIMIT = 8;
-const statusLabels = {
-  all: "All", downloading: "Downloading", completed: "Completed", stopped: "Stopped",
-  errored: "Errored", drafts: "Drafts",
-};
 const archiveTabs = ["General", "Content", "Blocks", "Links"];
 const codecs = ["Raw", "DEFLATE", "Zstandard", "Brotli"];
 
@@ -57,8 +57,6 @@ export default function Home() {
   const workspaceWrite = useRef(false);
   const displayedUrl = useRef(window.location.href);
   const receipts = useRef([]);
-  const details = useRef(null);
-  const splitterDrag = useRef(null);
   const [wallet, setWallet] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState("");
@@ -83,15 +81,12 @@ export default function Home() {
   const [pane, setPane] = useState(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.has("id") || query.get("view") === "add-link") return "lookup";
-    return query.has("workspace") || query.get("view") === "workspaces" ? "workspace" : "draft";
+    if (query.has("workspace") || query.get("view") === "workspaces") return "workspace";
+    return query.get("view") === "publish" ? "draft" : "board";
   });
   const [tab, setTab] = useState("General");
-  const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState(null);
-  const [detailHeight, setDetailHeight] = useState(null);
   const writing = stage?.phase === "preparing" || stage?.phase === "checking" || stage?.phase === "publishing";
-  const busy = writing || Boolean(download) || workspaceBusy || Boolean(listing?.busy);
+  const busy = writing || Boolean(download) || workspaceBusy || Boolean(listing?.busy) || Boolean(lookup.importing);
 
   const navigate = useCallback((url) => {
     if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
@@ -150,8 +145,6 @@ export default function Home() {
   function select(candidate) {
     if (!candidate || active.current || workspaceWrite.current) return;
     inspectDraft();
-    setFilter((current) => current === "drafts" ? current : "all");
-    setSearch("");
     if (!candidate.size || candidate.size > MAX_FILE_BYTES) {
       setError("Choose a nonempty file up to 100 MiB.");
       return;
@@ -234,8 +227,6 @@ export default function Home() {
       setPlan(null);
       setCatalog(null);
       receipts.current = [];
-      setFilter("all");
-      setSearch("");
     } catch (failure) {
       if (!control.signal.aborted) {
         setError(failure.message);
@@ -268,7 +259,10 @@ export default function Home() {
         if (archive) showArchive(archive);
         else setLookup({ busy: false, error: "", notice: incomplete
           ? "The catalog search was incomplete. A matching archive may still exist."
-          : "No matching archive was found in the configured RPC history." });
+          : "No matching archive was found in the configured RPC history.",
+          importSource: typeof value === "string" && /^magnet:\?/i.test(value.trim())
+            ? { magnet: value.trim(), infoHash: parsed.infoHash } : null,
+        });
         return;
       }
       const archive = await loadChainArchive(parsed.id, control.signal);
@@ -285,17 +279,37 @@ export default function Home() {
     }
   }, [showArchive]);
 
+  async function downloadMagnet() {
+    if (busy || !lookup.importSource) return;
+    const source = lookup.importSource;
+    const control = new AbortController();
+    pendingLookup.current?.abort();
+    pendingLookup.current = control;
+    setLookup({ importSource: source, importing: true, error: "" });
+    try {
+      const { file: payload, metainfo: original } = await importTorrent(source.magnet, source.infoHash, control.signal,
+        (progress) => setLookup({ importSource: source, importing: true, progress, error: "" }));
+      control.signal.throwIfAborted();
+      select(payload);
+      setMetainfo(original);
+    } catch (failure) {
+      if (!control.signal.aborted) setLookup({ importSource: source, error: failure.message });
+    } finally {
+      if (pendingLookup.current === control) pendingLookup.current = null;
+    }
+  }
+
   async function listArchive() {
     if (!activeArchive || !wallet || !WALLET_WRITES_ENABLED || active.current || workspaceWrite.current) return;
     const control = new AbortController();
     active.current = control;
     setListing({ busy: true });
     try {
-      const match = await findCatalogArchive(activeArchive.info_hash, control.signal, activeArchive);
+      const match = await findCatalogArchive(activeArchive.info_hash, control.signal, activeArchive, true);
       if (match.incomplete) throw new Error("The catalog could not be checked. Try again before paying to list this archive.");
       if (!match.archive) await publishCatalogPointer(activeArchive, wallet, control.signal);
       control.signal.throwIfAborted();
-      setListing({ message: match.archive ? "A matching archive is already listed." : "Archive listed in the catalog." });
+      setListing({ message: match.archive ? "A matching archive is already on the board." : "Archive listed on the board." });
     } catch (failure) {
       if (!control.signal.aborted) setListing({ error: failure.message });
     } finally {
@@ -336,8 +350,6 @@ export default function Home() {
       pendingLookup.current?.abort();
       setLookup({ busy: false, error: "" });
       setCopied("");
-      setFilter("all");
-      setSearch("");
       const query = new URLSearchParams(window.location.search);
       const id = query.get("id");
       if (query.has("id")) {
@@ -348,7 +360,7 @@ export default function Home() {
         setPane("workspace");
       } else {
         setSignature("");
-        setPane(query.get("view") === "add-link" ? "lookup" : "draft");
+        setPane(query.get("view") === "add-link" ? "lookup" : query.get("view") === "publish" ? "draft" : "board");
       }
     }
     restoreLocation();
@@ -385,19 +397,8 @@ export default function Home() {
         onProgress: (progress) => setDownload({ signature, ...progress, status: "downloading" }),
       });
       control.signal.throwIfAborted();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = entry.name.split("/").at(-1);
-      document.body.append(link);
-      try {
-        link.click();
-        result = { status: "completed", name: entry.name };
-      }
-      finally {
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30_000);
-      }
+      saveDownload(blob, entry.name.split("/").at(-1));
+      result = { status: "completed", name: entry.name, bytes: blob.size };
     } catch (failure) {
       result = control.signal.aborted ? { status: "stopped" } : { status: "errored", error: failure.message };
     } finally {
@@ -422,39 +423,11 @@ export default function Home() {
   const percent = stage?.phase === "publishing"
     ? Math.round((stage.done + stage.percent / 100) * 100 / stage.total)
     : stage?.progress;
-  const hasDraft = Boolean(file && stage?.phase !== "ready");
   const activeArchive = pane === "archive" ? asset : null;
-  const downloadPercent = download ? Math.round(download.done * 100 / download.total) : 0;
+  const downloadPercent = download ? Math.min(99, Math.floor(download.done * 100 / download.total)) : 0;
   const downloadResult = activeArchive && downloadResults[activeArchive.signature];
-  const term = search.trim().toLowerCase();
-  const rows = recent.map((entry) => ({ ...entry,
-    status: download?.signature === entry.signature ? download.status : downloadResults[entry.signature]?.status,
-  }));
-  if (hasDraft) rows.unshift({ status: "drafts", name: file.name, bytes: file.size, pieces: plan?.blocks.length });
-  const visibleRows = rows.filter((entry) => (filter === "all" || entry.status === filter)
-    && (entry.name.toLowerCase().includes(term) || entry.signature?.toLowerCase().includes(term)));
-  if (sort) {
-    visibleRows.sort((left, right) => {
-      if (left[sort.key] == null || right[sort.key] == null) {
-        return Number(left[sort.key] == null) - Number(right[sort.key] == null);
-      }
-      const order = sort.key === "name" ? left.name.localeCompare(right.name) : left[sort.key] - right[sort.key];
-      return sort.descending ? -order : order;
-    });
-  }
-  const counts = { all: rows.length };
-  for (const { status } of rows) {
-    if (status) counts[status] = (counts[status] ?? 0) + 1;
-  }
-  const draftStatus = stage?.phase === "preparing" ? "Preparing" : stage?.phase === "checking" ? "Checking catalog"
-    : stage?.phase === "publishing" ? "Publishing"
-    : stage?.phase === "prepared" ? "Prepared" : "Draft";
   const draftPercent = writing ? Math.min(100, Math.max(0, percent ?? 0)) : plan ? 100 : 0;
   const archiveLink = activeArchive ? shareUrl("id", activeArchive.signature).href : undefined;
-
-  function sortColumn(key) {
-    setSort((current) => ({ key, descending: current?.key === key ? !current.descending : false }));
-  }
 
   function addFile() {
     if (!busy && !active.current && !workspaceWrite.current) picker.current?.click();
@@ -464,7 +437,7 @@ export default function Home() {
     if (busy || active.current || workspaceWrite.current) return;
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
-    navigate(shareUrl());
+    navigate(shareUrl("view", "publish"));
     setPane("draft");
   }
 
@@ -473,8 +446,6 @@ export default function Home() {
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
     setSignature("");
-    setSearch("");
-    setFilter("all");
     setCopied("");
     navigate(shareUrl("view", "add-link"));
     setPane("lookup");
@@ -490,22 +461,19 @@ export default function Home() {
     setPane("workspace");
   }
 
-  function resizeDetails(height) {
-    setDetailHeight(Math.min(Math.max(132, window.innerHeight - 275), Math.max(132, height)));
-  }
-
-  function selectStatus(value) {
-    if (workspaceWrite.current) return;
-    if (value === "drafts" || (pane === "workspace" && !asset)) inspectDraft();
-    else if (pane === "workspace") showArchive(asset);
-    setFilter(value);
+  function openBoard() {
+    if (busy || active.current || workspaceWrite.current) return;
+    pendingLookup.current?.abort();
+    setLookup({ busy: false, error: "" });
+    navigate(shareUrl());
+    setPane("board");
   }
 
   return (
     <div className="client-window">
-      <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} addFile={addFile} copy={copy} goHome={inspectDraft}
+      <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} copy={copy} goHome={openBoard}
+        openPublish={inspectDraft} pane={pane}
         onSaveConnections={saveConnections} onResetConnections={() => installConnections(DEFAULT_CONNECTION_SETTINGS)}
-        filter={pane === "workspace" ? undefined : { value: search, onChange: setSearch }}
         downloadArchive={() => void downloadFromSolana(asset.singleFile ? asset.files[0] : null)}
         stopDownload={download ? () => active.current?.abort() : undefined}
         openInscription={openInscription}
@@ -513,115 +481,17 @@ export default function Home() {
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
-        <aside className="filters" aria-label="Transfer filters">
-          <h2>Status</h2>
-          <div className="filter-list">
-            {Object.entries(statusLabels).map(([value, label]) => (
-              <button type="button" key={value} aria-pressed={pane !== "workspace" && filter === value}
-                disabled={workspaceBusy || (value === "drafts" && busy)} onClick={() => selectStatus(value)}>
-                <span className="status-icon" data-status={value} aria-hidden="true" />
-                <span>{label}</span><span className="filter-count">{counts[value] ?? 0}</span>
-              </button>
-            ))}
-          </div>
-          <div className="rail-workspace">
-            <h2>Categories</h2>
-            <button type="button" aria-pressed={pane === "workspace"} disabled={busy} onClick={openWorkspaces}>
-              <ClientIcon name="list" /><span>Shared workspaces</span>
-            </button>
-          </div>
-        </aside>
-        {pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
+        {pane === "board" ? <ArchiveBoard key={connectionRevision} openArchive={openArchive} openPublish={inspectDraft} recent={recent} />
+          : pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
           archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={walletError}
           routeSeed={workspaceSeed} onWorkspaceOpen={openWorkspaceRoute} onWriteBusy={onWriteBusy}
           connectionRevision={connectionRevision} />
           : <div className="main-pane">
-          <section className="transfer-list" aria-labelledby="transfer-title">
-            <div className="list-bar">
-              <h1 id="transfer-title">Transfers ({visibleRows.length})</h1>
-            </div>
-            <div className="transfer-scroll">
-              <table className="transfer-table">
-                <colgroup><col className="transfer-name" /><col className="transfer-size" />
-                  <col className="transfer-progress" /><col className="transfer-status" /><col className="transfer-downloaded" />
-                  <col className="transfer-pieces" />
-                </colgroup>
-                <thead><tr>
-                  {[
-                    { key: "name", label: "Name" }, { key: "bytes", label: "Size" },
-                    { label: "Progress" }, { label: "Status" }, { label: "Downloaded" }, { key: "pieces", label: "Blocks" },
-                  ].map(({ key, label }) => (
-                    <th key={label} scope="col" aria-sort={key && sort?.key === key
-                      ? sort.descending ? "descending" : "ascending" : undefined}>
-                      {key ? <button type="button" onClick={() => sortColumn(key)}>
-                        {label}{sort?.key === key && <span aria-hidden="true">{sort.descending ? " ▾" : " ▴"}</span>}
-                      </button> : label}
-                    </th>
-                  ))}
-                </tr></thead>
-                <tbody>
-                  {visibleRows.map((entry) => {
-                    const draft = entry.status === "drafts";
-                    const selected = draft ? pane === "draft" : activeArchive?.signature === entry.signature;
-                    const downloading = entry.status === "downloading";
-                    const completed = entry.status === "completed";
-                    const downloadedBytes = downloading ? Math.min(entry.bytes, download.done * BLOCK_SIZE)
-                      : completed ? entry.bytes : 0;
-                    return <tr key={entry.signature ?? "draft"} className={selected ? "selected" : ""}
-                      onClick={() => {
-                        if (busy || selected) return;
-                        if (draft) inspectDraft();
-                        else void openArchive(entry.signature);
-                      }}>
-                      <th scope="row"><button type="button" className="transfer-label" title={entry.name}
-                        aria-current={selected ? "true" : undefined} disabled={busy}>
-                        <ClientIcon name={draft ? "draft" : "archive"} /><span>{entry.name}</span>
-                      </button></th>
-                      <td>{size(entry.bytes)}</td>
-                      <td><Meter value={draft ? draftPercent : downloading ? downloadPercent : completed ? 100 : 0}
-                        label={draft ? "Draft progress" : "Download progress"} /></td>
-                      <td>{draft ? draftStatus : statusLabels[entry.status] ?? "Ready"}</td>
-                      <td>{draft ? "—" : size(downloadedBytes)}</td><td>{entry.pieces ?? "—"}</td>
-                    </tr>;
-                  })}
-                  {!visibleRows.length && (
-                    <tr><td colSpan={6} className="empty-list">
-                      {term ? "No transfers match this filter." : filter === "drafts" ? "No draft selected."
-                        : filter !== "all" ? "No transfers with this status."
-                          : "Add a file to publish or open an existing inscription."}
-                    </td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-          <section className="inspector" aria-label="Transfer details">
-            {activeArchive && <div className="pane-splitter" role="separator" aria-label="Resize transfer details"
-              aria-orientation="horizontal" aria-controls="transfer-details" tabIndex={0}
-              aria-valuemin={132} aria-valuemax={Math.max(205, window.innerHeight - 275)}
-              aria-valuenow={detailHeight ?? Math.min(360, Math.max(244, Math.round(window.innerHeight * 0.35)))}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                splitterDrag.current = { y: event.clientY, height: details.current.clientHeight };
-              }}
-              onPointerMove={(event) => {
-                const drag = splitterDrag.current;
-                if (drag) resizeDetails(drag.height + drag.y - event.clientY);
-              }}
-              onLostPointerCapture={() => { splitterDrag.current = null; }}
-              onKeyDown={(event) => {
-                const height = details.current.clientHeight;
-                const targets = { ArrowUp: height + 24, ArrowDown: height - 24, Home: 132, End: window.innerHeight };
-                if (!Object.hasOwn(targets, event.key)) return;
-                event.preventDefault();
-                resizeDetails(targets[event.key]);
-              }} />}
+          <section className="inspector" aria-label="Archive details">
             {!activeArchive && <div className="pane-tabs">
               <span className="pane-tab">{pane === "lookup" ? "Add Link" : "Publish"}</span>
             </div>}
-            <div className={activeArchive && detailHeight ? "pane-body pane-resized" : "pane-body"}
-              id="transfer-details" ref={details} style={activeArchive && detailHeight ? { height: detailHeight } : undefined}>
+            <div className="pane-body">
               {pane === "draft" && <form onSubmit={prepare} className="draft-form">
                 <div className="draft-head">
                   <h2>Publish a file</h2><span className="muted">{size(MAX_FILE_BYTES)} maximum</span>
@@ -693,14 +563,14 @@ export default function Home() {
                 <h2>Add Link</h2>
                 <label htmlFor="signature">Archive link, magnet, or v1 infohash</label>
                 <div className="open-row">
-                  <input id="signature" ref={lookupField} value={signature} onChange={(event) => {
+                  <input id="signature" ref={lookupField} disabled={lookup.importing} value={signature} onChange={(event) => {
                     pendingLookup.current?.abort();
                     setSignature(event.target.value);
                     setLookup({ busy: false, error: "" });
                   }}
                     placeholder="Enter a signature, link, or infohash" spellCheck={false}
                     autoFocus={new URLSearchParams(window.location.search).get("view") === "add-link"} />
-                  <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy}>
+                  <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy || lookup.importing}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
                 </div>
@@ -711,9 +581,18 @@ export default function Home() {
                     event.target.value = "";
                     if (torrent) void openArchive(torrent);
                   }} />
-                <div className="dialog-actions"><button type="button" disabled={lookup.busy}
+                <div className="dialog-actions"><button type="button" disabled={lookup.busy || lookup.importing}
                   onClick={() => catalogPicker.current?.click()}>Find using .torrent…</button></div>
                 {lookup.notice && <p className="muted" role="status">{lookup.notice}</p>}
+                {lookup.importSource && localTorrentOrigin() && <div className="dialog-actions">
+                  {lookup.importing ? <>
+                    <span role="status">{lookup.progress == null ? "Waiting for torrent peers…" : `Downloading from peers · ${lookup.progress}%`}</span>
+                    <button type="button" onClick={() => {
+                      pendingLookup.current?.abort();
+                      setLookup({ importSource: lookup.importSource, notice: "Stopped waiting. The local peer may continue the download.", error: "" });
+                    }}>Stop waiting</button>
+                  </> : <button type="button" onClick={downloadMagnet}>Import magnet from peers</button>}
+                </div>}
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
               </form>}
               {activeArchive && <div className="archive-details">
@@ -721,6 +600,7 @@ export default function Home() {
                   <ClientIcon name="archive" size={24} />
                   <div><h2>{asset.name}</h2><p>Ready to share</p></div>
                 </div>
+                <MagnetShare key={asset.signature} archive={asset} busy={busy} />
                 {download && <div className="progress-status" role="status">
                   <span>Checking blocks · {download.done}/{download.total}</span>
                   <Meter value={downloadPercent} label="Download verification progress" />
@@ -756,34 +636,37 @@ export default function Home() {
                   <label htmlFor="archive-link">Archive share link</label>
                   <input id="archive-link" value={archiveLink} readOnly onFocus={(event) => event.target.select()} />
                   {WALLET_WRITES_ENABLED && <>
-                    <p className="muted">Older archives can be listed by infohash. A new listing pays IQ and Solana fees.</p>
+                    <p className="muted">Add an older archive to the public board. A new listing pays IQ and Solana fees.</p>
                     <div className="dialog-actions">
                       <button type="button" disabled={busy || connecting || Boolean(listing?.message)}
                         onClick={wallet ? listArchive : connect}>{listing?.busy ? "Checking catalog…"
-                          : wallet ? "List in catalog" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
+                          : wallet ? "List on board" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
                     </div>
                     {listing?.message && <p role="status">{listing.message}</p>}
                     {(listing?.error || (!wallet && walletError)) &&
                       <p className="error" role="alert">{listing?.error || walletError}</p>}
                   </>}
+                  <WebSeedPanel key={`${asset.signature}:${connectionRevision}`} archive={asset} wallet={wallet}
+                    connect={connect} connecting={connecting} walletError={walletError}
+                    busy={busy} onWriteBusy={onWriteBusy} />
                 </div>}
               </div>}
             </div>
             {activeArchive && <div className="pane-tabs pane-tabs-bottom" role="group" aria-label="Details view">
               {archiveTabs.map((label) => (
-                <button key={label} type="button" aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>
+                <button key={label} type="button" disabled={workspaceBusy} aria-pressed={tab === label}
+                  onClick={() => setTab(label)}>{label}</button>
               ))}
             </div>}
           </section>
         </div>}
       </main>
       <footer className="statusbar">
-        <span>{hasDraft ? "1 draft" : "0 drafts"} · {recent.length} {recent.length === 1 ? "archive" : "archives"}</span>
         <span aria-live="polite">{copied === "share" ? "Share link copied"
           : copied === "donation" ? "Donation address copied"
             : copied === "workspace" ? "Workspace link copied"
             : copied === "failure" ? "Clipboard unavailable. Select the text to copy it."
-              : download ? `Solana download · ${downloadPercent}%` : "Built by the IQ Labs community"}</span>
+              : download ? `Solana download · ${downloadPercent}%` : "Built by the IQ Labs community for the IQ Labs community"}</span>
         <span title={wallet?.address}><i className={wallet ? "connected" : ""} aria-hidden="true" />
           {wallet ? `Wallet ${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : "Wallet disconnected"}</span>
       </footer>

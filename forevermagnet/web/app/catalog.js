@@ -1,20 +1,27 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
 import { ARCHIVE_CODE_IN_FINALIZERS, openCodeInReader, readArchiveManifest } from "./chain-archive.js";
-import { GENESIS_HASH, connectArchiveRpc } from "./gateway.js";
+import { GENESIS_HASH, connectArchiveRpc, readGateway, validSignature } from "./gateway.js";
 
 export const CATALOG_REFERENCE_PREFIX = "forever-magnet:archive:v1:";
 const CANDIDATE_LIMIT = 24;
+const BOARD_PAGE_SIZE = 12;
 
 export async function catalogReference(infoHash) {
   if (!/^[a-f0-9]{40}$/.test(infoHash)) throw new Error("Enter a v1 torrent infohash.");
-  const { PublicKey } = await import("@solana/web3.js");
-  return new PublicKey(sha256(new TextEncoder().encode(CATALOG_REFERENCE_PREFIX + infoHash)));
+  return indexReference(CATALOG_REFERENCE_PREFIX + infoHash);
 }
 
+async function indexReference(name) {
+  const { PublicKey } = await import("@solana/web3.js");
+  return new PublicKey(sha256(new TextEncoder().encode(name)));
+}
+
+function boardReference() { return indexReference("forever-magnet:board:v1"); }
+
 export async function catalogSigner(signer, infoHash) {
-  const [reference, { IQ_IDL, PROGRAM_ID }] = await Promise.all([
-    catalogReference(infoHash), import("@iqlabs-official/solana-sdk/contract"),
+  const [reference, board, { IQ_IDL, PROGRAM_ID }] = await Promise.all([
+    catalogReference(infoHash), boardReference(), import("@iqlabs-official/solana-sdk/contract"),
   ]);
   const finalizers = IQ_IDL.instructions.filter(({ name }) => ARCHIVE_CODE_IN_FINALIZERS.has(name))
     .map(({ discriminator }) => Buffer.from(discriminator));
@@ -26,9 +33,13 @@ export async function catalogSigner(signer, infoHash) {
     signTransaction(transaction) {
       const finalize = transaction.instructions.find(({ programId, data }) =>
         programId.equals(PROGRAM_ID) && finalizers.some((tag) => data.subarray(0, tag.length).equals(tag)));
-      if (finalize && !finalize.keys.some(({ pubkey }) => pubkey.equals(reference))) {
+      if (finalize) {
         // The address index includes read-only keys even when no account exists at the reference.
-        finalize.keys.push({ pubkey: reference, isSigner: false, isWritable: false });
+        for (const tag of [reference, board]) {
+          if (!finalize.keys.some(({ pubkey }) => pubkey.equals(tag))) {
+            finalize.keys.push({ pubkey: tag, isSigner: false, isWritable: false });
+          }
+        }
         transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
       }
       return signer.signTransaction(transaction);
@@ -36,8 +47,81 @@ export async function catalogSigner(signer, infoHash) {
   };
 }
 
-export async function findCatalogArchive(infoHash, signal, prepared) {
-  const [reference, connection] = await Promise.all([catalogReference(infoHash), connectArchiveRpc(signal)]);
+async function readCatalogCandidate(reader, signature, signal, indexedAddress) {
+  let id = signature;
+  let bytes = await reader.read(signature, indexedAddress);
+  if (!bytes) return null;
+  if (bytes.subarray(0, CATALOG_REFERENCE_PREFIX.length).toString("utf8") === CATALOG_REFERENCE_PREFIX) {
+    id = bytes.subarray(CATALOG_REFERENCE_PREFIX.length).toString("utf8");
+    if (!reader.isSignature(id)) return null;
+    bytes = await reader.read(id);
+  }
+  return readArchiveManifest(reader, id, bytes, signal);
+}
+
+async function gatewayCandidates(address, limit, signal, before) {
+  const key = address.toBase58();
+  return readGateway(`/table/${key}/index`, 1024 * 1024, signal, (index) => {
+    if (index?.tablePda !== key || !Array.isArray(index.signatures) || index.signatures.length > 10_000
+        || !index.signatures.every(validSignature)) return null;
+    const start = before ? index.signatures.indexOf(before) + 1 : 0;
+    if (before && !start) return null;
+    const entries = [...new Set(index.signatures.slice(start, start + limit))]
+      .map((signature) => ({ signature, err: null }));
+    return { entries, cached: index.cached !== false };
+  });
+}
+
+export async function loadBoardPage(cursor, signal) {
+  const [address, connection] = await Promise.all([boardReference(), connectArchiveRpc(signal)]);
+  if (GENESIS_HASH && await connection.getGenesisHash() !== GENESIS_HASH) {
+    throw new Error("The board RPC returned the wrong Solana network.");
+  }
+  const reader = await openCodeInReader(connection, signal, true);
+  let archival = Boolean(cursor?.archival);
+  let source = archival ? await reader.historyConnection() : connection;
+  if (!source) throw new Error("Configure an archive RPC to load older listings.");
+  const hints = archival ? null : await gatewayCandidates(address, BOARD_PAGE_SIZE, signal, cursor?.signature);
+  let page;
+  if (!cursor && hints?.entries.length && !hints.cached) page = hints.entries;
+  else {
+    try { page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature); }
+    catch (failure) {
+      signal.throwIfAborted();
+      if (!hints?.entries.length) throw failure;
+      page = hints.entries;
+    }
+  }
+  if (!page.length && !archival && (source = await reader.historyConnection())) {
+    archival = true;
+    page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature);
+  }
+  const archives = [];
+  const seen = new Set();
+  let incomplete = false;
+  for (const entry of page) {
+    signal.throwIfAborted();
+    if (entry.err !== null) continue;
+    try {
+      const archive = await readCatalogCandidate(reader, entry.signature, signal, address);
+      if (archive && !seen.has(archive.signature)) {
+        seen.add(archive.signature);
+        archives.push({ signature: archive.signature, infoHash: archive.info_hash, name: archive.name,
+          bytes: archive.bytes, sha256: archive.sha256, at: entry.blockTime ?? null });
+      }
+    } catch {
+      signal.throwIfAborted();
+      incomplete = true;
+    }
+  }
+  const last = page.at(-1);
+  return { archives, incomplete, next: last ? { signature: last.signature, archival } : null };
+}
+
+export async function findCatalogArchive(infoHash, signal, prepared, requireBoard = false) {
+  const [reference, connection, board] = await Promise.all([
+    catalogReference(infoHash), connectArchiveRpc(signal), requireBoard ? boardReference() : null,
+  ]);
   if (GENESIS_HASH && await connection.getGenesisHash() !== GENESIS_HASH) {
     throw new Error("The catalog RPC returned the wrong Solana network.");
   }
@@ -45,28 +129,14 @@ export async function findCatalogArchive(infoHash, signal, prepared) {
   const seen = new Set();
   let incomplete = false;
 
-  async function search(source) {
-    let page;
-    try { page = await reader.signaturePage(source, reference, CANDIDATE_LIMIT); }
-    catch {
-      signal.throwIfAborted();
-      incomplete = true;
-      return null;
-    }
+  async function search(page) {
     if (page.length === CANDIDATE_LIMIT) incomplete = true;
     for (const { signature, err } of page) {
       if (err !== null || seen.has(signature)) continue;
       seen.add(signature);
       try {
-        let id = signature;
-        let bytes = await reader.read(signature);
-        if (bytes.subarray(0, CATALOG_REFERENCE_PREFIX.length).toString("utf8") === CATALOG_REFERENCE_PREFIX) {
-          id = bytes.subarray(CATALOG_REFERENCE_PREFIX.length).toString("utf8");
-          if (!reader.isSignature(id)) continue;
-          bytes = await reader.read(id);
-        }
-        const archive = await readArchiveManifest(reader, id, bytes, signal);
-        if (archive.info_hash === infoHash &&
+        const archive = await readCatalogCandidate(reader, signature, signal, board ?? reference);
+        if (archive?.info_hash === infoHash &&
             (!prepared || (archive.bytes === prepared.bytes && archive.sha256 === prepared.sha256))) {
           return archive;
         }
@@ -78,7 +148,19 @@ export async function findCatalogArchive(infoHash, signal, prepared) {
     return null;
   }
 
-  const live = await search(connection);
+  async function lookup(source) {
+    try { return await search(await reader.signaturePage(source, reference, CANDIDATE_LIMIT)); }
+    catch {
+      signal.throwIfAborted();
+      incomplete = true;
+      return null;
+    }
+  }
+
+  const hints = await gatewayCandidates(reference, CANDIDATE_LIMIT, signal);
+  const cached = hints && await search(hints.entries);
+  if (cached) return { archive: cached, incomplete: false };
+  const live = await lookup(connection);
   if (live) return { archive: live, incomplete: false };
   let historical;
   try { historical = await reader.historyConnection(); }
@@ -86,6 +168,6 @@ export async function findCatalogArchive(infoHash, signal, prepared) {
     signal.throwIfAborted();
     incomplete = true;
   }
-  const archive = historical ? await search(historical) : null;
+  const archive = historical ? await lookup(historical) : null;
   return { archive, incomplete: !archive && incomplete };
 }

@@ -12,14 +12,23 @@ export function safeName(value) {
     .join("").replace(/^[ .]+|[ .]+$/g, "") || "file";
 }
 
-export function directInfoHash(name, bytes, blocks) {
+export function directInfo(name, bytes, blocks) {
   const pieceHashes = Buffer.concat(blocks.map((block) => Buffer.from(block.sha1, "hex")));
-  const info = Buffer.concat([
+  return Buffer.concat([
     Buffer.from(`d6:lengthi${bytes}e4:name${Buffer.byteLength(name)}:${name}12:piece lengthi${BLOCK_SIZE}e6:pieces${pieceHashes.length}:`),
     pieceHashes,
     Buffer.from("e"),
   ]);
-  return bytesToHex(sha1(info));
+}
+
+export function directInfoHash(name, bytes, blocks) {
+  return bytesToHex(sha1(directInfo(name, bytes, blocks)));
+}
+
+export function torrentWithWebSeed(infoBytes, webSeedUrl) {
+  const url = Buffer.from(webSeedUrl);
+  return Buffer.concat([Buffer.from("d4:info"), infoBytes,
+    Buffer.from(`8:url-listl${url.length}:`), url, Buffer.from("ee")]);
 }
 
 // Keep the actual bencoded info dictionary. Re-encoding it would change some infohashes.
@@ -131,7 +140,7 @@ export function torrentLayout(info, payloadBytes) {
     return file;
   });
   if (offset !== payloadBytes) throw new Error("The torrent’s file sizes do not match the payload.");
-  return { files, singleFile, pieceLength, pieceHashes: info.pieces };
+  return { files, singleFile, pieceLength, pieceHashes: info.pieces, rootName };
 }
 
 async function readMetainfoFile(metadata, signal) {
@@ -153,9 +162,7 @@ export async function torrentFileInfoHash(metadata, signal) {
 
 export async function matchTorrent(metadata, file, signal) {
   const { info, infoBytes, infoHash } = await readMetainfoFile(metadata, signal);
-  if (Object.hasOwn(info, "files")) throw new Error("Choose a single-file .torrent.");
-  if (info.length !== file.size) throw new Error("The selected file does not match the torrent’s length.");
-  const { files, pieceLength, pieceHashes } = torrentLayout(info, file.size);
+  const { rootName, pieceLength, pieceHashes } = torrentLayout(info, file.size);
   const count = pieceHashes.length / 20;
   for (let index = 0; index < count; index++) {
     const start = index * pieceLength;
@@ -170,5 +177,5 @@ export async function matchTorrent(metadata, file, signal) {
     }
   }
   signal.throwIfAborted();
-  return { infoBytes, name: files[0].name, torrent: { info_bytes: infoBytes.length, info_hash: infoHash } };
+  return { infoBytes, name: rootName, torrent: { info_bytes: infoBytes.length, info_hash: infoHash } };
 }

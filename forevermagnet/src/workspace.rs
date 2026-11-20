@@ -35,7 +35,7 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
-use crate::{Api, ApiError, Shared, bad, range, unavailable};
+use crate::{Api, ApiError, Shared, archive::TorrentLayout, bad, range, unavailable};
 
 const MAX_METAINFO: usize = 4 * 1024 * 1024;
 const MAX_MAGNET: usize = 32 * 1024;
@@ -164,6 +164,7 @@ impl Workspace {
                 get(compatible),
             )
             .with_state(self.clone())
+            .route("/api/torrents/{id}/snapshot", get(import_snapshot))
             .route(
                 "/api/torrents/{id}/forever",
                 get(crate::publish::forever_status).post(crate::publish::forever_seed),
@@ -173,6 +174,58 @@ impl Workspace {
                 check_local_request,
             ))
     }
+}
+
+async fn import_snapshot(State(state): State<Shared>, Path(id): Path<String>) -> Api<Response> {
+    let workspace = state
+        .workspace
+        .as_ref()
+        .context("Torrent workspace is unavailable")
+        .map_err(unavailable)?;
+    let source = workspace.seed_source(&id)?;
+    let layout = TorrentLayout::parse(&source.metadata.info_bytes)
+        .map_err(|error| bad(error.to_string()))?;
+    if hex::encode(layout.hash) != id.to_ascii_lowercase() {
+        return Err(bad(
+            "The downloaded metadata does not match the requested infohash",
+        ));
+    }
+    if layout.bytes > state.publisher.max_upload as u64 {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The torrent exceeds the configured import limit".into(),
+        ));
+    }
+    let temp = tempfile::NamedTempFile::new().map_err(|error| unavailable(error.into()))?;
+    workspace
+        .snapshot(&source, temp.path())
+        .await
+        .map_err(unavailable)?;
+    let file = tokio::fs::File::open(temp.path())
+        .await
+        .map_err(|error| unavailable(error.into()))?;
+    let info_length = source.metadata.info_bytes.len();
+    let length = layout.bytes + info_length as u64;
+    if file
+        .metadata()
+        .await
+        .map_err(|error| unavailable(error.into()))?
+        .len()
+        != length
+    {
+        return Err(bad("The torrent snapshot has an unexpected length"));
+    }
+    let stream = futures::stream::unfold(
+        (ReaderStream::new(file), temp),
+        |(mut reader, temp)| async { reader.next().await.map(|chunk| (chunk, (reader, temp))) },
+    );
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-fm-info-length", info_length)
+        .body(Body::from_stream(stream))
+        .map_err(|error| unavailable(error.into()))
 }
 
 async fn check_local_request(State(state): State<Workspace>, req: Request, next: Next) -> Response {

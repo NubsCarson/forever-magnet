@@ -297,7 +297,8 @@ async fn main() -> Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(origin)
         .allow_methods([Method::GET, Method::POST, Method::HEAD])
-        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION, header::RANGE]);
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION, header::RANGE])
+        .expose_headers([header::HeaderName::from_static("x-fm-info-length")]);
     let mut router = Router::new()
         .route("/api/config", get(config))
         .merge(publish::routes(max_upload))

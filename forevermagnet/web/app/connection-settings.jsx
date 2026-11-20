@@ -1,24 +1,24 @@
 import React, { useId, useLayoutEffect, useRef, useState } from "react";
-import { connectionSettings } from "./gateway.js";
+import { connectionSettings, gatewayOrigin } from "./gateway.js";
 import "./connection-settings.css";
 
 const fields = [
   { key: "rpc", label: "Solana RPC", placeholder: "https://rpc.example.org", required: true },
   { key: "websocket", label: "WebSocket URL", placeholder: "wss://rpc.example.org" },
   { key: "archive", label: "Archive RPC", placeholder: "https://archive.example.org" },
-  { key: "gateway", label: "IQ Gateway cache", placeholder: "https://gateway.example.org" },
 ];
 
 export default function ConnectionSettings({ busy, onSaveConnections, onResetConnections, onClose }) {
   const id = useId();
-  const dialog = useRef(null);
+  const gatewayField = useRef(null);
   const active = useRef(null);
   const [values, setValues] = useState(() => ({ ...connectionSettings }));
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [fallback, setFallback] = useState("");
 
   useLayoutEffect(() => {
-    if (!dialog.current.open) dialog.current.showModal();
+    gatewayField.current.focus();
     return () => active.current?.abort();
   }, []);
 
@@ -32,7 +32,8 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
       const saved = reset ? await onResetConnections() : await onSaveConnections(values, controller.signal);
       if (controller.signal.aborted) return;
       setValues({ ...connectionSettings });
-      if (!reset && saved) dialog.current.close();
+      setFallback("");
+      if (!reset && saved) onClose();
       else setFeedback({
         text: saved ? "Default connections restored." : "Connections applied for this tab. Browser storage is unavailable.",
       });
@@ -46,15 +47,53 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
     }
   }
 
-  return <dialog className="commandbar-dialog connection-settings" ref={dialog} aria-labelledby={`${id}-title`}
-    onClose={() => { active.current?.abort(); onClose(); }}>
-    <div className="commandbar-dialog-title"><h2 id={`${id}-title`}>Connection settings</h2></div>
-    <form className="commandbar-dialog-body" aria-busy={pending} onSubmit={(event) => {
+  function addFallback() {
+    try {
+      const endpoint = gatewayOrigin(fallback.trim());
+      if (endpoint === values.gateway.replace(/\/+$/, "") || values.fallbacks.includes(endpoint)) {
+        setFeedback({ text: "That gateway is already in the list.", error: true });
+        return;
+      }
+      setValues({ ...values, fallbacks: [...values.fallbacks, endpoint] });
+      setFallback("");
+      setFeedback(null);
+    } catch (error) { setFeedback({ text: error.message, error: true }); }
+  }
+
+  return <section className="connection-settings" aria-labelledby={`${id}-title`}
+    onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+    <h2 id={`${id}-title`}>Connection settings</h2>
+    <form aria-busy={pending} onSubmit={(event) => {
       event.preventDefault();
       void apply(false);
     }}>
       <fieldset className="connection-settings-fields" disabled={busy || pending}>
-        <legend className="visually-hidden">Solana endpoints</legend>
+        <legend>IQ Gateway reads</legend>
+        <div className="connection-settings-field">
+          <label htmlFor={`${id}-gateway`}>Primary gateway</label>
+          <input id={`${id}-gateway`} ref={gatewayField} type="url" value={values.gateway}
+            placeholder="https://gateway.example.org" spellCheck={false} autoComplete="off"
+            onChange={(event) => { setValues({ ...values, gateway: event.target.value }); setFeedback(null); }} />
+        </div>
+        {values.fallbacks.length > 0 && <ol className="connection-fallbacks" aria-label="Fallback gateways">
+          {values.fallbacks.map((endpoint) => <li key={endpoint}><code>{endpoint}</code>
+            <button type="button" aria-label={`Remove fallback ${endpoint}`} onClick={() => {
+              setValues({ ...values, fallbacks: values.fallbacks.filter((value) => value !== endpoint) });
+            }}>Remove</button></li>)}
+        </ol>}
+        <div className="connection-add-fallback">
+          <label htmlFor={`${id}-fallback`}>Fallback gateway</label>
+          <input id={`${id}-fallback`} type="text" value={fallback} placeholder="https://gateway.example.org"
+            spellCheck={false} autoComplete="off" onChange={(event) => setFallback(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addFallback(); } }} />
+          <button type="button" disabled={!fallback.trim()} onClick={addFallback}>Add fallback</button>
+        </div>
+        <p className="connection-settings-note">Gateways are tried in order. Leave both gateway fields empty for RPC-only reads.</p>
+      </fieldset>
+      <details className="connection-rpc">
+        <summary>Advanced Solana RPC</summary>
+        <fieldset className="connection-settings-fields" disabled={busy || pending}>
+          <legend className="visually-hidden">Solana endpoints</legend>
         {fields.map(({ key, label, placeholder, required }) => <div className="connection-settings-field" key={key}>
           <div><label htmlFor={`${id}-${key}`}>{label}</label>{!required && <small aria-hidden="true">Optional</small>}</div>
           <input id={`${id}-${key}`} type="url" value={values[key]} placeholder={placeholder} required={required}
@@ -64,15 +103,16 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
               setFeedback(null);
             }} />
         </div>)}
-      </fieldset>
-      <p className="connection-settings-note">The archive RPC supplies older Solana history. The IQ Gateway can speed up reads.</p>
+        </fieldset>
+        <p className="connection-settings-note">Wallet writes go to the live RPC. The archive RPC supplies older transaction history.</p>
+      </details>
       {pending && <p role="status">Applying connections…</p>}
       {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
       <div className="connection-settings-actions">
         <button type="button" disabled={busy || pending} onClick={() => void apply(true)}>Restore defaults</button>
-        <button type="button" onClick={() => dialog.current.close()}>Close</button>
+        <button type="button" onClick={onClose}>Close</button>
         <button type="submit" disabled={busy || pending}>Save</button>
       </div>
     </form>
-  </dialog>;
+  </section>;
 }

@@ -35,13 +35,13 @@ The two npm projects scope overrides to Anchor's `toml` and web3.js's `jayson`. 
 
 ## Public repository handoff
 
-Proposed repository name is `forever-magnet`. Use this GitHub description.
+The GitHub repository is `forever-magnet` and stays private pending review. Its description is below.
 
 > Publish files to Solana. Share archives and workspaces anyone can download without a wallet.
 
 After Nubs manually tests and approves the release, confirm the commit that should be the public default branch. Review every ref and history that would become public, along with GitHub issues, pull requests, release assets, and Actions logs and artifacts. Keep the upstream attribution and Apache 2.0 [license](LICENSE) in the source release, and include the license and [notice](NOTICE) when distributing release packages. [GitHub visibility changes](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
 
-Once the owner approves the new name, verify the slug is available, rename the repository, and update clones and links to the new address. Change visibility only after the public review and approval. [GitHub repository renaming](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)
+Complete the [scrub in the launch plan](plan/iq-pages-launch.md#scrub-before-opening-the-source), verify the resulting source against the tested private build, and change visibility after the owner's approval.
 
 ## Fees and donations
 

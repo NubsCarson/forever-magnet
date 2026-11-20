@@ -16,6 +16,22 @@ npm run preview
 
 **Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The example builds a viewer. Set the expected genesis hash to enable wallet writes to a known network.
 
+## Forever Magnet links
+
+Set `VITE_FM_SEED_PEER_URL` to the HTTP origin of the standalone Forever Magnet peer. **Copy Forever Magnet** appears below the opened archive's filename and verifies the peer's archive identity before using its tracker. The peer reads and serves the bytes published by the wallet. Copying a magnet creates no additional inscription. For public sharing, the peer's tracker and advertised BitTorrent port must both be reachable by the recipient.
+
+The home page lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
+
+On the local preview at port 19114, the [reference peer](../README.md#reference-rust-gateway) can serve HTTP on port 19271 and BitTorrent on port 19272. When a pasted public v1 magnet has no match, **Import magnet from peers** uses that loopback helper to download it. Choose **Prepare file** and verify the original infohash before publishing with the browser wallet. The helper needs no signing key to import or serve torrents. The app and CLI can still recover archives by RPC.
+
+## BitTorrent web seeds
+
+Open an archive's **Links** tab and choose **Publish web seed**. The local prototype supports public single-file v1 archives up to 512 KiB, the Code-In object read limit. The browser publishes a public raw copy and a small site manifest. Both use ordinary IQ Code-In and have applicable fees. The compressed archive and its existing share link still work.
+
+Set `VITE_FM_WEB_SEED_GATEWAY_URL` in the build or choose an IQ Gateway in **Tools → Settings**. The gateway must serve the same Solana ledger as the app. Before offering **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. Share the .torrent so the client can start with the metadata in hand. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
+
+The first read can be slow while a stock gateway reconstructs the raw object from transaction history. The 64 KiB Surfpool fixture took about 53 seconds on a cold stock gateway. The browser allows up to 75 seconds for the full read. If the gateway times out or is temporarily unavailable, use **Verify web seed** in the same browser tab. Confirmed receipts are kept in session storage so rechecking does not publish another copy.
+
 ## Pages packaging
 
 - **GitHub Pages:** Use the contents of `dist/` as the static artifact. A project site can serve it under `/<repository>/` because scripts, styles, the worker, and share links resolve beneath the app URL. Use `npm run build` on the builder so the codec gets compiled. GitHub Pages from a private repository requires an eligible plan, and the site can be public even when the source repository is private. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
@@ -50,6 +66,8 @@ Serve the static export from any HTTPS origin with these build settings.
 ### Visitor connection settings
 
 **Tools → Settings** lets visitors supply a live Solana RPC, its optional WebSocket URL, an archive RPC, and an optional IQ Gateway. Overrides are saved in the visitor's browser for this app path and network. **Restore defaults** clears the override. The app checks that the live and archive RPCs share the site's configured network before saving them. Wallet actions still require the site's pinned genesis hash.
+
+Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to the stock public IQ Gateway. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification and fresh workspace history. Visitors can clear the gateway list to read through RPC alone.
 
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. Workspace history uses the live and archive RPC signature indexes. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 

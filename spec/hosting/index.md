@@ -12,7 +12,25 @@ The Help menu links to the repository's agent guide at `skill.md` relative to th
 
 ### Connection overrides keep the site's network
 
-The settings dialog stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. If supplied, an archive RPC must report the live RPC's genesis hash and an IQ Gateway must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.
+The settings panel stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. A configured archive RPC must report the live RPC's genesis hash. When gateways are configured, at least one must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.
+
+### Gateways can accelerate reads without authorizing writes
+
+The settings panel shows the primary gateway, an ordered list of alternatives, and advanced live and archive RPC settings. The browser tries the configured gateways for archive blocks and for catalog address-index hints. It verifies returned blocks against the signed archive and checks catalog candidates through Solana. RPC provides fresh board and workspace history when gateway data is unavailable or stale. Wallet writes use the visitor's wallet and the pinned live RPC. The model observes successful gateway responses and the existing signature and digest checks.
+
+```quint
+type GatewayRead = { gatewayAvailable: bool, contentVerified: bool }
+pure val availableGatewayRead: GatewayRead = { gatewayAvailable: true, contentVerified: true }
+pure val readValues = Set(
+  availableGatewayRead,
+  { ...availableGatewayRead, gatewayAvailable: false },
+  { ...availableGatewayRead, contentVerified: false }
+)
+pure def servesVerifiedGatewayContent(read: GatewayRead): bool =
+  read.gatewayAvailable and read.contentVerified
+pure def lawGatewayContentRequiresVerification(read: GatewayRead): bool =
+  not(read.contentVerified) implies not(servesVerifiedGatewayContent(read))
+```
 
 ```quint
 type ConnectionOverride = { liveVerified: bool, onPinnedNetwork: bool, archiveVerified: bool, gatewayReachable: bool }

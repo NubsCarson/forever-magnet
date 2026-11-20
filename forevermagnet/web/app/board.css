@@ -1,0 +1,90 @@
+:root {
+  --chrome: #f3eddf;
+  --panel: #f7efe0;
+  --surface: #fffaf0;
+  --line: #bcaa92;
+  --subtle: #e2d4bf;
+  --ink: #33271e;
+  --muted: #664d3b;
+  --selection: #f0dfc0;
+  --accent: #762f28;
+  --bevel: linear-gradient(#fff7e7, #eaddc5);
+  font: 14px Arial, Helvetica, sans-serif;
+}
+
+.client-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 12px max(16px, calc((100% - 1100px) / 2));
+  background: #e7d7bb;
+  border-bottom: 2px solid #8a4b39;
+}
+
+.client-header .commandbar-title { padding: 0; background: none; border: 0; }
+.client-header .commandbar-brand { color: #57291f; font: bold 25px Georgia, serif; white-space: nowrap; }
+.site-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.site-navigation button, .board-table button, .board-recent button {
+  color: var(--accent);
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.site-navigation button[aria-current="page"], .site-navigation button:hover,
+.board-table button:hover, .board-recent button:hover {
+  border-color: #b68e70;
+  background: var(--selection);
+}
+.client-header .commandbar-menus { margin-left: auto; padding: 0; background: none; border: 0; overflow: visible; }
+.client-header .commandbar-tools { padding: 0; gap: 5px; background: none; border: 0; }
+.client-header .commandbar-tools button { min-height: 26px; height: auto; padding: 3px 6px; }
+.client-header .commandbar-tools svg { width: 17px; height: 17px; }
+
+.client-workspace {
+  display: block;
+  width: min(100%, 1100px);
+  margin-inline: auto;
+  padding: 26px 16px 36px;
+  background: none;
+}
+.main-pane { display: block; }
+.main-pane .pane-body { height: auto; min-height: 0; padding: 16px; background: var(--surface); }
+.archive-details .archive-heading h2, .draft-head h2, .lookup-form h2 { font: bold 21px Georgia, serif; }
+.archive-details .archive-heading { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--subtle); }
+.archive-details section[aria-label="Forever Magnet link"] { max-width: 620px; margin: 10px 0; }
+.archive-details section[aria-label="Forever Magnet link"] input { width: 100%; }
+
+.archive-board { display: grid; gap: 14px; }
+.board-intro { padding: 32px 16px 34px; text-align: center; }
+.board-intro h1 { font: bold clamp(30px, 5.5vw, 51px) Georgia, serif; letter-spacing: -.025em; color: #612f24; }
+.board-intro p { margin-top: 8px; color: var(--muted); }
+.board-search { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin: 20px auto 0; max-width: 700px; }
+.board-search input { flex: 1 1 280px; padding: 8px; background: var(--surface); border-color: var(--line); }
+.board-search button, .archive-board > button { border: 1px solid var(--line); background: var(--bevel); padding: 6px 10px; }
+.board-search .default-button { border-color: #a66a52; background: var(--selection); }
+.board-heading { border: 1px solid var(--line); padding: 8px 10px; background: var(--bevel); }
+.board-heading h2 { font: bold 16px Georgia, serif; }
+.board-table-wrap { overflow: auto; border: 1px solid var(--line); margin-top: -14px; }
+.board-table { width: 100%; border-collapse: collapse; text-align: left; background: var(--surface); }
+.board-table th, .board-table td { padding: 8px 10px; border-bottom: 1px solid var(--subtle); }
+.board-table thead { background: #eee1ca; }
+.board-table tbody tr:nth-child(even) { background: #f6eddb; }
+.board-table tbody th { width: 60%; }
+.board-table tbody th a { overflow-wrap: anywhere; }
+.board-table tbody th small { display: block; margin-top: 3px; color: var(--muted); font: 11px var(--mono); }
+.board-table tbody td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.archive-board > button { justify-self: start; }
+.board-recent { color: var(--muted); }
+.board-recent ul { padding-left: 18px; }
+.statusbar { grid-template-columns: 1fr auto; background: #e7d7bb; }
+
+@media (max-width: 680px) {
+  .client-header { padding: 9px 12px; gap: 6px 9px; }
+  .site-navigation { order: 2; flex: 1 0 100%; border-top: 1px solid var(--line); padding-top: 4px; }
+  .client-workspace { padding: 16px 8px 30px; }
+  .board-intro { padding: 20px 8px 24px; }
+  .board-table th, .board-table td { padding: 6px; }
+  .board-table :is(th, td):nth-child(3) { display: none; }
+  .statusbar span:nth-child(2) { grid-row: 1; grid-column: auto; }
+}

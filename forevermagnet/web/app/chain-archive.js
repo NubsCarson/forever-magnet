@@ -2,10 +2,10 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { connectionSettings, connectArchiveRpc, connectHistoryRpc, validSignature } from "./gateway.js";
+import { connectArchiveRpc, connectHistoryRpc, readGateway, validSignature } from "./gateway.js";
 import { BLOCK_SIZE, directInfoHash, readMetainfo, safeName, torrentLayout } from "./metainfo.js";
 
-const OBJECT_LIMIT = 512 * 1024;
+export const OBJECT_LIMIT = 512 * 1024;
 const ENCODED_LIMIT = Math.ceil(OBJECT_LIMIT / 3) * 4;
 const GATEWAY_RESPONSE_LIMIT = ENCODED_LIMIT + 16 * 1024;
 const MAX_INFO = 4 * 1024 * 1024;
@@ -252,9 +252,16 @@ export async function openCodeInReader(connection, signal, useHistory = false) {
 
   return {
     isSignature, historyConnection, signaturePage, readWorkspaceRows,
-    async read(signature) {
+    async read(signature, indexedAddress) {
       requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
-      const finalize = instructions(await transaction(signature), (name) => ARCHIVE_CODE_IN_FINALIZERS.has(name))[0];
+      const tx = await transaction(signature);
+      if (indexedAddress) {
+        const keys = tx.transaction.message.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses ?? undefined });
+        if (!Array.from({ length: keys.length }, (_, index) => keys.get(index)).some((key) => key?.equals(indexedAddress))) {
+          return null;
+        }
+      }
+      const finalize = instructions(tx, (name) => ARCHIVE_CODE_IN_FINALIZERS.has(name))[0];
       requireValid(finalize?.writer, "The transaction is missing a signed IQ Code-In inscription.");
       const reference = describe(finalize);
       requireValid(!reference.error, reference.error);
@@ -324,33 +331,6 @@ function openDecoder(signal) {
   };
 }
 
-async function readGatewayBlock(base, signature, signal) {
-  const response = await fetch(`${base}/data/${signature}`, {
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(4_000)]),
-  });
-  if (!response.body) return null;
-  const stream = response.body.getReader();
-  try {
-    if (!response.ok || Number(response.headers.get("content-length")) > GATEWAY_RESPONSE_LIMIT) return null;
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let length = 0;
-    let json = "";
-    while (true) {
-      const { done, value } = await stream.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > GATEWAY_RESPONSE_LIMIT) return null;
-      json += decoder.decode(value, { stream: true });
-    }
-    const object = JSON.parse(json + decoder.decode());
-    return object?.signature === signature ? decodeObject(object.data) : null;
-  } finally {
-    void stream.cancel().catch(() => {});
-  }
-}
-
 async function readBlock(reader, decoder, archive, index, signal) {
   const { signature, codec, sha1: expectedSha1, sha256: expectedSha256 } = archive.blocks[index];
   const expected = Math.min(BLOCK_SIZE, archive.archiveBytes - index * BLOCK_SIZE);
@@ -362,16 +342,9 @@ async function readBlock(reader, decoder, archive, index, signal) {
     return bytes;
   }
 
-  const gateway = connectionSettings.gateway;
-  if (gateway) {
-    try {
-      const cached = await readGatewayBlock(gateway, signature, signal);
-      if (cached) return await verify(cached);
-    } catch {
-      signal.throwIfAborted();
-    }
-  }
-  return verify(await reader.read(signature));
+  const cached = await readGateway(`/data/${signature}`, GATEWAY_RESPONSE_LIMIT, signal,
+    (object) => object?.signature === signature ? verify(decodeObject(object.data)) : null);
+  return cached ?? verify(await reader.read(signature));
 }
 
 export async function loadChainArchive(signature, signal) {
@@ -403,7 +376,8 @@ export async function readArchiveManifest(reader, signature, bytes, signal) {
       "The original torrent infohash failed verification.");
     const { info: torrentInfo } = readMetainfo(Buffer.concat([Buffer.from("d4:info"), info, Buffer.from("e")]));
     const layout = torrentLayout(torrentInfo, archive.bytes);
-    return { ...archive, ...layout, signature, pieces: archive.blocks.length, info_hash: infoHash };
+    return { ...archive, ...layout, signature, pieces: archive.blocks.length, info_hash: infoHash,
+      infoBytes: Buffer.from(info) };
   } finally {
     decoder.close();
   }

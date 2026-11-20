@@ -6,7 +6,7 @@ import "./client-commandbar.css";
 const donationAddress = (import.meta.env.VITE_FM_DONATION_ADDRESS || "").trim();
 
 export default function SiteHeader({
-  archive, archiveLink, busy, addFile, goHome, openInscription, openWorkspaces, downloadArchive, stopDownload, copy, filter,
+  archive, archiveLink, busy, goHome, openPublish, pane, openInscription, openWorkspaces, downloadArchive, stopDownload, copy,
   onSaveConnections, onResetConnections,
 }) {
   const about = useRef(null);
@@ -21,15 +21,7 @@ export default function SiteHeader({
   const [donationStatus, setDonationStatus] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const groups = [
-    { label: "File", commands: [
-      { label: "Add File", icon: "add", run: addFile, disabled: busy },
-      { label: "Add Link", icon: "addLink", run: openInscription, disabled: busy },
-      { label: "Download", icon: "save", run: downloadArchive, disabled: !archive || busy },
-      { label: "Stop", icon: "stop", run: stopDownload, disabled: !stopDownload },
-      { label: "Copy Link", icon: "link", run: () => copy(archiveLink, "share"), disabled: !archiveLink },
-    ] },
-    { label: "View", commands: [{ label: "Workspaces", icon: "list", run: openWorkspaces, disabled: busy }] },
-    { label: "Tools", commands: [{ label: "Settings", icon: "settings", run: () => setSettingsOpen(true), disabled: busy }] },
+    { label: "Tools", commands: [{ label: "Settings", icon: "settings", run: () => setSettingsOpen((open) => !open), disabled: busy }] },
     { label: "Help", commands: [
       { label: "Agent guide", icon: "link",
         run: () => window.open(new URL("./skill.md", document.baseURI), "_blank", "noopener,noreferrer") },
@@ -91,9 +83,15 @@ export default function SiteHeader({
           event.preventDefault();
           goHome();
         }}>
-          <img src="./forever-magnet.svg" width="19" height="19" alt="" />Forever Magnet
+          <img src="./forever-magnet.svg" width="30" height="30" alt="" />Forever Magnet
         </a>
       </div>
+      <nav className="site-navigation" aria-label="Forever Magnet">
+        <button type="button" aria-current={pane === "board" ? "page" : undefined} disabled={busy} onClick={goHome}>Browse</button>
+        <button type="button" aria-current={pane === "draft" ? "page" : undefined} disabled={busy} onClick={openPublish}>Publish</button>
+        <button type="button" aria-current={pane === "lookup" ? "page" : undefined} disabled={busy} onClick={openInscription}>Import magnet</button>
+        <button type="button" aria-current={pane === "workspace" ? "page" : undefined} disabled={busy} onClick={openWorkspaces}>Workspaces</button>
+      </nav>
       <nav className="commandbar-menus" aria-label="Application menus" ref={menuBar}>
         {groups.map(({ label, commands }) => {
           const expanded = openMenu?.label === label;
@@ -144,15 +142,17 @@ export default function SiteHeader({
         })}
       </nav>
       <div className="commandbar-tools" role="group" aria-label="Archive controls">
-        {groups.flatMap(({ commands }) => commands).map(({ label, icon, disabled, run }) => (
+        {archive && <>
+          <button type="button" disabled={busy} onClick={downloadArchive}>Download</button>
+          {stopDownload && <button type="button" onClick={stopDownload}>Stop</button>}
+          <button type="button" disabled={!archiveLink} onClick={() => copy(archiveLink, "share")}>Copy Link</button>
+        </>}
+        {groups.flatMap(({ commands }) => commands).filter(({ label }) => label !== "Agent guide").map(({ label, icon, disabled, run }) => (
           <button type="button" key={label} aria-label={label} title={label} data-command={icon}
             disabled={disabled} onClick={run}>
             <ClientIcon name={icon} size={22} />
-            {icon === "save" && <span>Download</span>}
           </button>
         ))}
-        {filter && <input className="commandbar-filter" type="search" aria-label="Filter transfers"
-          placeholder="Filter by name…" value={filter.value} onChange={(event) => filter.onChange(event.target.value)} />}
       </div>
       {settingsOpen && <ConnectionSettings busy={busy} onSaveConnections={onSaveConnections}
         onResetConnections={onResetConnections} onClose={() => setSettingsOpen(false)} />}
@@ -162,7 +162,11 @@ export default function SiteHeader({
           <div className="commandbar-dialog-brand"><img src="./forever-magnet.svg" width="44" height="44" alt="" />
             <div><strong>Forever Magnet</strong><span>Archives on Solana</span></div>
           </div>
-          <p>Built in the IQ Labs community for people who keep torrents alive.</p>
+          <p>Built by the IQ Labs community for the IQ Labs community</p>
+          <p><span lang="ko">이끌림</span> (ikkeullim) · the feeling of being drawn to something.</p>
+          <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.
+            A standalone Forever Magnet peer can serve the same archives to BitTorrent clients.</p>
+          <p><a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a></p>
           <p><a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noreferrer">Apache License 2.0</a></p>
           {donationAddress && <section className="commandbar-donation">
             <h3>Support development</h3>

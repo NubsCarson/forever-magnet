@@ -1,4 +1,14 @@
-.commandbar-dialog.connection-settings { width: min(510px, calc(100% - 24px)); }
+.connection-settings {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+.connection-settings form { display: grid; gap: 10px; margin-top: 8px; }
+.connection-settings legend { margin-bottom: 5px; font-weight: bold; }
 
 .connection-settings-fields {
   display: grid;
@@ -13,6 +23,15 @@
 .connection-settings-fields small { color: var(--muted); margin-inline-start: 8px; }
 .connection-settings-fields input { width: 100%; padding: 4px 6px; font-family: var(--mono); }
 .connection-settings-note { color: var(--muted); }
+.connection-fallbacks { display: grid; gap: 4px; margin: 0; padding-inline-start: 25px; }
+.connection-fallbacks li { padding-inline-start: 3px; }
+.connection-fallbacks code { overflow-wrap: anywhere; margin-inline-end: 8px; }
+.connection-add-fallback { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.connection-add-fallback label { grid-column: 1 / -1; }
+.connection-rpc { border-top: 1px solid var(--subtle); padding-top: 8px; }
+.connection-rpc summary { color: var(--accent); cursor: pointer; }
+.connection-rpc fieldset { margin: 8px 0; }
+.connection-settings button { border: 1px solid var(--line); background: var(--bevel); padding: 4px 8px; }
 .connection-settings [role="alert"] { color: #a1362f; overflow-wrap: anywhere; }
 
 .connection-settings-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }

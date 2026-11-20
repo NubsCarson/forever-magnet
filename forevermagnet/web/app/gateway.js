@@ -3,11 +3,13 @@ import { Buffer } from "buffer";
 
 export const appEnvironment = import.meta.env ?? globalThis.process?.env ?? {};
 export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
+const mainnet = GENESIS_HASH === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 export const DEFAULT_CONNECTION_SETTINGS = Object.freeze({
   rpc: (appEnvironment.VITE_FM_RPC_URL || "").trim(),
   websocket: (appEnvironment.VITE_FM_RPC_WS_URL || "").trim(),
   archive: (appEnvironment.VITE_FM_HISTORY_RPC_URL || "").trim(),
-  gateway: "",
+  gateway: (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? "https://gateway.iqlabs.dev" : "")).trim().replace(/\/+$/, ""),
+  fallbacks: Object.freeze([]),
 });
 const basePath = typeof document === "undefined" ? "" : new URL(".", document.baseURI).pathname;
 const SETTINGS_KEY = `forever-seed:connections:v1:${GENESIS_HASH || "read-only"}:${basePath}`;
@@ -39,14 +41,72 @@ function normalizeConnectionSettings(settings) {
   const websocket = value("websocket");
   const archive = value("archive");
   const gateway = value("gateway");
-  const gatewayUrl = gateway ? new URL(checkedEndpoint(gateway, "IQ Gateway")) : null;
-  if (gatewayUrl?.search) throw new Error("Enter an IQ Gateway base URL without a query string.");
+  const primary = gateway ? gatewayOrigin(gateway) : "";
+  const savedFallbacks = Array.isArray(settings?.fallbacks) ? settings.fallbacks : [];
+  const fallbacks = savedFallbacks.map(gatewayOrigin).filter((url) => url !== primary);
   return Object.freeze({
     rpc: checkedEndpoint(rpc),
     websocket: websocket ? checkedEndpoint(websocket, "Solana WebSocket", true) : "",
     archive: archive ? checkedEndpoint(archive, "Archive RPC") : "",
-    gateway: gatewayUrl ? gatewayUrl.href.replace(/\/+$/, "") : "",
+    gateway: primary,
+    fallbacks: Object.freeze([...new Set(fallbacks)]),
   });
+}
+
+export function gatewayOrigin(value) {
+  const gateway = new URL(checkedEndpoint(value, "IQ Gateway"));
+  if (gateway.search) throw new Error("Enter a gateway URL without a query string.");
+  return gateway.href.replace(/\/+$/, "");
+}
+
+export function webSeedGateway(value = connectionSettings.gateway || appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL) {
+  if (!value?.trim()) throw new Error("Set an IQ Gateway in Tools → Settings to use a web seed.");
+  return gatewayOrigin(value.trim());
+}
+
+export async function readGateway(path, byteLimit, signal, accept) {
+  for (const gateway of [connectionSettings.gateway, ...connectionSettings.fallbacks].filter(Boolean)) {
+    signal.throwIfAborted();
+    try {
+      const response = await fetch(gateway + path, {
+        credentials: "omit", redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4_000)]),
+      });
+      if (!response.body) continue;
+      const reader = response.body.getReader();
+      try {
+        if (!response.ok || Number(response.headers.get("content-length")) > byteLimit) continue;
+        const decoder = new TextDecoder("utf-8", { fatal: true });
+        let length = 0;
+        let json = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          length += value.byteLength;
+          if (length > byteLimit) break;
+          json += decoder.decode(value, { stream: true });
+        }
+        if (length <= byteLimit) {
+          const result = await accept(JSON.parse(json + decoder.decode()));
+          if (result != null) return result;
+        }
+      } finally { void reader.cancel().catch(() => {}); }
+    } catch { signal.throwIfAborted(); }
+  }
+  return null;
+}
+
+export function seedPeerOrigin() {
+  const value = appEnvironment.VITE_FM_SEED_PEER_URL?.trim();
+  if (!value) return "";
+  const peer = new URL(checkedEndpoint(value, "BitTorrent peer"));
+  if (peer.pathname !== "/" || peer.search) throw new Error("Configure a BitTorrent peer origin without a path or query.");
+  return peer.origin;
+}
+
+export function localTorrentOrigin() {
+  const peer = seedPeerOrigin();
+  return peer && isLoopback(new URL(peer).hostname) && isLoopback(window.location.hostname) ? peer : "";
 }
 
 function loadConnectionSettings() {
@@ -80,15 +140,19 @@ export async function validateConnectionSettings(settings, signal) {
     }
     if (archiveGenesis !== genesis) throw new Error("The archive RPC is on a different Solana network.");
   }
-  if (candidate.gateway) {
+  const gateways = [candidate.gateway, ...candidate.fallbacks].filter(Boolean);
+  if (gateways.length) {
     try {
-      const health = await fetch(`${candidate.gateway}/health`, {
-        credentials: "omit", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-      });
-      if (!health.ok) throw new Error(`HTTP ${health.status}`);
+      await Promise.any(gateways.map(async (gateway) => {
+        const health = await fetch(`${gateway}/health`, {
+          credentials: "omit", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        });
+        await health.body?.cancel().catch(() => {});
+        if (!health.ok) throw new Error(`HTTP ${health.status}`);
+      }));
     } catch (cause) {
       signal.throwIfAborted();
-      throw new Error("Could not reach the IQ Gateway health endpoint. Check the URL and browser access.", { cause });
+      throw new Error("Could not reach any configured IQ Gateway health endpoint.", { cause });
     }
   }
   signal.throwIfAborted();

@@ -10,6 +10,17 @@ The optional .torrent attachment preserves the infohash of a matching public sin
 
 The Rust gateway and codec remain in this directory. To run the reference gateway against Surfpool on port 19109, use Rust 1.89 or later with `cargo run --locked` and set `FM_SOLANA_RPC=http://127.0.0.1:19109`. The reference gateway can also download from a swarm and publish its workspace transfers using its own HTTP API. Those flows use the optional `FM_IQ_KEYPAIR` and `FM_SERVICE_FEE_RECIPIENT` settings below. The static browser app uses the wallet flow.
 
+For the gateway-backed browser demo, run the standalone peer on loopback with the existing Surfpool ledger.
+
+```sh
+FM_SOLANA_RPC=http://127.0.0.1:19109 FM_HTTP_BIND=127.0.0.1:19271 \
+FM_BT_BIND=127.0.0.1:19272 FM_BT_PUBLIC=127.0.0.1:19272 \
+FM_PUBLIC_URL=http://127.0.0.1:19271 FM_UI_ORIGIN=http://127.0.0.1:19114 \
+FM_TORRENT_PORT=19273 FM_TORRENT_DHT=0 cargo run --locked
+```
+
+Build the browser app with `VITE_FM_SEED_PEER_URL=http://127.0.0.1:19271`. The helper imports public v1 magnets and serves verified archives over BitTorrent. The browser wallet publishes the IQ archive. The helper can run without `FM_IQ_KEYPAIR` for both operations.
+
 ## Storage and seeding
 
 The publisher inscribes lossless storage blocks. A final IQ inscription records the ordered block signatures, codecs, SHA-1 and SHA-256 digests, filename, byte length, MIME type, and full file digest. BitTorrent piece hashes are calculated from the original bytes. The Rust IQ client signs both legacy and v1 transactions and selects v1 when the RPC reports its feature active.
