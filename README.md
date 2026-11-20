@@ -18,7 +18,7 @@ The Surfpool demo also includes an experimental BitTorrent probe and escrow prog
 
 ## Host public torrents
 
-The [mainnet deployment](forevermagnet/README.md#public-mainnet-deployment) serves the website, HTTPS tracker and archived downloads from the same hostname, and exposes the BitTorrent peer on TCP port 6889. Anyone can paste a generated magnet into a compatible torrent client.
+The [standalone deployment configuration](forevermagnet/README.md#public-mainnet-deployment) serves the website, HTTPS tracker and archive downloads from one hostname, with the BitTorrent peer on TCP port 6889. The IQ Git Pages setup can serve the website and web-seeded `.torrent` links using stock IQ Gateway.
 
 ## Project and contributions
 
