@@ -1,6 +1,6 @@
 # Static hosting and Solana RPC
 
-The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. Any static HTTP host can serve the export. The browser talks to Solana RPC for archive reads, workspace listings, and wallet writes. IQ Gateway can also serve the static files from a site manifest at `/site/<signature>/`. Keep the trailing slash when serving from a directory.
+The browser app builds into `dist/` with relative JavaScript, stylesheet and worker URLs. Any static HTTP host can serve the export. The browser talks to Solana RPC for archive reads and wallet writes. IQ Gateway can also serve the static files from a site manifest at `/site/<signature>/`. Keep the trailing slash when serving from a directory.
 
 The static export includes `skill.md` from the [agent guide](../../.agents/skills/forever-magnet/SKILL.md). **Help → Agent guide** opens the Markdown beneath the site path. Run the commands in the repository checkout.
 
@@ -15,6 +15,14 @@ npm run preview
 ```
 
 **Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The example builds a viewer. Set the expected genesis hash to enable wallet writes to a known network.
+
+Use **Connect Wallet** in the header to connect a compatible browser wallet. It shows the selected address and a **Disconnect** action. By default the wallet signs the IQ Code-In browser uploads directly.
+
+### Browser upload fees
+
+Set `VITE_FM_SERVICE_FEE_RECIPIENT` to a funded Solana wallet on the build's pinned network to enable a Forever Magnet fee of 0.005 SOL per MiB of original file data, rounded up to a lamport. The browser shows the fee, maximum burner funding, and any first-time IQ account rent before authorizing a deposit. A resumed funding session keeps its saved quote. IQ account rent stays in the IQ accounts. The browser returns the burner's spendable remainder to the same funding wallet, less the return transaction fee. **Return unused funds** is available on the Publish page for an interrupted upload.
+
+The wallet signs a message to unlock its reusable, site- and network-specific burner and a transaction to fund it. For hosted paid uploads, set `VITE_FM_UPLOAD_FEE_ORIGIN` to the app's dedicated HTTPS origin, using scheme and hostname with no trailing slash. Use an origin controlled by the app, since scripts on a shared gateway origin can access the same browser storage. Loopback development works without this setting. Keep using the same origin and browser profile to resume an interrupted upload. A paid upload collects the service fee atomically with its final Code-In manifest. The fee applies to this browser publish flow. An existing archive can be reused without creating an on-chain write.
 
 ## Forever Magnet links
 
@@ -41,14 +49,14 @@ The first read can be slow while a stock gateway reconstructs the raw object fro
 
 Use the SNS name as the entry point to a reviewed release. The local Surfpool manifest rehearses the same static site format. Launch requires a Mainnet manifest and the domain owner's approval to change the SNS record.
 
-1. Prepare the Mainnet browser build for the actual HTTPS origin. For the IQ Gateway site, use `FM_REHEARSAL_ORIGIN=https://gateway.iqlabs.dev` for the RPC CORS checks. Stage the build locally and finish the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives-and-workspaces) once approved.
+1. Prepare the Mainnet browser build for the actual HTTPS origin. For the IQ Gateway site, use `FM_REHEARSAL_ORIGIN=https://gateway.iqlabs.dev` for the RPC CORS checks. Stage the build locally and finish the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
 2. After the release is authorized, publish the reviewed static build as a Mainnet IQ site. Check the exact entry and assets on the gateway. Use the confirmed Mainnet site manifest signature in the SNS **URL** record on `forevermagnet.sol`.
 
    ```text
    https://gateway.iqlabs.dev/site/<MAINNET_SITE_MANIFEST_SIGNATURE>/index.html
    ```
 
-3. Open `forevermagnet.sol` in an SNS-enabled browser and check the DNS-compatible [IQ Gateway resolver](https://gateway.iqlabs.dev/sns/forevermagnet.sol/record). Confirm that both reach the reviewed entry. Copy a workspace link from the app, reopen it with no wallet, and download and verify the original bytes. The app creates links on the HTTPS URL that serves it. [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
+3. Open `forevermagnet.sol` in an SNS-enabled browser and check the DNS-compatible IQ Gateway resolver. Confirm that both reach the reviewed entry. Copy an archive link from the app, open it in a wallet-free browser, and verify the downloaded bytes. The app creates links on the HTTPS URL that serves it. [IQ Gateway resolver](https://gateway.iqlabs.dev/sns/forevermagnet.sol/record) · [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
 
 `forevermagnet.sol.site` is an optional follow-up for a branded HTTPS origin. IQ Gateway documents a CNAME to `sns.iqlabs.dev`. Its public API also describes a TLS gate that requires an SNS host-routing pointer. Confirm the appropriate pointer and TLS setup with the gateway operator before changing those records. If enabled, repeat the RPC CORS, asset, and share-link checks on that HTTPS origin. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
@@ -67,11 +75,11 @@ Serve the static export from any HTTPS origin with these build settings.
 
 **Settings** lets visitors supply a live Solana RPC, its optional WebSocket URL, an archive RPC, and an optional IQ Gateway. Overrides are saved in the visitor's browser for this app path and network. **Restore defaults** clears the override. The app checks that the live and archive RPCs share the site's configured network before saving them. Wallet actions still require the site's pinned genesis hash.
 
-Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to the stock public IQ Gateway. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification and fresh workspace history. Visitors can clear the gateway list to read through RPC alone.
+Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to the stock public IQ Gateway. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification. Visitors can clear the gateway list to read through RPC alone.
 
-The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. Workspace history uses the live and archive RPC signature indexes. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
+The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
-For the local Surfpool demo, use `http://127.0.0.1:19112` in the **Primary gateway** field in Settings. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for workspace history, archive manifests, and wallet operations.
+For the local Surfpool demo, use `http://127.0.0.1:19112` in the **Primary gateway** field in Settings. The same loopback gateway can host the site. The browser uses the Surfpool RPC on port `19109` for archive manifests and wallet operations.
 
 ### Archive catalog
 
@@ -83,7 +91,7 @@ Use **Import magnet** with a magnet, infohash, or local .torrent. Older archives
 
 For a mainnet Pages build, PublicNode can serve live account state and recent transactions. Set `VITE_FM_RPC_URL=https://solana-rpc.publicnode.com`, `VITE_FM_RPC_WS_URL=wss://solana-rpc.publicnode.com` for wallet confirmations, and `VITE_FM_GENESIS_HASH=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`. Point `VITE_FM_HISTORY_RPC_URL` at a browser-accessible Old Faithful RPC serving the same genesis hash. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
 
-Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Workspaces and session-based Code-In objects also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. For workspaces, the app requires overlap with the live page or enough archival coverage to reach the table's latest update if the live page is empty. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
+Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Session-based Code-In objects and existing workspace links also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. For a workspace link, the app requires overlap with the live page or enough archival coverage to reach the table's latest update if the live page is empty. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
 
 Check CORS from the app origin. The native Old Faithful server tested here did not answer browser preflights. A self-hosted site can route the RPC on its own origin. GitHub Pages serves static files, so that Pages build needs a separate HTTPS archive endpoint that allows its origin. [GitHub Pages hosting](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
 
@@ -91,19 +99,19 @@ Solana Vibe Station's public `/historical` endpoint returned standard address-hi
 
 For a managed Triton endpoint, allow the exact frontend origin and use browser access without a backend token. Treat all `VITE_` values as public. Test actual `getTransaction` calls from the app origin and at the oldest slot your releases need. Solana's anonymous shared endpoint is rate-limited. See [Triton authentication](https://docs.triton.one/security/authentication#allowed-origins-frontend) and [Solana RPC selection](https://solana.com/docs/rpc/providers).
 
-For a Pages build, test recent and old transactions, the workspace signature index, and WebSocket confirmation from its HTTPS origin. An anonymous RPC that serves recent reads may prune the oldest workspace and linked archive data. Free RPC access also does not cover Code-In and Solana transaction fees. [Solana public endpoint limits](https://solana.com/docs/references/clusters)
+For a Pages build, test recent and old transactions and WebSocket confirmation from its HTTPS origin. Test the workspace signature index if the build serves existing workspace links. Anonymous RPCs can prune older transaction history. Code-In and Solana transaction fees apply even with free RPC access. [Solana public endpoint limits](https://solana.com/docs/references/clusters)
 
-The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archives-and-workspaces) covers the HTTPS origin, archival RPC preflight, wallet approval, confirmed fee split, and wallet-free recovery.
+The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archives) covers the HTTPS origin, archival RPC preflight, wallet approval, and wallet-free recovery.
 
 ### Local Mainnet rehearsal profile
 
 Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env.mainnet-rehearsal.local` in `forevermagnet/web`. The file is ignored by Git. Keep the Surfpool configuration in its existing profile. The template pins Mainnet and supplies PublicNode as a live RPC candidate. Set the archive URL after selecting an endpoint with address-index and transaction history.
 
 - Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-magnet/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
-- Set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. Check the matching on-chain root and its table fee before any wallet approval.
+- To serve existing workspace links, set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. These settings are optional for archive publishing and downloads.
 - Record a disposable wallet's public address in `FM_REHEARSAL_TEST_WALLET` and the total rehearsal budget in `FM_REHEARSAL_MAX_SPEND_LAMPORTS`. The budget is an operator limit. Keep wallet credentials in the wallet.
 
-Run the profile check from `forevermagnet/web` without network requests. It validates the configuration and derives the workspace root PDA locally.
+Run the profile check from `forevermagnet/web` without network requests. It validates the archive profile and derives the workspace root PDA if both workspace settings are present.
 
 ```sh
 node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts --config-only
@@ -119,21 +127,17 @@ Surfpool signatures exist only on the local simulated ledger. Use an archive RPC
 
 Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
 
-## Shared workspaces on Surfpool
+## Existing workspace links
 
-Start the existing [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the workspace proof with an archive signature on the Surfpool ledger.
+An existing `?workspace=<id>` URL opens a read-only collection. Configure the original root and owner for that ledger to resolve its archive links.
+
+For a disposable fixture, start the [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the historical workspace test with an archive signature on the Surfpool ledger.
 
 ```sh
 node --import tsx scripts/test-local-workspace.ts --archive SIGNATURE --report /path/to/workspace-proof.json
 ```
 
-The test creates a disposable app database root with a 3,000,000-lamport table fee. A separate wallet opens a workspace. The test records the confirmed transfers, changes to both recipient balances, rent, and network fee. It also adds a reference with the invited editor, reads the workspace directly from Solana RPC, and simulates a write from an unauthorized wallet.
-
-Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WORKSPACE_ROOT`, `VITE_FM_WORKSPACE_OWNER`, and `VITE_FM_GENESIS_HASH` when building the local preview. Open **Help → About Forever Magnet → Shared collections** and use the workspace ID in the report, or append it as `?workspace=<id>` to the preview URL.
-
-Creation requires a configured on-chain table fee override. The app checks the database root owner and the fee before and after wallet approval. The current table instruction does not take a maximum-fee argument. The table lists existing Code-In archives, and viewers can open the share link without a wallet. The workspace creator can add one optional editor at creation.
-
-To add an archive from a link, paste it in **Import magnet**, then return to the shared collection and select **Add selected archive**. A legacy Forever Magnet torrent URL or matching magnet can identify its existing inscription.
+The test creates a disposable IQ root and a workspace, adds the archive reference, and reads it back through Solana RPC. Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WORKSPACE_ROOT`, `VITE_FM_WORKSPACE_OWNER`, and `VITE_FM_GENESIS_HASH` when building the local preview. Append the workspace ID as `?workspace=<id>` and open its linked archive in a wallet-free browser.
 
 ## Optional local site inscription
 

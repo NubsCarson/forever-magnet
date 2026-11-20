@@ -12,6 +12,10 @@ The Help menu links to the repository's agent guide at `skill.md` relative to th
 
 The home page, inner-page header, About dialog, and browser tab use the same ship artwork from the static export. The header and dialog crop the wordmark because each already shows the site name as text.
 
+Action buttons show a small pixel icon alongside their text. The icons are decorative and the existing text or accessible label identifies each control. The static export includes the icons when served at a root or subpath.
+
+The listings and archive detail use the same decorative magnet glyph as BlockChan. Each button keeps its existing accessible name.
+
 The static export includes plain-text copies of the project's MIT license and attribution notice. A packaging check compares the files served by the local preview with the repository documents.
 
 ### Connection overrides keep the site's network
@@ -56,15 +60,15 @@ pure def lawOverrideRequiresTheConfiguredNetwork(settings: ConnectionOverride): 
   not(settings.onPinnedNetwork) implies not(overrideCanApply(settings))
 ```
 
-## Story: Rehearse archives and workspaces from the intended HTTPS origin
+## Story: Rehearse archives from the intended HTTPS origin
 
 > As a release reviewer, I want a read-only Mainnet transport check before approving a wallet rehearsal.
 
 ### The transport check requires both RPCs and the older samples
 
-The preflight checks the proposed HTTPS origin against both RPCs and their Mainnet genesis hashes. It reads an older transaction and two distinct cursor pages from the archival address index. The model takes URL validation, CORS headers, genesis hashes, transaction status, and indexed history as observations of the configured endpoints. An unrelated public sample establishes transport coverage. The workspace account, signed writes, and archive content still need their own rehearsal evidence.
+The preflight checks the proposed HTTPS origin against both RPCs and their Mainnet genesis hashes. It reads an older transaction and two distinct cursor pages from the archival address index. The model takes URL validation, CORS headers, genesis hashes, transaction status, and indexed history as observations of the configured endpoints. An unrelated public sample establishes transport coverage. Signed archive writes and archive content still need their own rehearsal evidence.
 
-The separate local Mainnet profile records the target origin, endpoints, IQ root ID and creator, test wallet address, and rehearsal budget. The offline check validates those inputs and derives the workspace root address. Funded balance, root ownership, endpoint coverage, and transaction approval are separate observations.
+The separate local Mainnet profile records the target origin, endpoints, test wallet address, and rehearsal budget. An IQ root ID and creator address can be supplied together for existing collection reads. The offline check validates the profile and derives the root address when supplied. Funded balance, root ownership, endpoint coverage, and transaction approval are separate observations.
 
 ```quint
 type RehearsalTransport = {

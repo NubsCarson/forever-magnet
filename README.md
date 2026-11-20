@@ -1,8 +1,8 @@
 # Forever Magnet
 
-**Publish files to Solana. Share archives and workspaces anyone can download without a wallet.**
+**Publish files to Solana. Share archives anyone can download without a wallet.**
 
-Forever Magnet is a browser archive client built by the IQLabs community. Publish a file with your Solana wallet to store its compressed blocks through IQLabs Code-In. Share one file or collect archives in a workspace. The recipient's browser reads the transaction history, checks the content hashes, and reconstructs the original file.
+Forever Magnet is a browser archive client built by the IQLabs community. Publish a file with your Solana wallet to store its compressed blocks through IQLabs Code-In. Share the archive link so the recipient's browser can read the transaction history, check the content hashes, and reconstruct the original file.
 
 Archive recovery depends on an RPC retaining the relevant transaction history. Visitors can supply their own live and archive RPCs. The frontend is a static build and the IQ Gateway block cache is optional.
 
@@ -11,8 +11,8 @@ Use **Import magnet** to search the catalog by v1 infohash, magnet, or local .to
 ## Run it locally
 
 1. Start the [Surfpool demo](demo/surfpool/README.md) for a local Solana ledger with simulated funds.
-2. Build the [browser app](forevermagnet/web/HOSTING.md) and start its static preview. Follow the workspace setup in that guide to enable new workspace creation.
-3. Publish a small file, add it to a workspace, and open its share link in a second browser session. Publishing and workspace creation incur their applicable Solana and IQ fees on a real network. Downloads do not require a wallet.
+2. Build the [browser app](forevermagnet/web/HOSTING.md) and start its static preview.
+3. Publish a small file and open its share link in a second browser session. Publishing incurs IQ and Solana fees on a real network. Downloads are available without a wallet.
 
 The Surfpool demo also includes an experimental BitTorrent probe and escrow program for testing seed payouts. Archive download uses Solana RPC.
 

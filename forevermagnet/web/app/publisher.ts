@@ -11,7 +11,12 @@ import { Buffer } from "buffer";
 import { openCodeInReader } from "./chain-archive.ts";
 import { CATALOG_REFERENCE_PREFIX, catalogSigner } from "./catalog.ts";
 import { connectArchiveRpc, GENESIS_HASH } from "./gateway.ts";
-import { BLOCK_SIZE, directInfoHash, matchTorrent, safeName } from "./metainfo.ts";
+import { BLOCK_SIZE, directInfoHash, matchTorrent, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { ARCHIVE_UPLOAD_FEE_ENABLED } from "./upload-fee-config.ts";
+import type { ArchivePublishQuote, ArchivePublishSession, FundedUpload } from "./upload-fee.ts";
+
+export { ARCHIVE_UPLOAD_FEE_ENABLED, hasPendingUpload } from "./upload-fee-config.ts";
+export type { ArchivePublishQuote, ArchivePublishSession } from "./upload-fee.ts";
 
 export type WalletTransaction = Transaction | VersionedTransaction;
 
@@ -32,8 +37,10 @@ export interface WalletProvider {
   on?<K extends keyof WalletEvents>(event: K, listener: WalletEvents[K]): void;
   removeListener?<K extends keyof WalletEvents>(event: K, listener: WalletEvents[K]): void;
   connect?(): Promise<{ publicKey?: PublicKey } | undefined>;
+  disconnect?(): Promise<void> | void;
   signTransaction<T extends WalletTransaction>(transaction: T): Promise<T>;
   signAllTransactions?<T extends WalletTransaction>(transactions: T[]): Promise<T[]>;
+  signMessage?(message: Uint8Array): Promise<{ signature: Uint8Array }>;
 }
 
 export interface ConnectedWallet { provider: WalletProvider; address: string }
@@ -163,48 +170,98 @@ export async function connectSdk(wallet: ConnectedWallet, signal: AbortSignal) {
   return { connection, signer };
 }
 
+const MANIFEST_OBJECT = { filename: "forever-magnet-manifest.json", filetype: "text/plain" };
+
+function blockMetadata(plan: ArchivePlan, index: number) {
+  return !plan.torrent && plan.blocks.length === 1 && plan.blocks[index]?.codec === 0
+    ? { filename: `iqgit-blob:${WEB_SEED_PAYLOAD}`, filetype: "application/octet-stream" }
+    : { filename: `forever-magnet-block-${index}`, filetype: "text/plain" };
+}
+
+function archiveManifest(plan: ArchivePlan, signatures: string[]) {
+  return new TextEncoder().encode(JSON.stringify({
+    version: 3, name: plan.name, mime: plan.mime, bytes: plan.bytes, sha256: plan.sha256,
+    pieces: plan.blocks.map((block, index) => ({ signature: signatures[index], sha1: block.sha1, sha256: block.sha256, codec: block.codec })),
+    ...(plan.torrent ? { torrent: plan.torrent } : {}),
+  }));
+}
+
+function archiveIdentity(plan: ArchivePlan) {
+  return `${plan.infoHash}:${bytesToHex(sha256(archiveManifest(plan, [])))}`;
+}
+
+export async function quoteArchivePublish(plan: ArchivePlan, wallet: ConnectedWallet, signal: AbortSignal) {
+  if (!ARCHIVE_UPLOAD_FEE_ENABLED) return null;
+  const connection = await connectIqRpc(signal);
+  const { quoteUpload } = await import("./upload-fee.ts");
+  const objects = plan.blocks.map((block, index) => ({ bytes: block.object.size, ...blockMetadata(plan, index) }));
+  const placeholderSignatures = plan.blocks.map(() => "1".repeat(88));
+  objects.push({ bytes: archiveManifest(plan, placeholderSignatures).byteLength, ...MANIFEST_OBJECT });
+  return quoteUpload(connection, wallet, archiveIdentity(plan), plan.bytes, objects, signal);
+}
+
+export async function returnUploadBalance(wallet: ConnectedWallet, session: ArchivePublishSession, signal: AbortSignal) {
+  const connection = await connectIqRpc(signal);
+  const { recoverUpload } = await import("./upload-fee.ts");
+  return recoverUpload(connection, wallet, session, signal);
+}
+
+export async function completeArchiveUpload(wallet: ConnectedWallet, session: ArchivePublishSession, signal: AbortSignal) {
+  const { completeArchiveUpload: completeUpload } = await import("./upload-fee.ts");
+  return completeUpload(wallet, session, signal);
+}
+
 export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet, receipts: string[], signal: AbortSignal,
-  onProgress: (progress: PublishProgress) => void) {
+  onProgress: (progress: PublishProgress) => void, quote?: ArchivePublishQuote | null, session?: ArchivePublishSession) {
   const [{ connection, signer }, { codeIn }] = await Promise.all([
     connectSdk(wallet, signal),
     import("@iqlabs-official/solana-sdk/writer"),
   ]);
-  const reader = await openCodeInReader(connection, signal);
-  const total = plan.blocks.length + 1;
-  async function inscribe(bytes: ArrayBuffer | Uint8Array, index: number, filename: string, type = "text/plain") {
-    signal.throwIfAborted();
-    const original = bytes instanceof ArrayBuffer ? Buffer.from(bytes) : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let receipt = receipts[index];
-    if (!receipt) {
-      const writer = index === plan.blocks.length ? await catalogSigner(signer, plan.infoHash) : signer;
-      receipt = await codeIn(
-        { connection, signer: writer }, original.toString("base64"), filename, 0, type,
-        (percent) => onProgress({ done: index, total, percent }),
-      );
-      receipts[index] = receipt;
-    }
-    signal.throwIfAborted();
-    if (!(await reader.read(receipt))?.equals(original)) {
-      throw new Error("A Code-In object could not be verified against the local bytes.");
-    }
-    onProgress({ done: index + 1, total, percent: 0 });
-    return receipt;
+  if (ARCHIVE_UPLOAD_FEE_ENABLED) {
+    if (!quote || !session) throw new Error("Review the upload fee before publishing.");
+    const { fundAndPublish } = await import("./upload-fee.ts");
+    return fundAndPublish(connection, wallet, signer, archiveIdentity(plan), quote, session, signal, writeArchive);
   }
+  return writeArchive();
 
-  const pieces = [];
-  onProgress({ done: 0, total, percent: 0 });
-  for (const [index, block] of plan.blocks.entries()) {
-    const serveRaw = !plan.torrent && plan.blocks.length === 1 && block.codec === 0;
-    const signature = await inscribe(await block.object.arrayBuffer(), index,
-      serveRaw ? "iqgit-blob:payload.bin" : `forever-magnet-block-${index}`,
-      serveRaw ? "application/octet-stream" : "text/plain");
-    pieces.push({ signature, sha1: block.sha1, sha256: block.sha256, codec: block.codec });
+  async function writeArchive(upload?: FundedUpload) {
+    const reader = await openCodeInReader(connection, signal);
+    const total = plan.blocks.length + 1;
+    const completed = upload?.receipts ?? receipts;
+    async function inscribe(original: Buffer, index: number, { filename, filetype }: typeof MANIFEST_OBJECT) {
+      signal.throwIfAborted();
+      let receipt = completed[index];
+      if (!receipt) {
+        const data = original.toString("base64");
+        const track = (percent: number) => onProgress({ done: index, total, percent });
+        const final = index === plan.blocks.length;
+        if (upload) {
+          receipt = await upload.writeObject(async (rpc, payer, signFinal) => codeIn(
+            { connection: rpc, signer: final ? await catalogSigner(payer, plan.infoHash, signFinal) : payer },
+            data, filename, 0, filetype, track,
+          ));
+          if (!final) upload.recordBlock(index, receipt);
+        } else {
+          const writer = final ? await catalogSigner(signer, plan.infoHash) : signer;
+          receipt = await codeIn({ connection, signer: writer }, data, filename, 0, filetype, track);
+          completed[index] = receipt;
+        }
+      }
+      signal.throwIfAborted();
+      if (!(await reader.read(receipt))?.equals(original)) {
+        throw new Error("A Code-In object could not be verified against the local bytes.");
+      }
+      onProgress({ done: index + 1, total, percent: 0 });
+      return receipt;
+    }
+
+    const signatures: string[] = [];
+    onProgress({ done: 0, total, percent: 0 });
+    for (const [index, block] of plan.blocks.entries()) {
+      signatures.push(await inscribe(Buffer.from(await block.object.arrayBuffer()), index, blockMetadata(plan, index)));
+    }
+    return inscribe(Buffer.from(archiveManifest(plan, signatures)), total - 1, MANIFEST_OBJECT);
   }
-  const manifest = {
-    version: 3, name: plan.name, mime: plan.mime, bytes: plan.bytes, sha256: plan.sha256, pieces,
-    ...(plan.torrent ? { torrent: plan.torrent } : {}),
-  };
-  return inscribe(new TextEncoder().encode(JSON.stringify(manifest)), total - 1, "forever-magnet-manifest.json");
 }
 
 export async function publishCatalogPointer(archive: ChainArchive, wallet: ConnectedWallet, signal: AbortSignal) {

@@ -2,11 +2,11 @@
 
 ## Story: Return to an archive
 
-> As a downloader, I want to open an inscription from a signature or share URL and return to archives I opened on this device.
+> As a downloader, I want to reopen an archive from a signature or share URL.
 
-### The local history lists successful Solana lookups
+### Archive links work without a wallet
 
-The workspace stores up to eight recently resolved archives in this browser. Each row shows the archive name, size, and block count from its Code-In manifest. Opening a row resolves its inscription again. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
+Opening an archive link resolves its Code-In manifest. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
 
 ### Pasted torrent links keep the archive verification boundary
 
@@ -16,15 +16,19 @@ The lookup accepts magnets and .torrent URLs that identify a Forever Magnet insc
 
 Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks and stays below 100% until verification and browser handoff. Stop cancels the active download. The archive detail view shows the last completed file and lets visitors inspect files, share links, Code-In block signatures and codecs. The browser cannot observe where the visitor saves the file.
 
+The archive page shows its metadata before the download, share link, and optional peer-backed magnet actions. Showing the verified magnet and its torrent link keeps the main actions together in the same row. The metadata uses two columns on wide screens and a single column on narrow screens.
+
+The inscription signature remains visible and selectable. When a gateway is configured, the archive page links to its inscription viewer. Mainnet-pinned builds also link to the inscription transaction on Solscan. The links use the validated signature and the build's network configuration.
+
 Archive and board lookups, peer connection checks, workspace operations, and settings validation show a text status while work is pending. Unknown-length operations use an indeterminate indicator. Its motion stops when the visitor prefers reduced motion, and text remains visible. A failed or finished operation replaces the pending state.
 
 ### Share links open the selected item
 
 Archive and workspace share links identify a single item on the current frontend. Back and Forward restore the selected view. Closing the file chooser preserves the current view. An invalid replacement preserves the earlier draft. Starting a new file replacement clears the earlier torrent attachment.
 
-Forever Magnet opens archives and workspaces created under its earlier name. Archive manifests and workspace references keep their format, and the browser keeps its stored connection settings and history on the same app URL.
+Forever Magnet opens archives and workspaces created under its earlier name. Archive manifests and workspace references keep their format, and the browser keeps its stored connection settings on the same app URL.
 
-Browsing, publishing, and importing magnets work without a workspace. Visitors can open shared collections from About or from existing workspace links. The browser supplies the URL and history observations for these checks.
+Browsing, publishing, and importing magnets use individual archives. Existing workspace links open in a read-only compatibility view. The browser supplies the URL and history observations for these checks.
 
 ## Story: Download an archive from Solana
 
@@ -95,6 +99,8 @@ pure def lawUploadReuseRequiresSamePayload(hit: CatalogMatch): bool =
 
 ### Code-In writes require the connected wallet and the configured network
 
+The header offers Connect Wallet on every view. After the wallet approves the connection, the header shows its address and a Disconnect action. The same connected account is available to publishing, catalog listings, and web seed writes. Disconnecting clears the app's wallet selection when no write is in progress. The browser observes the injected wallet's responses and account events.
+
 The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published objects and opens the on-chain manifest before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
 
 Preparation and recovery share the same torrent filename and attribute validation. The publisher reuses a recorded Code-In receipt if verification needs to be retried.
@@ -126,6 +132,37 @@ pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
   archiveCanBeShared(write) implies write.archiveVerified
 ```
 
+### The browser collects one disclosed archive fee
+
+When the build names a fee recipient, the browser quotes a service fee of 5,000,000 lamports per MiB of the original file, rounded up to the next lamport, alongside a maximum SOL deposit for this upload. An upload with a saved funding session uses its recorded quote when resumed. The publisher sees both amounts before approving the transfer from their wallet. A wallet message derives a reusable burner scoped to the site and network. Its private key stays in memory. The deposit covers the service fee, Code-In costs, and Solana transaction fees. The browser serializes paid uploads for this burner. Builds without a recipient use the connected-wallet flow.
+
+The browser adds the fee transfer to the same transaction as the final Code-In manifest. It does not add fees to storage blocks, catalog reuse, or download. Before submitting a final transaction, it records the signed transaction and its expiry and checks that transaction before trying another. It reuses a successful receipt. The browser can return the burner's spendable balance to the funding wallet, minus the Solana return fee. Funds locked by IQ accounts and protocol or network fees are separate from that return.
+
+Paid uploads require a loopback or explicitly configured HTTPS origin controlled by the app. The model assumes that Solana applies the entire final transaction atomically and that the publishing RPC provides correct transaction status and expiry. It models which action can introduce a service fee, while browser runs check real transaction contents and balances.
+
+```quint
+type FeeWrite = { approved: bool, finalManifest: bool, earlierPayment: bool, committed: bool }
+pure val approvedFinalFeeWrite: FeeWrite =
+  { approved: true, finalManifest: true, earlierPayment: false, committed: true }
+pure val feeWriteValues = Set(
+  approvedFinalFeeWrite,
+  { ...approvedFinalFeeWrite, approved: false },
+  { ...approvedFinalFeeWrite, finalManifest: false },
+  { ...approvedFinalFeeWrite, earlierPayment: true },
+  { ...approvedFinalFeeWrite, committed: false }
+)
+
+pure def applicationFeeSettles(feeWrite: FeeWrite): bool =
+  feeWrite.approved and feeWrite.finalManifest and not(feeWrite.earlierPayment) and feeWrite.committed
+
+pure def lawFeeRequiresApprovedSuccessfulFinalization(feeWrite: FeeWrite): bool =
+  applicationFeeSettles(feeWrite) implies
+    (feeWrite.approved and feeWrite.finalManifest and feeWrite.committed)
+
+pure def lawFeeDoesNotSettleTwice(feeWrite: FeeWrite): bool =
+  feeWrite.earlierPayment implies not(applicationFeeSettles(feeWrite))
+```
+
 ### A hosted release loads its assets from its own site inscription
 
 Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. IQ Gateway serves the site's assets. The browser reads archives from the configured Solana RPC.
@@ -137,6 +174,12 @@ Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. I
 ### Board entries come from verified archive references
 
 New archive publications and explicit listings tag a shared Solana reference in their existing IQ transaction. The board queries that reference through RPC and only displays candidates whose archive manifests can be verified. Older publications can be listed explicitly. The model observes the address index and the existing archive verifier. An index page can omit history that the configured RPC does not retain.
+
+The search page and listings share the file category filter. Listings show a verified archive's category, name, indexed upload date, and size. Sorting by name, date, or size applies to the verified results already loaded. The app derives audio, video, image, document, archive, and application categories from the manifest content type, using the filename extension for a missing or unrecognized type. Unclassified files appear under Other. The RPC supplies the indexed block time when available. At narrow widths the same metadata appears under the file name. A magnet action still verifies the configured peer before offering its link.
+
+The masthead search and the search page use the same archive lookup. Submitting a name stores the query in the Browse URL. Reloading or returning to that URL restores the query. The browser provides the navigation history and the configured index provides the verified results available for filtering.
+
+Browse Torrents opens a directory of the supported file categories. Each category links to verified listings with its filter applied. Category filters and submitted search queries survive reload and browser history navigation. Recent Torrents starts a fresh unfiltered listing, sorted by indexed time with known dates first and undated entries in index order. The index supplies both the listing order and any indexed times. Existing Browse URLs continue opening listings.
 
 The search home opens an archive directly for a supported share link, magnet, or infohash. Name searches and file-type filters narrow the verified listings on the browse page. The hosted static assets include the Forever Magnet masthead artwork. The search and listings read from the Forever Magnet catalog.
 

@@ -1,0 +1,44 @@
+/* FamFamFam Silk icons by Mark James. See NOTICE for attribution. */
+:where(button, a)[data-icon]::before {
+  display: inline-block;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin-inline-end: .3em;
+  background: var(--action-icon) center / 16px 16px no-repeat;
+  vertical-align: -3px;
+  content: "";
+}
+button[data-icon]:is(:disabled, [aria-disabled="true"])::before { opacity: .55; }
+
+[data-icon="magnifier"] { --action-icon: url("./silk/magnifier.png"); }
+[data-icon="folder_explore"] { --action-icon: url("./silk/folder_explore.png"); }
+[data-icon="folder"] { --action-icon: url("./silk/folder.png"); }
+[data-icon="house"] { --action-icon: url("./silk/house.png"); }
+[data-icon="page_white_put"] { --action-icon: url("./silk/page_white_put.png"); }
+[data-icon="link_add"] { --action-icon: url("./silk/link_add.png"); }
+[data-icon="attach"] { --action-icon: url("./silk/attach.png"); }
+[data-icon="page_white_find"] { --action-icon: url("./silk/page_white_find.png"); }
+[data-icon="package"] { --action-icon: url("./silk/package.png"); }
+[data-icon="folder_go"] { --action-icon: url("./silk/folder_go.png"); }
+[data-icon="key"] { --action-icon: url("./silk/key.png"); }
+[data-icon="disconnect"] { --action-icon: url("./silk/disconnect.png"); }
+[data-icon="cog"] { --action-icon: url("./silk/cog.png"); }
+[data-icon="help"] { --action-icon: url("./silk/help.png"); }
+[data-icon="information"] { --action-icon: url("./silk/information.png"); }
+[data-icon="page_white_copy"] { --action-icon: url("./silk/page_white_copy.png"); }
+[data-icon="disk"] { --action-icon: url("./silk/disk.png"); }
+[data-icon="cross"] { --action-icon: url("./silk/cross.png"); }
+[data-icon="control_stop"] { --action-icon: url("./silk/control_stop.png"); }
+[data-icon="arrow_down"] { --action-icon: url("./silk/arrow_down.png"); }
+[data-icon="arrow_up"] { --action-icon: url("./silk/arrow_up.png"); }
+[data-icon="table_sort"] { --action-icon: url("./silk/table_sort.png"); }
+[data-icon="arrow_refresh"] { --action-icon: url("./silk/arrow_refresh.png"); }
+[data-icon="arrow_right"] { --action-icon: url("./silk/arrow_right.png"); }
+[data-icon="page_white_text"] { --action-icon: url("./silk/page_white_text.png"); }
+[data-icon="database"] { --action-icon: url("./silk/database.png"); }
+[data-icon="link"] { --action-icon: url("./silk/link.png"); }
+[data-icon="book_open"] { --action-icon: url("./silk/book_open.png"); }
+[data-icon="add"] { --action-icon: url("./silk/add.png"); }
+[data-icon="coins"] { --action-icon: url("./silk/coins.png"); }
+[data-icon="tick"] { --action-icon: url("./silk/tick.png"); }

@@ -22,12 +22,14 @@ const siteDocuments: Plugin = {
 };
 
 export default defineConfig(({ mode }) => {
-  const address = loadEnv(mode, process.cwd()).VITE_FM_DONATION_ADDRESS?.trim();
-  if (address) {
+  const env = loadEnv(mode, process.cwd());
+  for (const setting of ["VITE_FM_DONATION_ADDRESS", "VITE_FM_SERVICE_FEE_RECIPIENT"]) {
+    const address = env[setting]?.trim();
+    if (!address) continue;
     try {
       if (new PublicKey(address).toBase58() !== address) throw new Error("Noncanonical public key");
     } catch {
-      throw new Error("VITE_FM_DONATION_ADDRESS must be a Solana public key.");
+      throw new Error(`${setting} must be a Solana public key.`);
     }
   }
   return {

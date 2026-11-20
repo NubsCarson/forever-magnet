@@ -13,4 +13,6 @@ interface ImportMetaEnv {
   readonly VITE_FM_WORKSPACE_ROOT?: string;
   readonly VITE_FM_WORKSPACE_OWNER?: string;
   readonly VITE_FM_DONATION_ADDRESS?: string;
+  readonly VITE_FM_SERVICE_FEE_RECIPIENT?: string;
+  readonly VITE_FM_UPLOAD_FEE_ORIGIN?: string;
 }

@@ -13,12 +13,11 @@ interface WebSeedProps {
   wallet: ConnectedWallet | null;
   connect(): Promise<void>;
   connecting: boolean;
-  walletError: string;
   busy: boolean;
   onWriteBusy(writing: boolean): void;
 }
 
-export default function WebSeedPanel({ archive, wallet, connect, connecting, walletError, busy, onWriteBusy }: WebSeedProps) {
+export default function WebSeedPanel({ archive, wallet, connect, connecting, busy, onWriteBusy }: WebSeedProps) {
   let gateway: string | undefined;
   try { gateway = webSeedGateway(); }
   catch { /* The connection settings explain how to configure a gateway. */ }
@@ -83,13 +82,14 @@ export default function WebSeedPanel({ archive, wallet, connect, connecting, wal
 
   return <section className="link-pane" aria-label="BitTorrent web seed">
     <h3>IQ-backed .torrent</h3>
-    {!gateway && <p className="muted">Set an IQ Gateway in Tools → Settings to export a .torrent.</p>}
+    {!gateway && <p className="muted">Set an IQ Gateway in Settings to export a .torrent.</p>}
     {gateway && !result && <>
       {!receipt.manifest && <p className="muted">
         Publish a public web seed for this {size(archive.bytes)} file. IQ and Solana fees apply.
       </p>}
       <div className="dialog-actions">
-        <button type="button" disabled={busy || connecting || (!receipt.manifest && !WALLET_WRITES_ENABLED)}
+        <button type="button" data-icon={receipt.manifest ? "tick" : wallet ? "page_white_put" : "key"}
+          disabled={busy || connecting || (!receipt.manifest && !WALLET_WRITES_ENABLED)}
           onClick={wallet || receipt.manifest ? () => void create("seed") : connect}>
           {receipt.manifest ? "Verify .torrent" : wallet
             ? "Publish web seed" : connecting ? "Connecting…" : "Connect wallet for .torrent"}
@@ -100,10 +100,11 @@ export default function WebSeedPanel({ archive, wallet, connect, connecting, wal
     {result && <>
       <p className="muted" role="status">Web seed verified. Share the .torrent with a BitTorrent client.</p>
       <div className="dialog-actions">
-        <button type="button" onClick={() => {
+        <button type="button" data-icon="disk" onClick={() => {
           saveDownload(new Blob([result], { type: "application/x-bittorrent" }), `${archive.name}.torrent`);
         }}>Save .torrent</button>
-        {!torrentUrl && (receipt.site || WALLET_WRITES_ENABLED) && <button type="button" disabled={busy || connecting}
+        {!torrentUrl && (receipt.site || WALLET_WRITES_ENABLED) && <button type="button"
+          data-icon={receipt.site ? "tick" : wallet ? "page_white_put" : "key"} disabled={busy || connecting}
           onClick={wallet || receipt.site ? () => void create("link") : connect}>
           {receipt.site ? "Verify .torrent URL" : wallet ? "Publish .torrent URL" : "Connect wallet to publish URL"}
         </button>}
@@ -115,7 +116,7 @@ export default function WebSeedPanel({ archive, wallet, connect, connecting, wal
         <label htmlFor="hosted-torrent-url">Public .torrent URL</label>
         <input id="hosted-torrent-url" value={torrentUrl} readOnly onFocus={(event) => event.target.select()} />
         <div className="dialog-actions">
-          <button type="button" onClick={async () => {
+          <button type="button" data-icon="page_white_copy" onClick={async () => {
             try { await navigator.clipboard.writeText(torrentUrl); setLinkStatus("Link copied"); }
             catch { setLinkStatus("Select the URL to copy it."); }
           }}>Copy .torrent URL</button>
@@ -123,6 +124,6 @@ export default function WebSeedPanel({ archive, wallet, connect, connecting, wal
         {linkStatus && <p role="status">{linkStatus}</p>}
       </div>}
     </>}
-    {(error || (!wallet && walletError)) && <p className="error" role="alert">{error || walletError}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
   </section>;
 }

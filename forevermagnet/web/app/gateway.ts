@@ -91,8 +91,23 @@ export function gatewayOrigin(value: string) {
   return gateway.href.replace(/\/+$/, "");
 }
 
+export function inscriptionLinks(signature: string) {
+  if (!validSignature(signature)) return [];
+  const links = [];
+  if (mainnet) links.push({ label: "Solscan", href: `https://solscan.io/tx/${signature}` });
+  for (const gateway of [connectionSettings.gateway, ...connectionSettings.fallbacks]) {
+    if (!gateway) continue;
+    let origin;
+    try { origin = gatewayOrigin(gateway); }
+    catch { continue; }
+    links.push({ label: "IQ Gateway", href: `${origin}/view/${signature}` });
+    break;
+  }
+  return links;
+}
+
 export function webSeedGateway(value = connectionSettings.gateway || appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL) {
-  if (!value?.trim()) throw new Error("Set an IQ Gateway in Tools → Settings to use a web seed.");
+  if (!value?.trim()) throw new Error("Set an IQ Gateway in Settings to use a web seed.");
   return gatewayOrigin(value.trim());
 }
 

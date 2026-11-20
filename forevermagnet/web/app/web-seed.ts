@@ -7,7 +7,7 @@ import { Buffer } from "buffer";
 import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archive.ts";
 import { readGateway, webSeedGateway } from "./gateway.ts";
 import { isRecord } from "./validation.ts";
-import { directInfo, torrentWithWebSeed } from "./metainfo.ts";
+import { directInfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { connectSdk } from "./publisher.ts";
 
 export interface WebSeedReceipt { raw?: string; manifest?: string; torrent?: string; site?: string }
@@ -19,7 +19,6 @@ interface WebSeedRequest {
   gateway?: string;
 }
 
-const RAW_FILENAME = "payload.bin";
 export const WEB_SEED_LIMIT = OBJECT_LIMIT;
 
 async function writeSeedObjects({ wallet, receipt, onReceipt }: Pick<WebSeedRequest, "wallet" | "receipt" | "onReceipt">, signal: AbortSignal) {
@@ -103,12 +102,12 @@ export async function exportWebSeed({ archive, wallet, receipt, onReceipt, gatew
       receipt?.raw ? undefined : reusableBlob(archive, signal),
     ]);
     const file = Buffer.from(await original.arrayBuffer());
-    const raw = await store("raw", file, `iqgit-blob:${RAW_FILENAME}`, "application/octet-stream", existing);
-    manifest = await store("manifest", siteTree(RAW_FILENAME, raw, archive.sha256),
+    const raw = await store("raw", file, `iqgit-blob:${WEB_SEED_PAYLOAD}`, "application/octet-stream", existing);
+    manifest = await store("manifest", siteTree(WEB_SEED_PAYLOAD, raw, archive.sha256),
       "forever-magnet-web-seed.json", "application/json");
   }
 
-  const url = `${gateway}/site/${manifest}/${RAW_FILENAME}`;
+  const url = `${gateway}/site/${manifest}/${WEB_SEED_PAYLOAD}`;
   const full = await readSiteFile(url, archive.bytes, signal);
   if (bytesToHex(sha256(full)) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
   const range = await readSiteFile(url, Math.min(128, archive.bytes), signal, true);

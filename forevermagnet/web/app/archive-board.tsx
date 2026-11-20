@@ -1,31 +1,60 @@
-import type { FormEvent } from "react";
 import type { BoardCursor, BoardEntry } from "./catalog.ts";
-import type { OpenArchive, RecentArchive } from "./ui-types.ts";
+import type { BoardLocation, FileCategory } from "./board-location.ts";
+import type { OpenArchive } from "./ui-types.ts";
 import { errorMessage } from "./validation.ts";
 import { useEffect, useRef, useState } from "react";
+import { boardUrl, fileCategories, fileCategoryKeys } from "./board-location.ts";
 import { loadBoardPage } from "./catalog.ts";
-import { parseArchiveInput, seedPeerOrigin, size } from "./gateway.ts";
+import { seedPeerOrigin, size } from "./gateway.ts";
 import { loadSeedLinks } from "./magnet.ts";
 import { shareUrl } from "./navigation.ts";
 import PendingStatus from "./pending-status.tsx";
 
 interface BoardProps {
-  browsing: boolean;
+  location: BoardLocation;
+  onQueryChange(value: string): void;
+  onCategoriesChange(categories: FileCategory[]): void;
+  searchBoard(value: string): void;
   openArchive: OpenArchive;
   openPublish(): void;
   openImport(): void;
   openBrowse(): void;
+  openRecent(): void;
+  openCategory(category: FileCategory | null): void;
   openSearch(): void;
-  recent: readonly RecentArchive[];
 }
 
-const fileTypes = { audio: "Audio", video: "Video", image: "Images", other: "Other" };
+const classification = [
+  { category: "audio", content: /^audio\//, extension: /\.(aac|flac|m4a|mp3|ogg|opus|wav)$/i },
+  { category: "video", content: /^video\//, extension: /\.(avi|m4v|mkv|mov|mp4|webm)$/i },
+  { category: "image", content: /^image\//, extension: /\.(avif|gif|jpe?g|png|svg|tiff?|webp)$/i },
+  { category: "document", content: /^(?:text\/|application\/(?:pdf$|rtf$|json$|msword$|vnd\.(?:ms-excel|ms-powerpoint|openxmlformats|oasis\.opendocument)))/,
+    extension: /\.(csv|docx?|json|md|od[pts]|pdf|pptx?|rtf|txt|xlsx?)$/i },
+  { category: "archive", content: /^application\/(?:zip|gzip|zstd|x-(?:7z-compressed|bzip2?|gzip|rar-compressed|tar|xz)|vnd\.rar)$/,
+    extension: /\.(7z|bz2|gz|rar|tar|tbz2|tgz|txz|xz|zip|zst)$/i },
+  { category: "application", content: /^application\/(?:wasm|x-(?:apple-diskimage|deb|debian-package|executable|msdownload|msi|rpm)|vnd\.android\.package-archive)$/,
+    extension: /\.(apk|appimage|deb|dmg|exe|msi|pkg|rpm|wasm)$/i },
+] as const;
+const sortableColumns = { name: "Name", at: "Uploaded", bytes: "Size" };
+const dates = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 
-export default function ArchiveBoard({ browsing, openArchive, openPublish, openImport, openBrowse, openSearch, recent }: BoardProps) {
+function fileCategory({ mime, name }: BoardEntry): FileCategory {
+  const type = mime?.split(";")[0]?.trim().toLowerCase() ?? "";
+  return (classification.find(({ content }) => content.test(type)) ??
+    classification.find(({ extension }) => extension.test(name)))?.category ?? "other";
+}
+
+export default function ArchiveBoard({
+  location, onQueryChange, onCategoriesChange, searchBoard, openArchive, openPublish, openImport, openBrowse,
+  openRecent, openCategory, openSearch,
+}: BoardProps) {
+  const { view, query, categories } = location;
+  const browsing = view === "browse" || view === "recent";
   const [entries, setEntries] = useState<BoardEntry[]>([]);
   const [cursor, setCursor] = useState<BoardCursor | null>(null);
-  const [query, setQuery] = useState("");
-  const [categories, setCategories] = useState<string[]>([]);
+  const [sort, setSort] = useState<{ column: keyof typeof sortableColumns; descending: boolean } | null>(
+    () => view === "recent" ? { column: "at", descending: true } : null,
+  );
   const [loading, setLoading] = useState(true);
   const [incomplete, setIncomplete] = useState(false);
   const [error, setError] = useState("");
@@ -89,76 +118,106 @@ export default function ArchiveBoard({ browsing, openArchive, openPublish, openI
     }
   }
 
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    let parsed;
-    try { parsed = parseArchiveInput(query); }
-    catch { /* Names are filtered in the listings. */ }
-    if (parsed && parsed.kind !== "external") void openArchive(query);
-    else openBrowse();
-  }
-
   const term = query.trim().toLowerCase();
-  const visible = entries.filter(({ name, signature, infoHash, mime }) => {
-    const type = mime?.split("/")[0];
-    return (!categories.length || categories.includes(type && Object.hasOwn(fileTypes, type) ? type : "other"))
-      && (name.toLowerCase().includes(term) || signature.toLowerCase().includes(term) || infoHash.includes(term));
-  });
+  const visible = entries.filter((entry) =>
+    (!categories.length || categories.includes(fileCategory(entry))) &&
+    (entry.name.toLowerCase().includes(term) || entry.signature.toLowerCase().includes(term) || entry.infoHash.includes(term)));
+  if (sort) {
+    const { column, descending } = sort;
+    visible.sort((left, right) => {
+      if (column === "at" && (left.at === null || right.at === null)) {
+        return Number(left.at === null) - Number(right.at === null);
+      }
+      const order = column === "name" ? left.name.localeCompare(right.name) : (left[column] ?? 0) - (right[column] ?? 0);
+      return descending ? -order : order;
+    });
+  }
   const hasPeer = Boolean(seedPeerOrigin());
+  const title = term ? `Search results for ${query.trim()}` : view === "recent" ? "Recent Torrents"
+    : categories.length === 1 && categories[0] ? `${fileCategories[categories[0]]} Torrents` : "Browse Torrents";
+
+  if (view === "categories") return <section className="archive-board" aria-labelledby="board-title">
+    <h1 id="board-title" className="board-title">Browse Torrents</h1>
+    <nav className="category-directory" aria-label="Torrent categories">
+      {[null, ...fileCategoryKeys].map((category) => <a key={category ?? "all"}
+        href={boardUrl({ view: "browse", query: "", categories: category ? [category] : [] }).href} onClick={(event) => {
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+          event.preventDefault();
+          openCategory(category);
+        }}>{category ? fileCategories[category] : "All Torrents"}</a>)}
+    </nav>
+  </section>;
+
+  const searchForm = <form className="board-search" onSubmit={(event) => { event.preventDefault(); searchBoard(query); }}>
+    <input type="search" aria-label="Search the torrent board" value={query}
+      placeholder={browsing ? "Search or paste a magnet" : "Search Forever Magnet"}
+      onChange={(event) => onQueryChange(event.target.value)} />
+    <div className="board-categories" role="group" aria-label="File types">
+      <label><input type="checkbox" checked={!categories.length} onChange={() => onCategoriesChange([])} />All</label>
+      {fileCategoryKeys.map((value) => <label key={value}>
+        <input type="checkbox" checked={categories.includes(value)} onChange={(event) => {
+          onCategoriesChange(event.target.checked ? [...categories, value] : categories.filter((item) => item !== value));
+        }} />{fileCategories[value]}
+      </label>)}
+    </div>
+    <div className="board-search-actions">
+      <button type="submit" data-icon="magnifier">{browsing ? "Search" : "Search Torrents"}</button>
+      {browsing && <button type="button" className="classic-link" data-icon="house" onClick={openSearch}>Search home</button>}
+    </div>
+  </form>;
   if (!browsing) return <section className="archive-board partner-lobby" aria-labelledby="board-title">
-    <header className="partner-lobby-header">
-      <h1 id="board-title"><img src="./forever-magnet-engraved.webp" width="240" height="272" alt="Forever Magnet" /></h1>
-      <nav aria-label="Torrent index">
-        <strong>Search Torrents</strong>
-        <button type="button" onClick={() => { setQuery(""); openBrowse(); }}>Browse Torrents</button>
-        <button type="button" onClick={openPublish}>Publish</button>
-        <button type="button" onClick={openImport}>Import magnet</button>
-      </nav>
-    </header>
-    <form className="partner-search" onSubmit={search}>
-      <input type="search" aria-label="Search the torrent board" value={query}
-        placeholder="Search Forever Magnet" onChange={(event) => setQuery(event.target.value)} />
-      <div className="partner-categories" role="group" aria-label="File types">
-        <label><input type="checkbox" checked={!categories.length} onChange={() => setCategories([])} />All</label>
-        {Object.entries(fileTypes).map(([value, label]) => <label key={value}>
-          <input type="checkbox" checked={categories.includes(value)} onChange={(event) => {
-            setCategories((current) => event.target.checked ? [...current, value] : current.filter((item) => item !== value));
-          }} />{label}
-        </label>)}
-      </div>
-      <button type="submit">Search Torrents</button>
-    </form>
+    <h1 id="board-title"><img src="./forever-magnet-engraved.webp" width="270" height="306" alt="Forever Magnet" /></h1>
+    <nav className="classic-nav" aria-label="Torrent index">
+      <strong>Search Torrents</strong>
+      <button type="button" className="classic-link" data-icon="folder_explore" onClick={openBrowse}>Browse Torrents</button>
+      <button type="button" className="classic-link" data-icon="arrow_down" onClick={openRecent}>Recent Torrents</button>
+      <button type="button" className="classic-link" data-icon="page_white_put" onClick={openPublish}>Publish</button>
+      <button type="button" className="classic-link" data-icon="link_add" onClick={openImport}>Import magnet</button>
+    </nav>
+    {searchForm}
   </section>;
   return <section className="archive-board" aria-labelledby="board-title">
-    <header className="board-intro">
-      <h1 id="board-title">On-chain torrent index</h1>
-      <form className="board-search" onSubmit={search}>
-        <input aria-label="Search the torrent board" value={query} onChange={(event) => setQuery(event.target.value)}
-          placeholder="Filter names, or paste a magnet or infohash…" />
-        <button type="submit">Search</button>
-        <button type="button" onClick={() => { setQuery(""); setCategories([]); openSearch(); }}>Search home</button>
-      </form>
-    </header>
+    {searchForm}
+    <h1 id="board-title" className="board-title">{title}</h1>
     {loading && <PendingStatus>{entries.length ? "Reading older listings…" : "Reading the on-chain board…"}</PendingStatus>}
     <div className="board-table-wrap" aria-busy={loading}>
       <table className="board-table">
-        <thead><tr><th scope="col">Name</th><th scope="col">Uploaded</th><th scope="col">Size</th>
-          {hasPeer && <th scope="col">Magnet</th>}</tr></thead>
+        <thead><tr>
+          <th scope="col" className="board-category">Category</th>
+          {(Object.keys(sortableColumns) as (keyof typeof sortableColumns)[]).map((column) => <th key={column}
+            scope="col" className={`board-${column}`} aria-sort={sort?.column === column ? (sort.descending ? "descending" : "ascending") : undefined}>
+            <button type="button" data-icon={sort?.column === column ? (sort.descending ? "arrow_down" : "arrow_up") : "table_sort"}
+              onClick={() => setSort((current) => ({ column,
+              descending: current?.column === column ? !current.descending : column !== "name" }))}>
+              {sortableColumns[column]}
+            </button>
+          </th>)}
+          {hasPeer && <th scope="col" className="board-magnet"><span className="visually-hidden">Magnet</span></th>}
+        </tr></thead>
         <tbody>
-          {visible.map((entry) => <tr key={entry.signature}>
-            <th scope="row"><a href={shareUrl("id", entry.signature).href} onClick={(event) => {
-              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-              event.preventDefault();
-              void openArchive(entry.signature);
-            }}>{entry.name}</a><small title={entry.infoHash}>{entry.infoHash.slice(0, 12)}…</small></th>
-            <td>{entry.at ? new Date(entry.at * 1000).toLocaleDateString() : "—"}</td>
-            <td>{size(entry.bytes)}</td>
-            {hasPeer && <td><button type="button" onClick={() => void copyMagnet(entry)}>
-              {copiedSignature === entry.signature ? "Copied" : "Copy magnet"}
-            </button></td>}
-          </tr>)}
-          {!visible.length && !loading && !error && <tr><td colSpan={hasPeer ? 4 : 3}>
-            {term ? "No matching listings in these results." : "No public archive listings found."}
+          {visible.map((entry) => {
+            const category = fileCategories[fileCategory(entry)];
+            const timestamp = new Date((entry.at ?? Number.NaN) * 1000);
+            const date = Number.isNaN(timestamp.getTime()) ? "" : dates.format(timestamp);
+            return <tr key={entry.signature}>
+              <td className="board-category">{category}</td>
+              <th scope="row" className="board-name"><a href={shareUrl("id", entry.signature).href} onClick={(event) => {
+                if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                void openArchive(entry.signature);
+              }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
+              <td className="board-at">{date || "—"}</td>
+              <td className="board-bytes">{size(entry.bytes)}</td>
+              {hasPeer && <td className="board-magnet"><button type="button" disabled={checkingPeer}
+                data-icon={copiedSignature === entry.signature ? "tick" : undefined}
+                aria-label={`Copy magnet for ${entry.name}`} title={copiedSignature === entry.signature ? "Magnet copied" : "Copy magnet"}
+                onClick={() => void copyMagnet(entry)}>
+                {copiedSignature !== entry.signature && <span className="magnet-mark" aria-hidden="true">🧲</span>}
+              </button></td>}
+            </tr>;
+          })}
+          {!visible.length && !loading && !error && <tr><td colSpan={hasPeer ? 5 : 4}>
+            {term || categories.length ? "No matching listings in these results." : "No public archive listings found."}
           </td></tr>}
         </tbody>
       </table>
@@ -168,13 +227,7 @@ export default function ArchiveBoard({ browsing, openArchive, openPublish, openI
     {checkingPeer && <PendingStatus>Checking the BitTorrent peer…</PendingStatus>}
     {magnetStatus && <p role="status">{magnetStatus}</p>}
     {magnet && <input aria-label="BitTorrent magnet" value={magnet} readOnly onFocus={(event) => event.target.select()} />}
-    {(cursor || error) && <button type="button" disabled={loading}
+    {(cursor || error) && <button type="button" data-icon={error ? "arrow_refresh" : "arrow_right"} disabled={loading}
       onClick={() => void load(cursor, controller.current)}>{loading ? "Loading…" : error ? "Retry" : "Load older listings"}</button>}
-    {recent.length > 0 && <details className="board-recent">
-      <summary>Recently opened on this device</summary>
-      <ul>{recent.map((entry) => <li key={entry.signature}>
-        <button type="button" onClick={() => void openArchive(entry.signature)}>{entry.name}</button>
-      </li>)}</ul>
-    </details>}
   </section>;
 }

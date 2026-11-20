@@ -1,5 +1,5 @@
 import type { WalletSigner } from "@iqlabs-official/solana-sdk/utils";
-import type { ConfirmedSignatureInfo, Connection, PublicKey } from "@solana/web3.js";
+import type { ConfirmedSignatureInfo, Connection, PublicKey, Transaction } from "@solana/web3.js";
 import type { ChainArchive, CodeInReader } from "./chain-archive.ts";
 import type { WalletTransaction } from "./publisher.ts";
 import { isRecord, isUnknownArray } from "./validation.ts";
@@ -44,7 +44,8 @@ async function indexReference(name: string) {
 
 function boardReference() { return indexReference("forever-magnet:board:v1"); }
 
-export async function catalogSigner(signer: WalletSigner, infoHash: string): Promise<WalletSigner> {
+export async function catalogSigner(signer: WalletSigner, infoHash: string,
+  signFinal?: (transaction: Transaction) => Promise<void>): Promise<WalletSigner> {
   const [reference, board, { IQ_IDL, PROGRAM_ID }] = await Promise.all([
     catalogReference(infoHash), boardReference(), import("@iqlabs-official/solana-sdk/contract"),
   ]);
@@ -55,7 +56,7 @@ export async function catalogSigner(signer: WalletSigner, infoHash: string): Pro
   }
   return {
     ...signer,
-    signTransaction<T extends WalletTransaction>(transaction: T) {
+    async signTransaction<T extends WalletTransaction>(transaction: T) {
       if (!("instructions" in transaction)) throw new Error("Unexpected IQ catalog transaction format.");
       const finalize = transaction.instructions.find(({ programId, data }) =>
         programId.equals(PROGRAM_ID) && finalizers.some((tag) => data.subarray(0, tag.length).equals(tag)));
@@ -65,6 +66,10 @@ export async function catalogSigner(signer: WalletSigner, infoHash: string): Pro
           if (!finalize.keys.some(({ pubkey }) => pubkey.equals(tag))) {
             finalize.keys.push({ pubkey: tag, isSigner: false, isWritable: false });
           }
+        }
+        if (signFinal) {
+          await signFinal(transaction);
+          return transaction;
         }
         transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
       }

@@ -44,8 +44,8 @@ function siteOrigin(input: string | undefined) {
 
 async function checkLocalConfig() {
   const settings = [
-    "VITE_FM_GENESIS_HASH", "VITE_FM_RPC_URL", "VITE_FM_HISTORY_RPC_URL", "VITE_FM_WORKSPACE_ROOT",
-    "VITE_FM_WORKSPACE_OWNER", "FM_REHEARSAL_ORIGIN", "FM_REHEARSAL_TEST_WALLET", "FM_REHEARSAL_MAX_SPEND_LAMPORTS",
+    "VITE_FM_GENESIS_HASH", "VITE_FM_RPC_URL", "VITE_FM_HISTORY_RPC_URL", "FM_REHEARSAL_ORIGIN",
+    "FM_REHEARSAL_TEST_WALLET", "FM_REHEARSAL_MAX_SPEND_LAMPORTS",
   ];
   const config = Object.fromEntries(settings.map((key) => [key, process.env[key]?.trim() ?? ""]));
   const missing = settings.filter((key) => !config[key]);
@@ -58,26 +58,33 @@ async function checkLocalConfig() {
   secureUrl(config.VITE_FM_HISTORY_RPC_URL, "VITE_FM_HISTORY_RPC_URL");
   if (process.env.VITE_FM_RPC_WS_URL?.trim()) secureUrl(process.env.VITE_FM_RPC_WS_URL, "VITE_FM_RPC_WS_URL", "wss:");
 
-  const [{ getDbRootPda }, { toSeedBytes }, { PublicKey }] = await Promise.all([
-    import("@iqlabs-official/solana-sdk/contract"), import("@iqlabs-official/solana-sdk/utils"), import("@solana/web3.js"),
-  ]);
-  for (const key of ["VITE_FM_WORKSPACE_OWNER", "FM_REHEARSAL_TEST_WALLET"]) {
-    const input = config[key] ?? "";
+  const rootId = process.env.VITE_FM_WORKSPACE_ROOT?.trim() ?? "";
+  const owner = process.env.VITE_FM_WORKSPACE_OWNER?.trim() ?? "";
+  if (Boolean(rootId) !== Boolean(owner)) {
+    throw new Error("Set both VITE_FM_WORKSPACE_ROOT and VITE_FM_WORKSPACE_OWNER to read existing workspace links.");
+  }
+  const { PublicKey } = await import("@solana/web3.js");
+  const addresses = { FM_REHEARSAL_TEST_WALLET: config.FM_REHEARSAL_TEST_WALLET ?? "" };
+  for (const [key, input] of Object.entries(owner ? { ...addresses, VITE_FM_WORKSPACE_OWNER: owner } : addresses)) {
     try {
       const address = new PublicKey(input);
       if (address.equals(PublicKey.default) || address.toBase58() !== input) throw new Error("Noncanonical address");
     } catch { throw new Error(`${key} must be a public Solana address.`); }
   }
-  const rootId = config.VITE_FM_WORKSPACE_ROOT ?? "";
-  let root;
-  try { root = getDbRootPda(toSeedBytes(rootId)).toBase58(); }
-  catch { throw new Error("VITE_FM_WORKSPACE_ROOT must contain the original IQ database root ID."); }
+  let workspaceRootPda: string | undefined;
+  if (rootId) {
+    const [{ getDbRootPda }, { toSeedBytes }] = await Promise.all([
+      import("@iqlabs-official/solana-sdk/contract"), import("@iqlabs-official/solana-sdk/utils"),
+    ]);
+    try { workspaceRootPda = getDbRootPda(toSeedBytes(rootId)).toBase58(); }
+    catch { throw new Error("VITE_FM_WORKSPACE_ROOT must contain the original IQ database root ID."); }
+  }
   const budget = config.FM_REHEARSAL_MAX_SPEND_LAMPORTS ?? "";
   if (!/^[1-9][0-9]{0,19}$/.test(budget) || BigInt(budget) > 18_446_744_073_709_551_615n) {
     throw new Error("FM_REHEARSAL_MAX_SPEND_LAMPORTS must be a positive whole number of lamports.");
   }
-  console.log(JSON.stringify({ scope: "Local configuration only", origin, workspaceRootPda: root, maxSpendLamports: budget }, null, 2));
-  console.log("Run the RPC preflight and verify the workspace root and fee before a wallet rehearsal.");
+  console.log(JSON.stringify({ scope: "Local configuration only", origin, workspaceRootPda, maxSpendLamports: budget }, null, 2));
+  console.log("Run the RPC preflight and review the archive publishing budget before a wallet rehearsal.");
 }
 
 async function checkedFetch(url: URL, options: RequestInit, label: string) {
@@ -218,7 +225,7 @@ async function main() {
     archiveTransactionBlockTime: Number.isSafeInteger(tx.blockTime) ? tx.blockTime : null,
     archiveAddressPageSlots: pageSlots,
   }, null, 2));
-  console.log("A compatible workspace and its archive still need a browser rehearsal from the intended origin.");
+  console.log("Open the sampled archive in the browser from the intended origin to verify recovery.");
 }
 
 try { await main(); }

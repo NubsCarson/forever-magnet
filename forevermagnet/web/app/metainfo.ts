@@ -10,6 +10,7 @@ interface PieceHash { sha1: string }
 
 const MAX_METAINFO_BYTES = 4 * 1024 * 1024;
 export const BLOCK_SIZE = 256 * 1024;
+export const WEB_SEED_PAYLOAD = "payload.bin";
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 export function safeName(value: string) {

@@ -1,6 +1,6 @@
 ---
 name: forever-magnet
-description: Find, verify, download, publish, and organize Forever Magnet Solana archives from a local terminal. Use for v1 infohash or torrent lookup, wallet-signed IQ Code-In, shared workspaces, and the separate Surfpool seeding demo without the web frontend.
+description: Find, verify, download, and publish Forever Magnet Solana archives from a local terminal. Use for v1 infohash or torrent lookup, wallet-signed IQ Code-In, read-only access to existing workspace links, and the separate Surfpool seeding demo without the web frontend.
 ---
 
 # Forever Magnet
@@ -11,7 +11,7 @@ Use the local checkout of [Forever Magnet](https://github.com/NubsCarson/forever
 
 - Use the user's selected Solana network and live RPC. The terminal defaults to the local Surfpool RPC at `http://127.0.0.1:19109`. Get the expected genesis hash from the trusted local demo status or the selected cluster's documentation before any write.
 - Read operations need no wallet. For an authorized write, use the path to a user-selected Solana keypair JSON already on the PC. Ask only for its path and, when needed, its public address. Keep keys and recovery phrases out of chat, logs, commands, and HTTP requests. Verify or derive the public key with `solana-keygen pubkey PATH`.
-- A Surfpool keypair and balance are for the simulated ledger. Use the approved wallet and spend limit if the user requests Mainnet writes. Tell the user what will be public and show the applicable fee or quote before sending. For an uncertain send, check the known transaction or pending workspace ID before considering a retry.
+- A Surfpool keypair and balance are for the simulated ledger. Use the approved wallet and spend limit if the user requests Mainnet writes. Tell the user what will be public and show the applicable fee or quote before sending. For an uncertain send, check the known transaction before considering a retry.
 
 ## Terminal commands
 
@@ -24,13 +24,11 @@ From `forevermagnet/web`, run `npm ci` and build the codec with `node --import t
 | Prepare a publication | `publish FILE` with optional `--torrent PATH`. Review the duplicate check and number of Code-In objects first. |
 | Publish after approval | Repeat `publish` with `--wallet PATH --genesis HASH --send`. An exact match defaults to reuse. Use `--another-copy` only if the user chooses another upload. |
 | List an older archive | `list ARCHIVE_SIGNATURE` checks first. Add `--wallet PATH --genesis HASH --send` to write the small IQ receipt and pay its applicable fees. |
-| Read a workspace | `workspace WORKSPACE_ID --root ID --owner PUBKEY`. The workspace ID is the `workspace` query value, separate from the database root ID. |
-| Create a workspace | `workspace-create "NAME" --root ID --owner PUBKEY` shows the table quote. Add `--editor PUBKEY` if requested. Repeat with `--wallet PATH --genesis HASH --send` after approval. |
-| Link an archive | `workspace-add WORKSPACE_ID ARCHIVE_SIGNATURE --root ID --owner PUBKEY --wallet PATH --genesis HASH --send`. Use an editor wallet. |
+| Read an existing workspace | `workspace WORKSPACE_ID --root ID --owner PUBKEY`. The workspace ID is the `workspace` query value, separate from the database root ID. Use `--before CURSOR` for the next page. |
 
 For another network pass `--rpc URL` and its optional `--ws URL`. Use `--archive-rpc URL` when the live RPC lacks older indexed transactions. If a catalog search finds nothing, describe the result as limited to the indexed history. Continue to support exact inscription links for older archives.
 
-Report the archive signature, infohash and output path for a download, or the confirmed workspace ID and transaction for a write when available. Workspace creation creates one IQ table and its quote includes the root owner's share. Linking uses that table. The terminal publishes ordinary IQ Code-In and the optional catalog listing. Paid peer seeding is a separate prototype.
+Report the archive signature, infohash and output path for a download, or the confirmed inscription or catalog transaction for a write. The terminal publishes ordinary IQ Code-In and optional catalog listings. Paid peer seeding is a separate prototype.
 
 ## Surfpool probe demo
 

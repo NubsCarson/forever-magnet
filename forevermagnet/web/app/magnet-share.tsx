@@ -1,11 +1,12 @@
 import type { ChainArchive } from "./chain-archive.ts";
+import type { ReactNode } from "react";
 import { errorMessage } from "./validation.ts";
 import { useEffect, useRef, useState } from "react";
 import { seedPeerOrigin } from "./gateway.ts";
 import { loadSeedLinks } from "./magnet.ts";
 import PendingStatus from "./pending-status.tsx";
 
-export default function MagnetShare({ archive, busy }: { archive: ChainArchive; busy: boolean }) {
+export default function MagnetShare({ archive, busy, children }: { archive: ChainArchive; busy: boolean; children: ReactNode }) {
   const [links, setLinks] = useState<Awaited<ReturnType<typeof loadSeedLinks>> | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -38,16 +39,19 @@ export default function MagnetShare({ archive, busy }: { archive: ChainArchive; 
     }
   }
 
-  if (!seedPeerOrigin()) return null;
-  return <section className="link-pane" aria-label="Forever Magnet link">
-    <div className="dialog-actions"><button type="button" className="default-button"
-      disabled={busy || loading} onClick={getMagnet}>Copy Forever Magnet</button></div>
+  return <div className="link-pane archive-sharing">
+    <div className="classic-nav archive-actions" role="group" aria-label="Archive controls">
+      {seedPeerOrigin() && <button type="button" className="classic-link magnet-link" disabled={busy || loading} onClick={getMagnet}>
+        <span className="magnet-mark" aria-hidden="true">🧲</span>Copy Forever Magnet
+      </button>}
+      {children}
+    </div>
     {loading && <PendingStatus>Checking BitTorrent peer…</PendingStatus>}
     {status && <p className="muted" role="status">{status}</p>}
     {links && <>
       <input aria-label="BitTorrent magnet" value={links.magnet} readOnly onFocus={(event) => event.target.select()} />
-      <a href={links.torrent} download>Save peer-backed .torrent</a>
+      <a href={links.torrent} data-icon="disk" download>Save peer-backed .torrent</a>
     </>}
     {error && <p className="error" role="alert">{error}</p>}
-  </section>;
+  </div>;
 }

@@ -16,15 +16,15 @@ The RPC-only browser and CLI paths remain available for direct archive recovery 
 
 Use stock IQ Gateway by default for supported archive and catalog reads. Offer a primary gateway and ordered alternatives, with advanced RPC fields for visitors who bring their own providers. The visitor's wallet signs writes.
 
-Keep the main navigation focused on browsing, publishing, and importing magnets. Optional shared collections remain available through About and existing workspace links.
+Keep the main navigation focused on browsing, publishing, and importing magnets. Existing workspace links open in a read-only compatibility viewer when the build sets the original IQ root and owner.
 
 Local magnet import uses the standalone peer's torrent workspace. The workspace downloads originals from reachable swarm peers. The browser verifies the completed snapshot and signs the IQ archive publication with the user's wallet. The hosted site can look up an existing archive by magnet or publish a supplied file and matching .torrent. Fetching a new payload from the swarm requires the loopback peer and local frontend.
 
 ## 1. Prepare the release locally
 
 - Pick the release commit from `main` after Nubs tests the browser and terminal flows. Use the [release checks](../RELEASING.md) and the [hosting guide](../forevermagnet/web/HOSTING.md).
-- In the ignored [Mainnet rehearsal profile](../forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile), record the intended HTTPS origin, live RPC, archival RPC, expected genesis hash, workspace root ID and owner, and the disposable rehearsal wallet and spend cap. Confirm the archival provider can serve both older Code-In transactions and workspace address history from that origin.
-- Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, and archive and workspace share links. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
+- In the ignored [Mainnet rehearsal profile](../forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile), record the intended HTTPS origin, live RPC, archival RPC, expected genesis hash, and the disposable rehearsal wallet and spend cap. For existing workspace links, also record the root and owner and check the archive provider's address history. Confirm the provider can serve older Code-In transactions from the release origin.
+- Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, and archive share links. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
 - From `forevermagnet/web`, inspect the asset list and transaction estimate with `node --import tsx scripts/publish-local-site.ts --plan --git-tree --dist dist-mainnet-rehearsal`. The dry run writes no transactions. Its estimate covers the local publisher's asset format, so budget separately for the IQ Git push, Pages registration, and SNS changes.
 
 ## 2. Publish the frontend to IQ Git Pages after approval
@@ -43,6 +43,6 @@ For an ordinary HTTPS hostname, confirm `https://forevermagnet.sol.site/` with t
 
 ## 4. Verify the live release and retain a rollback target
 
-- Confirm both the Pages URL and the configured domain serve the approved app and `skill.md`. Open a shared workspace and archive link in a fresh browser without a wallet and compare the downloaded bytes with the original. Run the approved wallet rehearsal from the same origin and record the fee and transaction evidence.
+- Confirm both the Pages URL and the configured domain serve the approved app and `skill.md`. Open an archive share link in a fresh browser without a wallet and compare the downloaded bytes with the original. Run the approved wallet rehearsal from the same origin and record the fee and transaction evidence.
 - Keep the last verified tree URL and export. If routing breaks, restore the last working SNS pointer. If the latest Pages build breaks, an approved corrective IQ Git commit can republish the known-good export.
 - Paid BitTorrent seeding remains a separate launch decision. Continue using Surfpool and the local probes for that rehearsal.

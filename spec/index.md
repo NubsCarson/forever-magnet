@@ -3,5 +3,5 @@
 Publish files to IQLabs Code-In and reconstruct them from Solana transaction history in the browser.
 
 - [Publish and recover an archive](./archive/)
-- [Open a shared workspace](./workspaces/)
+- [Read an existing shared archive link](./workspaces/)
 - [Open the frontend from its inscription](./hosting/)

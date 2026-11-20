@@ -2,31 +2,35 @@ import type { PublicKey } from "@solana/web3.js";
 import type { CatalogResult } from "./catalog.ts";
 import type { ArchiveFile, ChainArchive, DownloadProgress } from "./chain-archive.ts";
 import type { ArchiveInput, ConnectionSettings } from "./gateway.ts";
-import type { ArchivePlan, ConnectedWallet, PublishProgress } from "./publisher.ts";
-import type { CopyTarget, Pane, RecentArchive } from "./ui-types.ts";
-import { errorMessage, isRecord, isUnknownArray } from "./validation.ts";
+import type { ArchivePlan, ArchivePublishQuote, ArchivePublishSession, ConnectedWallet, PublishProgress } from "./publisher.ts";
+import type { BoardView, FileCategory } from "./board-location.ts";
+import type { CopyTarget, Pane } from "./ui-types.ts";
+import { errorMessage } from "./validation.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.tsx";
-import ClientIcon from "./client-icon.tsx";
 import WorkspacePanel from "./workspace-panel.tsx";
 import WebSeedPanel from "./web-seed-panel.tsx";
 import MagnetShare from "./magnet-share.tsx";
 import ArchiveBoard from "./archive-board.tsx";
+import { boardUrl, readBoardLocation } from "./board-location.ts";
 import PendingStatus from "./pending-status.tsx";
 import { findCatalogArchive } from "./catalog.ts";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.ts";
 import {
-  applyConnectionSettings, DEFAULT_CONNECTION_SETTINGS, GENESIS_HASH, parseArchiveInput, size,
-  localTorrentOrigin, validateConnectionSettings, validSignature, WALLET_WRITES_ENABLED,
+  applyConnectionSettings, DEFAULT_CONNECTION_SETTINGS, GENESIS_HASH, inscriptionLinks, parseArchiveInput, size,
+  localTorrentOrigin, validateConnectionSettings, WALLET_WRITES_ENABLED,
 } from "./gateway.ts";
 import { importTorrent } from "./magnet.ts";
 import { torrentFileInfoHash } from "./metainfo.ts";
 import { saveDownload, shareUrl } from "./navigation.ts";
-import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, publishCatalogPointer } from "./publisher.ts";
+import {
+  ARCHIVE_UPLOAD_FEE_ENABLED, BLOCK_SIZE, completeArchiveUpload, connectWallet, hasPendingUpload, MAX_FILE_BYTES,
+  prepareArchive, publishArchive, publishCatalogPointer, quoteArchivePublish, returnUploadBalance,
+} from "./publisher.ts";
 import { WEB_SEED_LIMIT } from "./web-seed.ts";
 
 type Stage = { phase: "preparing" | "checking"; progress: number }
-  | ({ phase: "publishing" } & PublishProgress) | { phase: "prepared" | "ready" };
+  | ({ phase: "publishing" } & PublishProgress) | { phase: "prepared" | "quoting" | "returning" | "ready" };
 interface Listing { busy?: boolean; message?: string; error?: string }
 interface Lookup {
   busy?: boolean;
@@ -40,29 +44,15 @@ type Download = DownloadProgress & { signature: string; status: "downloading" };
 type DownloadResult = { status: "completed"; name: string; bytes: number }
   | { status: "errored"; error: string } | { status: "stopped" };
 
-const HISTORY_KEY = "forever-seed:recent-archives";
-const HISTORY_LIMIT = 8;
-const archiveTabs = ["General", "Content", "Blocks", "Links"] as const;
+const archiveSections = { Files: "page_white_text", Blocks: "database", Links: "link" };
 const codecs = ["Raw", "DEFLATE", "Zstandard", "Brotli"];
+const solAmount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
 
 function Meter({ value, label }: { value: number; label: string }) {
   return <div className="meter">
     <progress max="100" value={value} aria-label={label} />
     <span>{value}%</span>
   </div>;
-}
-
-function recentArchives(): RecentArchive[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
-    if (!isUnknownArray(stored)) return [];
-    return stored.filter((archive: unknown): archive is RecentArchive => isRecord(archive) && validSignature(archive.signature)
-      && typeof archive.name === "string" && typeof archive.bytes === "number" && Number.isSafeInteger(archive.bytes)
-      && archive.bytes > 0 && typeof archive.pieces === "number" && Number.isSafeInteger(archive.pieces)
-      && archive.pieces > 0).slice(0, HISTORY_LIMIT);
-  } catch {
-    return [];
-  }
 }
 
 async function checkPreparedCatalog(plan: ArchivePlan, signal: AbortSignal): Promise<CatalogResult> {
@@ -80,18 +70,21 @@ export default function Home() {
   const lookupField = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController>(null);
   const pendingLookup = useRef<AbortController>(null);
-  const workspaceWrite = useRef(false);
+  const webSeedWrite = useRef(false);
   const displayedUrl = useRef(window.location.href);
   const receipts = useRef<string[]>([]);
+  const uploadSession = useRef<ArchivePublishSession>({});
   const [wallet, setWallet] = useState<ConnectedWallet | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState("");
-  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [webSeedBusy, setWebSeedBusy] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [workspaceSeed, setWorkspaceSeed] = useState(() => new URLSearchParams(window.location.search).get("workspace"));
   const [file, setFile] = useState<File | null>(null);
   const [metainfo, setMetainfo] = useState<File | null>(null);
   const [plan, setPlan] = useState<ArchivePlan | null>(null);
+  const [uploadApproval, setUploadApproval] = useState<{ quote: ArchivePublishQuote; owner: string } | null>(null);
+  const [uploadRecovery, setUploadRecovery] = useState<{ receipt?: string } | null>(null);
   const [catalog, setCatalog] = useState<CatalogResult | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -101,51 +94,46 @@ export default function Home() {
   const [asset, setAsset] = useState<ChainArchive | null>(null);
   const [download, setDownload] = useState<Download | null>(null);
   const [downloadResults, setDownloadResults] = useState<Record<string, DownloadResult>>({});
-  const [recent, setRecent] = useState(recentArchives);
   const [copied, setCopied] = useState("");
   const [drag, setDrag] = useState(false);
   const [pane, setPane] = useState<Pane>(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.has("id") || query.get("view") === "add-link") return "lookup";
-    if (query.has("workspace") || query.get("view") === "workspaces") return "workspace";
+    if (query.has("workspace")) return "workspace";
     return query.get("view") === "publish" ? "draft" : "board";
   });
-  const [browsing, setBrowsing] = useState(() => new URLSearchParams(window.location.search).get("view") === "browse");
-  const [tab, setTab] = useState<(typeof archiveTabs)[number]>("General");
-  const writing = stage?.phase === "preparing" || stage?.phase === "checking" || stage?.phase === "publishing";
-  const busy = writing || Boolean(download) || workspaceBusy || Boolean(listing?.busy) || Boolean(lookup.importing);
+  const [boardLocation, setBoardLocation] = useState(() => readBoardLocation(new URLSearchParams(window.location.search)));
+  const [archiveSection, setArchiveSection] = useState<keyof typeof archiveSections | null>(null);
+  const writing = stage?.phase === "preparing" || stage?.phase === "publishing";
+  const busy = writing || stage?.phase === "checking" || stage?.phase === "quoting" || stage?.phase === "returning"
+    || Boolean(download) || webSeedBusy || Boolean(listing?.busy) || Boolean(lookup.importing);
+  const uploadPending = Boolean(uploadSession.current.started);
+  const uploadQuote = uploadApproval && uploadApproval.owner === wallet?.address ? uploadApproval.quote : null;
+  const uploadWalletMismatch = uploadPending && !uploadQuote;
+  const storedUploadPending = Boolean(wallet && hasPendingUpload(wallet));
+  const canRecoverUpload = uploadPending ? !uploadWalletMismatch : storedUploadPending;
+  const draftLocked = busy || uploadPending;
+  const recoveredReceipt = uploadRecovery?.receipt;
 
   const navigate = useCallback((url: URL) => {
     if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
     displayedUrl.current = window.location.href;
   }, []);
 
-  const openWorkspaceRoute = useCallback((seed: string) => {
-    setWorkspaceSeed(seed);
-    navigate(shareUrl("workspace", seed));
-  }, [navigate]);
-
-  const onWriteBusy = useCallback((value: boolean) => {
-    workspaceWrite.current = value;
-    setWorkspaceBusy(value);
+  const onWebSeedWriteBusy = useCallback((value: boolean) => {
+    webSeedWrite.current = value;
+    setWebSeedBusy(value);
   }, []);
 
-  useEffect(() => {
-    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(recent)); }
-    catch { /* Storage may be disabled in this browser. */ }
-  }, [recent]);
-
   const showArchive = useCallback((archive: ChainArchive) => {
-    const { signature: id, name, bytes, pieces } = archive;
+    const id = archive.signature;
     if (new URLSearchParams(window.location.search).get("id") !== id) navigate(shareUrl("id", id));
     setAsset(archive);
     setSignature(id);
     setPane("archive");
-    setTab("General");
+    setArchiveSection(null);
     setLookup({ busy: false, error: "" });
     setListing(null);
-    setRecent((entries) => [{ signature: id, name, bytes, pieces },
-      ...entries.filter((entry) => entry.signature !== id)].slice(0, HISTORY_LIMIT));
   }, [navigate]);
 
   useEffect(() => {
@@ -163,26 +151,30 @@ export default function Home() {
 
   function clearPlan() {
     receipts.current = [];
+    uploadSession.current = {};
     setPlan(null);
+    setUploadApproval(null);
+    setUploadRecovery(null);
     setCatalog(null);
     setStage(null);
     setError("");
   }
 
   function select(candidate?: File) {
-    if (!candidate || active.current || workspaceWrite.current) return;
+    if (!candidate || active.current || webSeedWrite.current || uploadSession.current.started) return false;
     inspectDraft();
     if (!candidate.size || candidate.size > MAX_FILE_BYTES) {
       setError("Choose a nonempty file up to 100 MiB.");
-      return;
+      return false;
     }
     if (file) setMetainfo(null);
     setFile(candidate);
     clearPlan();
+    return true;
   }
 
   async function connect() {
-    if (connecting) return;
+    if (wallet || connecting || busy || active.current || webSeedWrite.current) return;
     setWalletError("");
     setConnecting(true);
     try { setWallet(await connectWallet()); }
@@ -190,8 +182,19 @@ export default function Home() {
     finally { setConnecting(false); }
   }
 
+  async function disconnect() {
+    if (!wallet || connecting || busy || active.current || webSeedWrite.current) return;
+    setWalletError("");
+    setConnecting(true);
+    try {
+      await wallet.provider.disconnect?.();
+      setWallet(null);
+    } catch (failure) { setWalletError(errorMessage(failure)); }
+    finally { setConnecting(false); }
+  }
+
   async function prepare(candidate: File, metadata: Blob | null) {
-    if (active.current) return;
+    if (active.current || webSeedWrite.current || uploadSession.current.started) return;
     setError("");
     setCopied("");
     const control = new AbortController();
@@ -209,6 +212,8 @@ export default function Home() {
       control.signal.throwIfAborted();
       receipts.current = [];
       setPlan(result);
+      setUploadApproval(null);
+      setUploadRecovery(null);
       setCatalog(matches);
       setStage({ phase: "prepared" });
     } catch (failure) {
@@ -221,14 +226,54 @@ export default function Home() {
     }
   }
 
+  async function reviewUploadFee() {
+    if (!plan || !wallet || !WALLET_WRITES_ENABLED || active.current || uploadWalletMismatch) return;
+    const control = new AbortController();
+    active.current = control;
+    setStage({ phase: "quoting" });
+    setError("");
+    try {
+      const quote = await quoteArchivePublish(plan, wallet, control.signal);
+      control.signal.throwIfAborted();
+      if (!quote) throw new Error("The upload fee is unavailable.");
+      setUploadApproval({ quote, owner: wallet.address });
+    } catch (failure) {
+      if (!control.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      if (!control.signal.aborted) setStage({ phase: "prepared" });
+      active.current = null;
+    }
+  }
+
+  async function reclaimUploadBalance() {
+    if (!wallet || !canRecoverUpload || !WALLET_WRITES_ENABLED || active.current) return;
+    const control = new AbortController();
+    active.current = control;
+    setStage({ phase: "returning" });
+    setError("");
+    try {
+      const session = uploadSession.current.started ? uploadSession.current : {};
+      const receipt = await returnUploadBalance(wallet, session, control.signal);
+      control.signal.throwIfAborted();
+      uploadSession.current = {};
+      setUploadApproval(null);
+      setUploadRecovery(receipt ? { receipt } : {});
+    } catch (failure) {
+      if (!control.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      if (!control.signal.aborted) setStage(plan ? { phase: "prepared" } : null);
+      active.current = null;
+    }
+  }
+
   async function publish() {
-    if (!plan || !wallet || !WALLET_WRITES_ENABLED || active.current) return;
+    if (!plan || !wallet || !WALLET_WRITES_ENABLED || active.current || (ARCHIVE_UPLOAD_FEE_ENABLED && !uploadQuote)) return;
     const control = new AbortController();
     active.current = control;
     setError("");
     setCopied("");
     try {
-      if (!catalog?.archive && !receipts.current.some(Boolean)) {
+      if (!catalog?.archive && !canRecoverUpload && !receipts.current.some(Boolean)) {
         setStage({ phase: "checking", progress: 100 });
         const matches = await checkPreparedCatalog(plan, control.signal);
         control.signal.throwIfAborted();
@@ -240,7 +285,7 @@ export default function Home() {
       }
       setStage({ phase: "publishing", done: 0, total: plan.blocks.length + 1, percent: 0 });
       const id = await publishArchive(plan, wallet, receipts.current, control.signal, (progress) =>
-        setStage({ phase: "publishing", ...progress }));
+        setStage({ phase: "publishing", ...progress }), uploadQuote, uploadSession.current);
       control.signal.throwIfAborted();
       pendingLookup.current?.abort();
       setLookup({ busy: false, error: "" });
@@ -249,13 +294,17 @@ export default function Home() {
       if (archive.sha256 !== plan.sha256 || archive.bytes !== plan.bytes || archive.info_hash !== plan.infoHash) {
         throw new Error("The on-chain archive manifest differs from the prepared archive.");
       }
+      if (uploadSession.current.started) await completeArchiveUpload(wallet, uploadSession.current, control.signal);
+      control.signal.throwIfAborted();
       showArchive(archive);
       setStage({ phase: "ready" });
       setFile(null);
       setMetainfo(null);
       setPlan(null);
+      setUploadApproval(null);
       setCatalog(null);
       receipts.current = [];
+      uploadSession.current = {};
     } catch (failure) {
       if (!control.signal.aborted) {
         setError(errorMessage(failure));
@@ -267,7 +316,7 @@ export default function Home() {
   }
 
   const openArchive = useCallback(async (value: string | File) => {
-    if (active.current || workspaceWrite.current) return;
+    if (active.current || webSeedWrite.current || uploadSession.current.started) return;
     pendingLookup.current?.abort();
     const control = new AbortController();
     pendingLookup.current = control;
@@ -319,9 +368,12 @@ export default function Home() {
       const { file: payload, metainfo: original } = await importTorrent(source.magnet, source.infoHash, control.signal,
         (progress) => setLookup({ importSource: source, importing: true, progress, error: "" }));
       control.signal.throwIfAborted();
-      select(payload);
+      pendingLookup.current = null;
+      if (!select(payload)) {
+        setLookup({ importSource: source, error: "" });
+        return;
+      }
       setMetainfo(original);
-      setLookup({ error: "" });
       await prepare(payload, original);
     } catch (failure) {
       if (!control.signal.aborted) setLookup({ importSource: source, error: errorMessage(failure) });
@@ -331,7 +383,7 @@ export default function Home() {
   }
 
   async function listArchive() {
-    if (!activeArchive || !wallet || !WALLET_WRITES_ENABLED || active.current || workspaceWrite.current) return;
+    if (!activeArchive || !wallet || !WALLET_WRITES_ENABLED || active.current || webSeedWrite.current) return;
     const control = new AbortController();
     active.current = control;
     setListing({ busy: true });
@@ -349,12 +401,13 @@ export default function Home() {
   }
 
   function installConnections(settings: ConnectionSettings) {
-    if (active.current || workspaceWrite.current) throw new Error("Wait for the active transfer or workspace write to finish.");
+    if (active.current || webSeedWrite.current) throw new Error("Wait for the active transfer or web seed write to finish.");
     const saved = applyConnectionSettings(settings);
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
     setError("");
     setCatalog(null);
+    if (!uploadSession.current.started) setUploadApproval(null);
     setListing(null);
     setWalletError("");
     setConnectionRevision((revision) => revision + 1);
@@ -373,7 +426,7 @@ export default function Home() {
 
   useEffect(() => {
     function restoreLocation() {
-      if (active.current || workspaceWrite.current) {
+      if (active.current || webSeedWrite.current || uploadSession.current.started) {
         window.history.pushState(window.history.state, "", displayedUrl.current);
         return;
       }
@@ -382,12 +435,12 @@ export default function Home() {
       setLookup({ busy: false, error: "" });
       setCopied("");
       const query = new URLSearchParams(window.location.search);
-      setBrowsing(query.get("view") === "browse");
+      setBoardLocation(readBoardLocation(query));
       const id = query.get("id");
       if (query.has("id")) {
         if (query.has("workspace")) setWorkspaceSeed(query.get("workspace"));
         void openArchive(id ?? "");
-      } else if (query.has("workspace") || query.get("view") === "workspaces") {
+      } else if (query.has("workspace")) {
         setWorkspaceSeed(query.get("workspace"));
         setPane("workspace");
       } else {
@@ -405,16 +458,16 @@ export default function Home() {
   }, [openArchive]);
 
   useEffect(() => {
-    if (stage?.phase !== "publishing" && !workspaceBusy && !listing?.busy) return;
+    if (stage?.phase !== "publishing" && stage?.phase !== "returning" && !uploadPending && !webSeedBusy && !listing?.busy) return;
     function confirmLeave(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = true; }
     window.addEventListener("beforeunload", confirmLeave);
     return () => window.removeEventListener("beforeunload", confirmLeave);
-  }, [stage?.phase, workspaceBusy, listing?.busy]);
+  }, [stage?.phase, uploadPending, webSeedBusy, listing?.busy]);
 
   async function downloadFromSolana(entry?: ArchiveFile | null) {
     if (!asset || active.current) return;
     if (!entry) {
-      setTab("Content");
+      setArchiveSection("Files");
       return;
     }
     const control = new AbortController();
@@ -448,7 +501,7 @@ export default function Home() {
       return true;
     } catch {
       setCopied("failure");
-      if (kind === "share") setTab("Links");
+      if (kind === "share") setArchiveSection("Links");
       return false;
     }
   }
@@ -461,13 +514,14 @@ export default function Home() {
   const downloadResult = activeArchive && downloadResults[activeArchive.signature];
   const draftPercent = writing ? Math.min(100, Math.max(0, percent ?? 0)) : plan ? 100 : 0;
   const archiveLink = activeArchive ? shareUrl("id", activeArchive.signature).href : undefined;
+  const explorerLinks = activeArchive ? inscriptionLinks(activeArchive.signature) : [];
 
   function addFile() {
-    if (!busy && !active.current && !workspaceWrite.current) picker.current?.click();
+    if (!draftLocked && !active.current && !webSeedWrite.current) picker.current?.click();
   }
 
   function inspectDraft() {
-    if (busy || active.current || workspaceWrite.current) return;
+    if (draftLocked || active.current || webSeedWrite.current) return;
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
     navigate(shareUrl("view", "publish"));
@@ -475,7 +529,7 @@ export default function Home() {
   }
 
   function openInscription() {
-    if (busy || active.current || workspaceWrite.current) return;
+    if (draftLocked || active.current || webSeedWrite.current) return;
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
     setSignature("");
@@ -485,43 +539,54 @@ export default function Home() {
     lookupField.current?.focus();
   }
 
-  function openWorkspaces() {
-    if (busy || active.current || workspaceWrite.current) return;
+  function openBoard(view: BoardView = "home", query = "", categories: FileCategory[] = []) {
+    if (draftLocked || active.current || webSeedWrite.current) return;
     pendingLookup.current?.abort();
     setLookup({ busy: false, error: "" });
-    setCopied("");
-    navigate(workspaceSeed ? shareUrl("workspace", workspaceSeed) : shareUrl("view", "workspaces"));
-    setPane("workspace");
-  }
-
-  function openBoard(browse = false) {
-    if (busy || active.current || workspaceWrite.current) return;
-    pendingLookup.current?.abort();
-    setLookup({ busy: false, error: "" });
-    navigate(browse ? shareUrl("view", "browse") : shareUrl());
-    setBrowsing(browse);
+    const location = { view, query, categories };
+    navigate(boardUrl(location));
+    setBoardLocation(location);
     setPane("board");
   }
 
+  function updateBoardCategories(categories: FileCategory[]) {
+    const location = { ...boardLocation, categories };
+    if (location.view === "browse" || location.view === "recent") {
+      const url = boardUrl(location);
+      window.history.replaceState(window.history.state, "", url);
+      displayedUrl.current = url.href;
+    }
+    setBoardLocation(location);
+  }
+
+  function searchBoard(query: string) {
+    let parsed;
+    try { parsed = parseArchiveInput(query); }
+    catch { /* Plain names filter the public board. */ }
+    if (parsed && parsed.kind !== "external") void openArchive(query);
+    else openBoard("browse", query.trim(), pane === "board" ? boardLocation.categories : []);
+  }
+
   return (
-    <div className={pane === "board" && !browsing ? "client-window partner-home" : "client-window"}>
-      <SiteHeader archive={activeArchive} archiveLink={archiveLink} busy={busy} copy={copy} goHome={() => openBoard()}
-        openBrowse={() => openBoard(true)}
+    <div className={pane === "board" && boardLocation.view === "home" ? "client-window partner-home" : "client-window"}>
+      <SiteHeader busy={busy} uploadPending={uploadPending} copy={copy} walletAddress={wallet?.address ?? null} connecting={connecting}
+        walletError={walletError} connect={connect} disconnect={disconnect} goHome={() => openBoard()}
+        boardView={boardLocation.view} openBrowse={() => openBoard("categories")} openRecent={() => openBoard("recent")}
+        searchBoard={searchBoard}
         openPublish={inspectDraft} pane={pane}
         onSaveConnections={saveConnections} onResetConnections={() => installConnections(DEFAULT_CONNECTION_SETTINGS)}
-        downloadArchive={() => void downloadFromSolana(asset?.singleFile ? asset.files[0] : null)}
-        stopDownload={download ? () => active.current?.abort() : undefined}
-        openInscription={openInscription}
-        openWorkspaces={openWorkspaces} />
+        openInscription={openInscription} />
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
-        {pane === "board" ? <ArchiveBoard key={connectionRevision} browsing={browsing} openArchive={openArchive}
-          openPublish={inspectDraft} openImport={openInscription}
-          openBrowse={() => openBoard(true)} openSearch={() => openBoard()} recent={recent} />
-          : pane === "workspace" ? <WorkspacePanel wallet={wallet} connect={connect} connecting={connecting}
-          archive={asset} openArchive={openArchive} copy={copy} copied={copied} walletError={walletError}
-          routeSeed={workspaceSeed} onWorkspaceOpen={openWorkspaceRoute} onWriteBusy={onWriteBusy}
+        {pane === "board" ? <ArchiveBoard key={`${connectionRevision}:${boardLocation.view}`} location={boardLocation}
+          openArchive={openArchive} searchBoard={searchBoard} openPublish={inspectDraft} openImport={openInscription}
+          onQueryChange={(query) => setBoardLocation((current) => ({ ...current, query }))}
+          onCategoriesChange={updateBoardCategories}
+          openBrowse={() => openBoard("categories")} openRecent={() => openBoard("recent")}
+          openCategory={(category) => openBoard("browse", "", category ? [category] : [])} openSearch={() => openBoard()} />
+          : pane === "workspace" && workspaceSeed !== null ? <WorkspacePanel openArchive={openArchive} copy={copy} copied={copied}
+          routeSeed={workspaceSeed}
           connectionRevision={connectionRevision} />
           : <div className="main-pane">
           <section className="inspector" aria-label={activeArchive ? "Archive details" : pane === "lookup" ? "Open an archive" : "Publish"}>
@@ -534,31 +599,36 @@ export default function Home() {
                   <h2>Publish a file</h2><span className="muted">{size(MAX_FILE_BYTES)} maximum</span>
                 </div>
                 <div className={drag ? "payload-field drag" : "payload-field"}
-                  onDragOver={(event) => { event.preventDefault(); if (!busy) setDrag(true); }}
+                  onDragOver={(event) => { event.preventDefault(); if (!draftLocked) setDrag(true); }}
                   onDragLeave={() => setDrag(false)}
                   onDrop={(event) => { event.preventDefault(); setDrag(false); select(event.dataTransfer.files[0]); }}>
-                  <ClientIcon name="draft" size={25} />
                   <div className="payload-name">
-                    <strong>{file ? file.name : "Drop a payload file here"}</strong>
+                    <strong>{file ? file.name : "Drop a file here"}</strong>
                     <span>{file ? size(file.size) : "or choose a file from this device"}</span>
                   </div>
-                  <button type="button" disabled={busy} onClick={addFile}>{file ? "Replace…" : "Browse…"}</button>
+                  <button type="button" data-icon="folder" disabled={draftLocked} onClick={addFile}>{file ? "Replace…" : "Browse…"}</button>
                 </div>
                 <div className="torrent-field">
                   <div><strong>{metainfo ? metainfo.name : "Existing .torrent"}</strong>
                     <span>Optional · Preserve the infohash of a public single-file v1 torrent</span></div>
                   <input className="visually-hidden" type="file" ref={torrentPicker} tabIndex={-1}
                     aria-label="Existing single-file .torrent (optional)" accept=".torrent,application/x-bittorrent"
-                    disabled={busy} onChange={(event) => { setMetainfo(event.target.files?.[0] ?? null); clearPlan(); }} />
-                  {metainfo ? <button type="button" disabled={busy} onClick={() => {
+                    disabled={draftLocked} onChange={(event) => { setMetainfo(event.target.files?.[0] ?? null); clearPlan(); }} />
+                  {metainfo ? <button type="button" data-icon="cross" disabled={draftLocked} onClick={() => {
                     if (torrentPicker.current) torrentPicker.current.value = "";
                     setMetainfo(null);
                     clearPlan();
-                  }}>Clear torrent</button> : <button type="button" disabled={busy}
+                  }}>Clear torrent</button> : <button type="button" data-icon="attach" disabled={draftLocked}
                     onClick={() => torrentPicker.current?.click()}>Attach .torrent…</button>}
                 </div>
                 {!WALLET_WRITES_ENABLED && <p className="muted">Publishing requires a Solana RPC and its network genesis hash.</p>}
-                {(error || (!wallet && walletError)) && <p className="error" role="alert">{error || walletError}</p>}
+                {error && <p className="error" role="alert">{error}</p>}
+                {uploadRecovery && <p role="status">{recoveredReceipt
+                  ? "Burner session closed. This archive was already published."
+                  : "Burner session closed."}</p>}
+                {storedUploadPending && !uploadPending && !busy && <p role="status">
+                  You have a pending burner session. Prepare the same file and any attached .torrent to resume,
+                  or return its unused funds.</p>}
                 {plan && <div className="prepared">
                   <h3>Prepared archive</h3>
                   <dl className="properties">
@@ -567,7 +637,27 @@ export default function Home() {
                     <dt>Code-In objects</dt><dd>{plan.blocks.length + 1}</dd>
                     <dt>Infohash</dt><dd className="digest">{plan.infoHash}</dd>
                   </dl>
-                  <p className="muted">Your wallet approves the Code-In transactions and pays the fees.</p>
+                  {uploadQuote && <>
+                    <h3>Upload costs</h3>
+                    <dl className="properties">
+                      <dt>App upload fee</dt><dd>{solAmount.format(uploadQuote.appFeeLamports / 1_000_000_000)} SOL</dd>
+                      {uploadQuote.retainedRentLamports > 0 && <>
+                        <dt>First-time IQ account rent</dt><dd>{solAmount.format(uploadQuote.retainedRentLamports / 1_000_000_000)} SOL</dd>
+                      </>}
+                      <dt>Maximum wallet funding</dt><dd>{solAmount.format(uploadQuote.fundingLamports / 1_000_000_000)} SOL</dd>
+                      <dt>Fee recipient</dt><dd className="digest">{uploadQuote.recipient}</dd>
+                    </dl>
+                    <p className="muted">Your wallet funds the burner and pays the funding transaction's network fee.
+                      The burner pays IQ and Solana costs and pays the app fee once when the archive is published.
+                      Unused spendable funds return to your wallet. Solana holds any rent reserved for IQ accounts.</p>
+                  </>}
+                  {ARCHIVE_UPLOAD_FEE_ENABLED && !uploadQuote && !uploadPending && <p className="muted">
+                    Reviewing the fee asks your wallet to sign a message to unlock your burner.
+                    Publishing requires separate wallet approval for the SOL deposit.</p>}
+                  {!ARCHIVE_UPLOAD_FEE_ENABLED && <p className="muted">Your wallet approves the Code-In transactions and pays the fees.</p>}
+                  {uploadPending && !busy && <p role="status">{uploadWalletMismatch
+                    ? "Reconnect the wallet that started this upload."
+                    : "Resume this upload or return the unused burner balance before replacing the file."}</p>}
                   {catalog?.archive && <p role="status">
                     Matching archive found. Open it to reuse the existing copy without paying to upload.
                   </p>}
@@ -576,21 +666,33 @@ export default function Home() {
                   </p>}
                 </div>}
                 {stage?.phase === "checking" && <PendingStatus>Checking the archive catalog…</PendingStatus>}
-                {writing && stage.phase !== "checking" && <div className="progress-status" role="status">
+                {stage?.phase === "quoting" && <PendingStatus>Calculating upload costs…</PendingStatus>}
+                {stage?.phase === "returning" && <PendingStatus>Returning unused burner funds…</PendingStatus>}
+                {writing && <div className="progress-status" role="status">
                   <span>{stage.phase === "publishing" ? `Writing on IQ · ${stage.done}/${stage.total} verified`
                     : "Preparing in this browser"}</span>
                   <Meter value={draftPercent} label="Preparation or publication progress" />
                 </div>}
                 <div className="dialog-actions">
-                  {!plan ? <button type="submit" className="default-button" disabled={!file || busy}>Prepare file</button>
+                  {recoveredReceipt && <button type="button" data-icon="folder_go" disabled={draftLocked}
+                    onClick={() => void openArchive(recoveredReceipt)}>Open archive</button>}
+                  {(canRecoverUpload || uploadWalletMismatch) && <button type="button" data-icon="coins"
+                    disabled={busy || uploadWalletMismatch || !WALLET_WRITES_ENABLED} onClick={reclaimUploadBalance}>
+                    Return unused funds</button>}
+                  {!plan ? <button type="submit" className="default-button" data-icon="package" disabled={!file || busy}>Prepare file</button>
                     : <>
-                      {catalog?.archive && <button type="button" className="default-button" disabled={busy}
+                      {catalog?.archive && <button type="button" className="default-button" data-icon="folder_go" disabled={draftLocked}
                         onClick={() => { if (catalog.archive) showArchive(catalog.archive); }}>Open existing archive</button>}
-                      {!wallet && <button type="button" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
+                      {!wallet && <button type="button" data-icon="key" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
                         onClick={connect}>{connecting ? "Connecting…" : "Connect wallet"}</button>}
-                      <button type="button" className={catalog?.archive ? undefined : "default-button"}
-                        disabled={!wallet || busy || !WALLET_WRITES_ENABLED || stage?.phase === "ready"}
-                        onClick={publish}>{catalog?.archive ? "Publish another copy" : "Publish with wallet"}</button>
+                      {ARCHIVE_UPLOAD_FEE_ENABLED && !uploadQuote
+                        ? <button type="button" data-icon="coins" className={catalog?.archive ? undefined : "default-button"}
+                          disabled={!wallet || busy || !WALLET_WRITES_ENABLED || uploadWalletMismatch} onClick={reviewUploadFee}>Review upload fee</button>
+                        : <button type="button" data-icon="page_white_put" className={catalog?.archive ? undefined : "default-button"}
+                          disabled={!wallet || busy || !WALLET_WRITES_ENABLED || stage?.phase === "ready"} onClick={publish}>
+                          {canRecoverUpload ? "Resume upload" : uploadQuote ? "Fund burner and publish"
+                            : catalog?.archive ? "Publish another copy" : "Publish with wallet"}
+                        </button>}
                     </>}
                 </div>
               </form>}
@@ -608,7 +710,7 @@ export default function Home() {
                   }}
                     placeholder="Enter a signature, link, or infohash" spellCheck={false}
                     autoFocus={new URLSearchParams(window.location.search).get("view") === "add-link"} />
-                  <button type="submit" className="default-button" disabled={!signature.trim() || lookup.busy || lookup.importing}>
+                  <button type="submit" className="default-button" data-icon="folder_go" disabled={!signature.trim() || lookup.busy || lookup.importing}>
                     {lookup.busy ? "Opening…" : "Open"}
                   </button>
                 </div>
@@ -619,7 +721,7 @@ export default function Home() {
                     event.target.value = "";
                     if (torrent) void openArchive(torrent);
                   }} />
-                <div className="dialog-actions"><button type="button" disabled={lookup.busy || lookup.importing}
+                <div className="dialog-actions"><button type="button" data-icon="page_white_find" disabled={lookup.busy || lookup.importing}
                   onClick={() => catalogPicker.current?.click()}>Find using .torrent…</button></div>
                 {lookup.busy && <PendingStatus>Opening archive…</PendingStatus>}
                 {lookup.notice && <p className="muted" role="status">{lookup.notice}</p>}
@@ -629,25 +731,47 @@ export default function Home() {
                       : <div className="progress-status" role="status"><span>Downloading from peers</span>
                         <Meter value={lookup.progress} label="Torrent download progress" />
                       </div>}
-                    <button type="button" onClick={() => {
+                    <button type="button" data-icon="control_stop" onClick={() => {
                       pendingLookup.current?.abort();
                       setLookup({ importSource: lookup.importSource ?? null, notice: "Stopped waiting. The local peer may continue the download.", error: "" });
                     }}>Stop waiting</button>
-                  </> : <button type="button" onClick={downloadMagnet}>Clone magnet from peers</button>}
+                  </> : <button type="button" data-icon="link_add" onClick={downloadMagnet}>Clone magnet from peers</button>}
                 </div>}
                 {lookup.importSource && !localTorrentOrigin() &&
                   <p className="muted">Open Forever Magnet with its local BitTorrent peer to clone from this swarm.</p>}
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
               </form>}
               {activeArchive && <div className="archive-details">
-                <div className="archive-heading">
-                  <ClientIcon name="archive" size={24} />
-                  <div><h2>{activeArchive.name}</h2><p>Ready to share</p></div>
+                <header className="archive-heading"><h2>{activeArchive.name}</h2></header>
+                <div className="archive-metadata">
+                  <dl className="properties">
+                    <dt>Size</dt><dd>{size(activeArchive.bytes)}</dd>
+                    <dt>Storage blocks</dt><dd>{activeArchive.pieces}</dd>
+                    <dt>Source</dt><dd>Solana Code-In</dd>
+                    {activeArchive.mime && <><dt>Content type</dt><dd>{activeArchive.mime}</dd></>}
+                  </dl>
+                  <dl className="properties">
+                    <dt>Info Hash v1</dt><dd className="digest">{activeArchive.info_hash}</dd>
+                    <dt>SHA-256</dt><dd className="digest">{activeArchive.sha256}</dd>
+                    <dt>Inscription</dt><dd>
+                      <span className="digest">{activeArchive.signature}</span>
+                      {explorerLinks.length > 0 && <div className="inscription-links">
+                        {explorerLinks.map(({ label, href }) => <a key={label} href={href} target="_blank" rel="noopener noreferrer" data-icon="link">{label}</a>)}
+                      </div>}
+                    </dd>
+                  </dl>
                 </div>
-                <MagnetShare key={activeArchive.signature} archive={activeArchive} busy={busy} />
-                {tab !== "Links" && activeArchive.singleFile && activeArchive.bytes <= WEB_SEED_LIMIT &&
-                  <div className="dialog-actions"><button type="button" disabled={busy}
-                    onClick={() => setTab("Links")}>Get IQ-backed .torrent</button></div>}
+                <MagnetShare key={activeArchive.signature} archive={activeArchive} busy={busy}>
+                  <button type="button" className="classic-link" data-icon="arrow_down" disabled={busy}
+                    onClick={() => void downloadFromSolana(activeArchive.singleFile ? activeArchive.files[0] : null)}>Download</button>
+                  {download && <button type="button" className="classic-link" data-icon="control_stop"
+                    onClick={() => active.current?.abort()}>Stop</button>}
+                  <button type="button" className="classic-link" data-icon="page_white_copy" disabled={!archiveLink}
+                    onClick={() => { if (archiveLink) void copy(archiveLink, "share"); }}>Copy Link</button>
+                </MagnetShare>
+                {archiveSection !== "Links" && activeArchive.singleFile && activeArchive.bytes <= WEB_SEED_LIMIT &&
+                  <div className="dialog-actions"><button type="button" data-icon="package" disabled={busy}
+                    onClick={() => setArchiveSection("Links")}>Get IQ-backed .torrent</button></div>}
                 {download && <div className="progress-status" role="status">
                   <span>Checking blocks · {download.done}/{download.total}</span>
                   <Meter value={downloadPercent} label="Download verification progress" />
@@ -656,56 +780,49 @@ export default function Home() {
                   <p className="download-verified" role="status">✓ Verified download · {downloadResult.name}</p>}
                 {!download && downloadResult?.status === "stopped" && <p className="muted" role="status">Download stopped.</p>}
                 {!download && downloadResult?.status === "errored" && <p className="error" role="alert">{downloadResult.error}</p>}
-                {tab === "General" && <dl className="properties">
-                  <dt>Size</dt><dd>{size(activeArchive.bytes)}</dd>
-                  <dt>Storage blocks</dt><dd>{activeArchive.pieces}</dd>
-                  <dt>Source</dt><dd>Solana Code-In</dd>
-                  {activeArchive.mime && <><dt>Content type</dt><dd>{activeArchive.mime}</dd></>}
-                  <dt>Info Hash v1</dt><dd className="digest">{activeArchive.info_hash}</dd>
-                  <dt>SHA-256</dt><dd className="digest">{activeArchive.sha256}</dd>
-                  <dt>Inscription</dt><dd className="digest">{activeArchive.signature}</dd>
-                </dl>}
-                {tab === "Content" && <table className="content-table">
-                  <thead><tr><th scope="col">File</th><th scope="col">Size</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
-                  <tbody>{activeArchive.files.map((entry) => <tr key={entry.name}>
-                    <th scope="row">{entry.name}</th><td>{size(entry.bytes)}</td><td>
-                      <button type="button" disabled={busy} onClick={() => void downloadFromSolana(entry)}>Download</button>
-                    </td>
-                  </tr>)}</tbody>
-                </table>}
-                {tab === "Blocks" && <table className="content-table block-table">
-                  <thead><tr><th scope="col">Block</th><th scope="col">Codec</th><th scope="col">Code-In signature</th></tr></thead>
-                  <tbody>{activeArchive.blocks.map(({ signature, codec }, index) => <tr key={index}>
-                    <th scope="row">{index + 1}</th><td>{codecs[codec]}</td><td className="digest">{signature}</td>
-                  </tr>)}</tbody>
-                </table>}
-                {tab === "Links" && <div className="link-pane">
-                  <label htmlFor="archive-link">Archive share link</label>
-                  <input id="archive-link" value={archiveLink} readOnly onFocus={(event) => event.target.select()} />
-                  {WALLET_WRITES_ENABLED && <>
-                    <p className="muted">Add an older archive to the public board. A new listing pays IQ and Solana fees.</p>
-                    <div className="dialog-actions">
-                      <button type="button" disabled={busy || connecting || Boolean(listing?.message)}
-                        onClick={wallet ? listArchive : connect}>{listing?.busy ? "Checking catalog…"
-                          : wallet ? "List on board" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
-                    </div>
-                    {listing?.busy && <PendingStatus>Checking the board listing…</PendingStatus>}
-                    {listing?.message && <p role="status">{listing.message}</p>}
-                    {(listing?.error || (!wallet && walletError)) &&
-                      <p className="error" role="alert">{listing?.error || walletError}</p>}
-                  </>}
-                  <WebSeedPanel key={`${activeArchive.signature}:${connectionRevision}`} archive={activeArchive} wallet={wallet}
-                    connect={connect} connecting={connecting} walletError={walletError}
-                    busy={busy} onWriteBusy={onWriteBusy} />
-                </div>}
+                <div className="classic-nav archive-section-links" role="group" aria-label="Archive sections">
+                  {(Object.keys(archiveSections) as (keyof typeof archiveSections)[]).map((label) => (
+                    <button key={label} type="button" className="classic-link" data-icon={archiveSections[label]}
+                      disabled={webSeedBusy} aria-expanded={archiveSection === label} aria-controls="archive-extra"
+                      onClick={() => setArchiveSection(archiveSection === label ? null : label)}>{label}</button>
+                  ))}
+                </div>
+                <div id="archive-extra" hidden={archiveSection === null}>
+                  {archiveSection === "Files" && <table className="content-table">
+                    <thead><tr><th scope="col">File</th><th scope="col">Size</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
+                    <tbody>{activeArchive.files.map((entry) => <tr key={entry.name}>
+                      <th scope="row">{entry.name}</th><td>{size(entry.bytes)}</td><td>
+                        <button type="button" data-icon="arrow_down" disabled={busy} onClick={() => void downloadFromSolana(entry)}>Download</button>
+                      </td>
+                    </tr>)}</tbody>
+                  </table>}
+                  {archiveSection === "Blocks" && <table className="content-table block-table">
+                    <thead><tr><th scope="col">Block</th><th scope="col">Codec</th><th scope="col">Code-In signature</th></tr></thead>
+                    <tbody>{activeArchive.blocks.map(({ signature, codec }, index) => <tr key={index}>
+                      <th scope="row">{index + 1}</th><td>{codecs[codec]}</td><td className="digest">{signature}</td>
+                    </tr>)}</tbody>
+                  </table>}
+                  {archiveSection === "Links" && <div className="link-pane">
+                    <label htmlFor="archive-link">Archive share link</label>
+                    <input id="archive-link" value={archiveLink} readOnly onFocus={(event) => event.target.select()} />
+                    {WALLET_WRITES_ENABLED && <>
+                      <p className="muted">Add an older archive to the public board. A new listing pays IQ and Solana fees.</p>
+                      <div className="dialog-actions">
+                        <button type="button" data-icon={wallet ? "link_add" : "key"} disabled={busy || connecting || Boolean(listing?.message)}
+                          onClick={wallet ? listArchive : connect}>{listing?.busy ? "Checking catalog…"
+                            : wallet ? "List on board" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
+                      </div>
+                      {listing?.busy && <PendingStatus>Checking the board listing…</PendingStatus>}
+                      {listing?.message && <p role="status">{listing.message}</p>}
+                      {listing?.error && <p className="error" role="alert">{listing.error}</p>}
+                    </>}
+                    <WebSeedPanel key={`${activeArchive.signature}:${connectionRevision}`} archive={activeArchive} wallet={wallet}
+                      connect={connect} connecting={connecting}
+                      busy={busy} onWriteBusy={onWebSeedWriteBusy} />
+                  </div>}
+                </div>
               </div>}
             </div>
-            {activeArchive && <div className="pane-tabs pane-tabs-bottom" role="group" aria-label="Details view">
-              {archiveTabs.map((label) => (
-                <button key={label} type="button" disabled={workspaceBusy} aria-pressed={tab === label}
-                  onClick={() => setTab(label)}>{label}</button>
-              ))}
-            </div>}
           </section>
         </div>}
       </main>
@@ -715,8 +832,6 @@ export default function Home() {
             : copied === "workspace" ? "Workspace link copied"
             : copied === "failure" ? "Clipboard unavailable. Select the text to copy it."
               : download ? `Solana download · ${downloadPercent}%` : null}</span>
-        <span title={wallet?.address}><i className={wallet ? "connected" : ""} aria-hidden="true" />
-          {wallet ? `Wallet ${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : "Wallet disconnected"}</span>
       </footer>
     </div>
   );

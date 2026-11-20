@@ -16,17 +16,15 @@ const help = `Forever Magnet over Solana RPC
   download INFOHASH_OR_LINK --out FILE     Verify and write one file
   publish FILE [--torrent FILE]            Prepare and check for an existing archive
   list ARCHIVE_SIGNATURE                   Check or list a legacy archive by infohash
-  workspace WORKSPACE_ID                   Read a shared workspace and its first page
+  workspace WORKSPACE_ID                   Read an existing workspace and its first page
   workspace WORKSPACE_ID --before CURSOR   Read the next page using its cursor or a live signature
-  workspace-create NAME [--editor PUBKEY]  Inspect the workspace fee
-  workspace-add WORKSPACE_ID SIGNATURE     Link an archive to an existing workspace
 
   --rpc URL         Live RPC, default http://127.0.0.1:19109
   --ws URL          Optional confirmation socket, default local Surfpool socket
   --archive-rpc URL Optional indexed archive RPC on the same network
   --genesis HASH    Expected network genesis hash, required for writes
-  --root ID         IQ database root ID for workspace commands
-  --owner PUBKEY    Expected IQ root owner for workspace commands
+  --root ID         IQ database root ID for workspace lookup
+  --owner PUBKEY    Expected IQ root owner for workspace lookup
   --wallet PATH     Local Solana keypair JSON, required with --send
   --send            Submit the requested write
   --another-copy    Allow publishing a second verified copy
@@ -81,7 +79,7 @@ async function main() {
       help: { type: "boolean" }, rpc: { type: "string" }, ws: { type: "string" },
       "archive-rpc": { type: "string" }, genesis: { type: "string" }, root: { type: "string" }, owner: { type: "string" },
       wallet: { type: "string" }, send: { type: "boolean" }, "another-copy": { type: "boolean" },
-      torrent: { type: "string" }, out: { type: "string" }, entry: { type: "string" }, editor: { type: "string" },
+      torrent: { type: "string" }, out: { type: "string" }, entry: { type: "string" },
       codec: { type: "string" }, before: { type: "string" },
     },
   });
@@ -173,26 +171,13 @@ async function main() {
     return;
   }
 
-  const { addWorkspaceArchive, createWorkspace, loadWorkspace, loadWorkspaceRows, quoteWorkspace } = await import("../app/workspaces.ts");
   if (command === "workspace") {
+    const { loadWorkspace, loadWorkspaceRows } = await import("../app/workspaces.ts");
     const cursor: unknown = values.before?.startsWith("{") ? JSON.parse(values.before) : values.before;
     show(cursor ? await loadWorkspaceRows(args[0], cursor, signal) : await loadWorkspace(args[0], signal));
-  } else if (command === "workspace-create") {
-    const draft = { name: args[0] ?? "", editor: values.editor };
-    const quote = await quoteWorkspace(draft, signal);
-    if (!values.send) { show({ ...quote, sent: false }); return; }
-    const workspace = await createWorkspace({ ...draft, quote, onSubmission: (pending) => {
-      console.error(`Pending workspace ID ${pending.seed}. Check it before retrying an uncertain send.`);
-    } }, await openWallet(values.wallet, GENESIS_HASH), signal);
-    show({ workspace, quote, sent: true });
-  } else if (command === "workspace-add") {
-    if (!args[0] || !args[1]) throw new Error("Supply the workspace ID and archive signature.");
-    if (!values.send) { show({ workspace: args[0], archive: args[1], sent: false }); return; }
-    const added = await addWorkspaceArchive(args[0], args[1], await openWallet(values.wallet, GENESIS_HASH), signal, codec);
-    show({ workspace: args[0], archive: args[1], added });
-  } else {
-    throw new Error("Unknown command. Run with --help for usage.");
+    return;
   }
+  throw new Error("Unknown command. Run with --help for usage.");
 }
 
 try { await main(); }

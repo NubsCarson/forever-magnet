@@ -15,3 +15,8 @@ were modified from the upstream files to adopt Vite and update dependencies.
 
 The classic theme adapts visual rules from The Pirate Bay stylesheet at
 https://torrindex.net/static/tpb.css.
+
+Button icons are from Mark James's FamFamFam Silk set and retain their
+Creative Commons Attribution 2.5 license at https://creativecommons.org/licenses/by/2.5/.
+The PNGs are used unchanged from https://github.com/markjames/famfamfam-silk-icons.
+The original icon set is at http://www.famfamfam.com/lab/icons/silk/.
