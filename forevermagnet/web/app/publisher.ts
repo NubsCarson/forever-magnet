@@ -171,14 +171,14 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
   ]);
   const reader = await openCodeInReader(connection, signal);
   const total = plan.blocks.length + 1;
-  async function inscribe(bytes: ArrayBuffer | Uint8Array, index: number, filename: string) {
+  async function inscribe(bytes: ArrayBuffer | Uint8Array, index: number, filename: string, type = "text/plain") {
     signal.throwIfAborted();
     const original = bytes instanceof ArrayBuffer ? Buffer.from(bytes) : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let receipt = receipts[index];
     if (!receipt) {
       const writer = index === plan.blocks.length ? await catalogSigner(signer, plan.infoHash) : signer;
       receipt = await codeIn(
-        { connection, signer: writer }, original.toString("base64"), filename, 0, "text/plain",
+        { connection, signer: writer }, original.toString("base64"), filename, 0, type,
         (percent) => onProgress({ done: index, total, percent }),
       );
       receipts[index] = receipt;
@@ -194,7 +194,10 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
   const pieces = [];
   onProgress({ done: 0, total, percent: 0 });
   for (const [index, block] of plan.blocks.entries()) {
-    const signature = await inscribe(await block.object.arrayBuffer(), index, `forever-magnet-block-${index}`);
+    const serveRaw = !plan.torrent && plan.blocks.length === 1 && block.codec === 0;
+    const signature = await inscribe(await block.object.arrayBuffer(), index,
+      serveRaw ? "iqgit-blob:payload.bin" : `forever-magnet-block-${index}`,
+      serveRaw ? "application/octet-stream" : "text/plain");
     pieces.push({ signature, sha1: block.sha1, sha256: block.sha256, codec: block.codec });
   }
   const manifest = {

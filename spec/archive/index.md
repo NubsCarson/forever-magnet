@@ -211,7 +211,11 @@ pure def lawPublicFallbackRequiresHostedMainnetRead(config: HostedDefaults): boo
 
 ### A web seed preserves the info dictionary and serves the verified original bytes
 
-The optional export supports a public single-file v1 archive up to the Code-In object read limit. The user explicitly approves any new wallet writes. The browser recovers and verifies the original file before storing a raw Code-In object and a stock IQ site manifest. It saves confirmed receipts for retry. The export is available after the selected gateway serves the matching file digest and a matching HTTP byte range. The original bencoded info dictionary stays byte-for-byte identical and the web seed URL lives outside it. The model observes the archive reader, wallet authorization, confirmed receipts, gateway responses, and the torrent encoder. RPC retention and availability of the chosen gateway are external dependencies.
+The optional export supports a public single-file v1 archive up to the Code-In object read limit. The archive details link directly to the export. The user explicitly approves any new wallet writes. The browser recovers and verifies the original file before writing the IQ site manifest. Publications of a single raw block use the gateway's IQ blob encoding, so that block can back both the archive and the web seed. Other archives use a separate raw Code-In object. The browser saves confirmed receipts for retry.
+
+The export is available after the selected gateway serves the matching file digest and a matching HTTP byte range. The original bencoded info dictionary stays byte-for-byte identical and the web seed URL lives outside it. A separate wallet action can publish the .torrent and its site manifest. The frontend offers the public .torrent URL after verifying the gateway serves the same metainfo. Pasting that URL in Forever Magnet resolves the archive signature encoded in its filename through Solana RPC. The model observes the archive reader, wallet authorization, confirmed receipts, gateway responses, and the torrent encoder. RPC retention and availability of the chosen gateway are external dependencies.
+
+The stock IQ site uses the web seed workflow. A static build can advertise magnet links when configured with a separate BitTorrent peer. When a magnet lookup misses the catalog, a build connected to the local peer can clone the torrent from the swarm. The frontend prepares the verified payload while keeping the original metainfo attached for a later wallet-signed upload.
 
 ```quint
 type WebSeedCheck = { rawMatches: bool, rangeMatches: bool, sameInfo: bool }
@@ -228,6 +232,13 @@ pure def webSeedExportAvailable(seed: WebSeedCheck): bool =
 
 pure def lawExportRequiresMatchingBytesAndIdentity(seed: WebSeedCheck): bool =
   webSeedExportAvailable(seed) implies (seed.rawMatches and seed.rangeMatches and seed.sameInfo)
+
+pure def hostedTorrentAvailable(seed: WebSeedCheck, hostedBytesMatch: bool): bool =
+  webSeedExportAvailable(seed) and hostedBytesMatch
+
+pure def lawHostedUrlRequiresMatchingMetainfo(seed: WebSeedCheck): bool =
+  not(hostedTorrentAvailable(seed, false)) and
+    (hostedTorrentAvailable(seed, true) implies webSeedExportAvailable(seed))
 ```
 
 ## Story: Recover the original torrent

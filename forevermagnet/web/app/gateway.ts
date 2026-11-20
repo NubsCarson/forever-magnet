@@ -132,7 +132,9 @@ export async function readGateway<T>(path: string, byteLimit: number, signal: Ab
 export function seedPeerOrigin() {
   const value = appEnvironment.VITE_FM_SEED_PEER_URL?.trim();
   if (value === undefined && mainnet && typeof window !== "undefined" && window.location.protocol === "https:"
-      && !isLoopback(window.location.hostname)) {
+      && !isLoopback(window.location.hostname) && !window.location.hostname.endsWith(".sol.site")
+      && window.location.origin !== DEFAULT_CONNECTION_SETTINGS.gateway
+      && !basePath.startsWith("/site/")) {
     return window.location.origin;
   }
   if (!value) return "";
@@ -319,6 +321,8 @@ export function parseArchiveInput(value: unknown): ArchiveInput {
     const route = url.pathname.match(/^\/api\/seed\/([^/]+)(?:\/(?:torrent|file(?:\/.*)?))?\/?$/);
     const id = route?.[1] ?? url.pathname.match(/^\/announce\/([^/]+)\/?$/)?.[1];
     if (validSignature(id)) return { kind: "archive", id };
+    const hosted = /^\/site\/([^/]+)\/([^/]+)\.torrent$/.exec(url.pathname);
+    if (validSignature(hosted?.[1]) && validSignature(hosted?.[2])) return { kind: "archive", id: hosted[2] };
     if (/\.torrent$/i.test(url.pathname)) return { kind: "external" };
     const ids = url.searchParams.getAll("id");
     if (ids.length === 1 && validSignature(ids[0])) return { kind: "archive", id: ids[0] };

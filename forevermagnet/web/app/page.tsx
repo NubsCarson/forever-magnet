@@ -1,4 +1,3 @@
-import type { FormEvent } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import type { CatalogResult } from "./catalog.ts";
 import type { ArchiveFile, ChainArchive, DownloadProgress } from "./chain-archive.ts";
@@ -24,6 +23,7 @@ import { importTorrent } from "./magnet.ts";
 import { torrentFileInfoHash } from "./metainfo.ts";
 import { saveDownload, shareUrl } from "./navigation.ts";
 import { BLOCK_SIZE, connectWallet, MAX_FILE_BYTES, prepareArchive, publishArchive, publishCatalogPointer } from "./publisher.ts";
+import { WEB_SEED_LIMIT } from "./web-seed.ts";
 
 type Stage = { phase: "preparing" | "checking"; progress: number }
   | ({ phase: "publishing" } & PublishProgress) | { phase: "prepared" | "ready" };
@@ -190,18 +190,17 @@ export default function Home() {
     finally { setConnecting(false); }
   }
 
-  async function prepare(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!file || active.current) return;
+  async function prepare(candidate: File, metadata: Blob | null) {
+    if (active.current) return;
     setError("");
     setCopied("");
     const control = new AbortController();
     active.current = control;
     setStage({ phase: "preparing", progress: 0 });
     try {
-      const result = await prepareArchive(file, {
+      const result = await prepareArchive(candidate, {
         signal: control.signal,
-        ...(metainfo ? { metainfo } : {}),
+        ...(metadata ? { metainfo: metadata } : {}),
         onProgress: (progress) => setStage({ phase: "preparing", progress }),
       });
       control.signal.throwIfAborted();
@@ -322,6 +321,8 @@ export default function Home() {
       control.signal.throwIfAborted();
       select(payload);
       setMetainfo(original);
+      setLookup({ error: "" });
+      await prepare(payload, original);
     } catch (failure) {
       if (!control.signal.aborted) setLookup({ importSource: source, error: errorMessage(failure) });
     } finally {
@@ -525,7 +526,10 @@ export default function Home() {
           : <div className="main-pane">
           <section className="inspector" aria-label={activeArchive ? "Archive details" : pane === "lookup" ? "Open an archive" : "Publish"}>
             <div className="pane-body">
-              {pane === "draft" && <form onSubmit={prepare} className="draft-form">
+              {pane === "draft" && <form className="draft-form" onSubmit={(event) => {
+                event.preventDefault();
+                if (file) void prepare(file, metainfo);
+              }}>
                 <div className="draft-head">
                   <h2>Publish a file</h2><span className="muted">{size(MAX_FILE_BYTES)} maximum</span>
                 </div>
@@ -629,8 +633,10 @@ export default function Home() {
                       pendingLookup.current?.abort();
                       setLookup({ importSource: lookup.importSource ?? null, notice: "Stopped waiting. The local peer may continue the download.", error: "" });
                     }}>Stop waiting</button>
-                  </> : <button type="button" onClick={downloadMagnet}>Import magnet from peers</button>}
+                  </> : <button type="button" onClick={downloadMagnet}>Clone magnet from peers</button>}
                 </div>}
+                {lookup.importSource && !localTorrentOrigin() &&
+                  <p className="muted">Open Forever Magnet with its local BitTorrent peer to clone from this swarm.</p>}
                 {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
               </form>}
               {activeArchive && <div className="archive-details">
@@ -639,6 +645,9 @@ export default function Home() {
                   <div><h2>{activeArchive.name}</h2><p>Ready to share</p></div>
                 </div>
                 <MagnetShare key={activeArchive.signature} archive={activeArchive} busy={busy} />
+                {tab !== "Links" && activeArchive.singleFile && activeArchive.bytes <= WEB_SEED_LIMIT &&
+                  <div className="dialog-actions"><button type="button" disabled={busy}
+                    onClick={() => setTab("Links")}>Get IQ-backed .torrent</button></div>}
                 {download && <div className="progress-status" role="status">
                   <span>Checking blocks · {download.done}/{download.total}</span>
                   <Meter value={downloadPercent} label="Download verification progress" />
