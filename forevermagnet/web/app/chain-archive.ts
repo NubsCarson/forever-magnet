@@ -8,7 +8,9 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { connectArchiveRead, connectHistoryRpc, readGateway, STREAMED_WEB_SEEDS_ENABLED, validSignature } from "./gateway.ts";
-import { BLOCK_SIZE, directInfoHash, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { BLOCK_SIZE, directInfoHash, MAX_METAINFO_BYTES, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { parseSiteChunkReference, readSiteChunks } from "./site-chunks.ts";
+import type { SiteChunkedFile, SiteChunkReference } from "./site-chunks.ts";
 
 interface DecodedInstruction {
   name: string;
@@ -40,7 +42,6 @@ export type ChainArchive = Awaited<ReturnType<typeof readArchiveManifest>>;
 export const OBJECT_LIMIT = 512 * 1024;
 const ENCODED_LIMIT = Math.ceil(OBJECT_LIMIT / 3) * 4;
 const GATEWAY_RESPONSE_LIMIT = ENCODED_LIMIT + 16 * 1024;
-const MAX_INFO = 4 * 1024 * 1024;
 export const PIECES_PER_PAGE = 128;
 export const PAGES_PER_GROUP = 32;
 export const INDEX_REFERENCE_BYTES = 181;
@@ -348,20 +349,30 @@ function parseManifestRoot(bytes: Uint8Array, isSignature: CodeInReader["isSigna
   if (storedTorrent == null) {
     requireValid(manifest.version === 1 || manifest.version === 3 || manifest.version === 4 || manifest.version === 5, "Unsupported Forever Magnet archive version.");
   } else {
-    requireValid((manifest.version === 2 || manifest.version === 3 || manifest.version === 4 || manifest.version === 5)
+    requireValid((manifest.version === 2 || manifest.version === 3 || manifest.version === 4 || manifest.version === 5 || manifest.version === 6)
       && isRecord(storedTorrent) && typeof storedTorrent.info_bytes === "number"
-      && Number.isInteger(storedTorrent.info_bytes) && storedTorrent.info_bytes >= 1 && storedTorrent.info_bytes <= MAX_INFO
+      && Number.isInteger(storedTorrent.info_bytes) && storedTorrent.info_bytes >= 1 && storedTorrent.info_bytes <= MAX_METAINFO_BYTES
       && isHex(storedTorrent.info_hash, 40), "Invalid archived torrent reference.");
     torrent = { info_bytes: storedTorrent.info_bytes, info_hash: storedTorrent.info_hash };
   }
-  const archiveBytes = manifest.bytes + (torrent?.info_bytes ?? 0);
+  const { name, bytes: size, mime, sha256: digest } = manifest;
+  const archiveBytes = size + (manifest.version === 6 ? 0 : torrent?.info_bytes ?? 0);
   const count = Math.ceil(archiveBytes / BLOCK_SIZE);
   requireValid(count <= MAX_BLOCKS, "The archive manifest has an invalid storage block count.");
+  if (manifest.version === 6) {
+    requireValid(torrent && isRecord(storedTorrent) && isRecord(manifest.paths), "Invalid chunked archive manifest.");
+    const entry = manifest.paths[WEB_SEED_PAYLOAD];
+    requireValid(isRecord(entry) && !Object.hasOwn(entry, "id") && isRecord(entry.chunked)
+      && entry.chunked.version === 1 && entry.chunked.bytes === size && entry.chunked.chunkBytes === BLOCK_SIZE,
+      "Invalid chunked archive payload.");
+    const payload: SiteChunkedFile = { version: 1, bytes: size, chunkBytes: BLOCK_SIZE,
+      index: parseSiteChunkReference(entry.chunked.index, isSignature) };
+    return { archive: { name, bytes: size, mime, sha256: digest, archiveBytes, hasSeed: STREAMED_WEB_SEEDS_ENABLED,
+      torrent: { ...torrent, index: parseSiteChunkReference(storedTorrent.index, isSignature) } }, count, payload };
+  }
   const seed = manifest[WEB_SEED_PAYLOAD];
-  const hasSeed = isRecord(seed) && seed.hash === manifest.sha256
-    && (isSignature(seed.txId) || (STREAMED_WEB_SEEDS_ENABLED && seed.stream === "forever-magnet-v1"));
-  const archive = { name: manifest.name, bytes: manifest.bytes, mime: manifest.mime, sha256: manifest.sha256, hasSeed,
-    archiveBytes, torrent };
+  const hasSeed = isRecord(seed) && seed.hash === digest && isSignature(seed.txId);
+  const archive = { name, bytes: size, mime, sha256: digest, hasSeed, archiveBytes, torrent };
   if (manifest.version === 4 || manifest.version === 5) {
     requireValid(manifest.pieces === undefined, "Invalid archive block index.");
     const pages = Math.ceil(count / PIECES_PER_PAGE);
@@ -387,16 +398,18 @@ function parseBlocks(pieces: unknown, count: number, isSignature: CodeInReader["
 }
 
 export function readArchiveListing(reader: CodeInReader, signature: string, bytes: Uint8Array) {
-  const { archive, blocks, count } = parseManifestRoot(bytes, reader.isSignature);
+  const { archive, blocks, count, payload } = parseManifestRoot(bytes, reader.isSignature);
   const { name, mime, bytes: size, torrent, hasSeed } = archive;
   const infoHash = torrent?.info_hash ?? (blocks ? directInfoHash(name, size, blocks) : null);
-  return { signature, name, mime, bytes: size, blocks: count, files: torrent ? null : 1, infoHash,
-    hasSeed: !torrent && hasSeed };
+  return { signature, name, mime, bytes: size, blocks: count, files: !torrent || payload ? 1 : null, infoHash,
+    hasSeed: (!torrent || Boolean(payload)) && hasSeed };
 }
 
 async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: AbortSignal) {
-  const { archive, count, index, blocks } = parseManifestRoot(bytes, reader.isSignature);
-  if (!index) return { ...archive, blocks };
+  const root = parseManifestRoot(bytes, reader.isSignature);
+  if (root.payload) return { ...root.archive, payload: root.payload, blocks: [] };
+  const { archive, count, index, blocks } = root;
+  if (!index) return { ...archive, blocks, payload: undefined };
   async function readIndex(references: ReturnType<typeof parseIndexReferences>, entryCount: number, entriesPerObject: number) {
     const entries: unknown[] = [];
     for (const [position, { signature, sha256: expectedHash }] of references.entries()) {
@@ -416,15 +429,23 @@ async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: Ab
     ? parseIndexReferences(await readIndex(index.references, pageCount, PAGES_PER_GROUP), pageCount, reader.isSignature)
     : index.references;
   const pieces = await readIndex(pages, count, PIECES_PER_PAGE);
-  return { ...archive, blocks: parseBlocks(pieces, count, reader.isSignature) };
+  return { ...archive, blocks: parseBlocks(pieces, count, reader.isSignature), payload: undefined };
 }
 
 async function readVerifiedObject<T>(signature: string, signal: AbortSignal,
   read: () => Promise<Uint8Array<ArrayBuffer> | null>,
   verify: (stored: Uint8Array<ArrayBuffer> | null) => T | Promise<T>): Promise<T> {
+  signal.throwIfAborted();
   const cached = await readGateway(`/data/${signature}`, GATEWAY_RESPONSE_LIMIT, signal,
     (object) => isRecord(object) && object.signature === signature ? verify(decodeObject(object.data)) : null);
   return cached ?? verify(await read());
+}
+
+function siteObjectReader(readObject: CodeInReader["read"], signal: AbortSignal) {
+  return ({ id, sha256: digest }: SiteChunkReference) => readVerifiedObject(id, signal, () => readObject(id), (bytes) => {
+    requireValid(bytes && bytesToHex(sha256(bytes)) === digest, "Site chunk failed verification.");
+    return bytes;
+  });
 }
 
 async function readBlock(readObject: CodeInReader["read"], decoder: ArchiveDecoder, archive: ArchiveManifest, index: number, signal: AbortSignal) {
@@ -451,10 +472,30 @@ export async function loadChainArchive(signature: unknown, signal: AbortSignal, 
   return readArchiveManifest(reader, signature, await reader.read(signature), signal, codec);
 }
 
+function archiveTorrent(info: Buffer, expected: string, bytes: number) {
+  const infoHash = bytesToHex(sha1(info));
+  requireValid(infoHash === expected, "The original torrent infohash failed verification.");
+  const { info: torrentInfo } = readMetainfo(Buffer.concat([Buffer.from("d4:info"), info, Buffer.from("e")]));
+  return { ...torrentLayout(torrentInfo, bytes), info_hash: infoHash, infoBytes: info };
+}
+
 export async function readArchiveManifest(reader: CodeInReader, signature: string, bytes: Uint8Array | null,
   signal: AbortSignal, codec: ArchiveCodec = browserCodec) {
   requireValid(bytes, "Missing archive manifest.");
   const archive = await parseManifest(bytes, reader, signal);
+  if (archive.payload) {
+    const { info_bytes, info_hash, index } = archive.torrent;
+    const info = Buffer.alloc(info_bytes);
+    let offset = 0;
+    for await (const chunk of readSiteChunks({ version: 1, bytes: info_bytes, chunkBytes: BLOCK_SIZE, index },
+      siteObjectReader(reader.read, signal), reader.isSignature)) {
+      info.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const layout = archiveTorrent(info, info_hash, archive.bytes);
+    requireValid(layout.singleFile, "A chunked archive requires a public single-file torrent.");
+    return { ...archive, ...layout, signature, pieces: Math.ceil(archive.bytes / BLOCK_SIZE) };
+  }
   if (!archive.torrent) {
     return { ...archive, signature, pieces: archive.blocks.length,
       info_hash: directInfoHash(archive.name, archive.bytes, archive.blocks),
@@ -462,7 +503,7 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
   }
   const decoder = codec.openDecoder(signal);
   try {
-    const info = new Uint8Array(archive.torrent.info_bytes);
+    const info = Buffer.alloc(archive.torrent.info_bytes);
     const first = Math.floor(archive.bytes / BLOCK_SIZE);
     let offset = 0;
     for (let index = first; index < archive.blocks.length; index++) {
@@ -471,13 +512,22 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
       info.set(block.subarray(start), offset);
       offset += block.length - start;
     }
-    const infoHash = bytesToHex(sha1(info));
-    requireValid(offset === info.length && infoHash === archive.torrent.info_hash,
-      "The original torrent infohash failed verification.");
-    const { info: torrentInfo } = readMetainfo(Buffer.concat([Buffer.from("d4:info"), info, Buffer.from("e")]));
-    const layout = torrentLayout(torrentInfo, archive.bytes);
-    return { ...archive, ...layout, signature, pieces: archive.blocks.length, info_hash: infoHash,
-      infoBytes: Buffer.from(info) };
+    requireValid(offset === info.length, "The archived torrent metadata has an unexpected length.");
+    return { ...archive, ...archiveTorrent(info, archive.torrent.info_hash, archive.bytes),
+      signature, pieces: archive.blocks.length };
+  } finally {
+    decoder.close();
+  }
+}
+
+async function* readLegacyPayload(archive: ArchiveManifest & { bytes: number }, readObject: CodeInReader["read"],
+  codec: ArchiveCodec, signal: AbortSignal) {
+  const decoder = codec.openDecoder(signal);
+  try {
+    const count = Math.ceil(archive.bytes / BLOCK_SIZE);
+    for (let index = 0; index < count; index++) {
+      yield await readBlock(readObject, decoder, archive, index, signal);
+    }
   } finally {
     decoder.close();
   }
@@ -491,7 +541,9 @@ export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
     rpcReader ??= connectArchiveRead(signal).then(({ connection }) => openCodeInReader(connection, signal, true));
     return (await rpcReader).read(signature);
   };
-  const decoder = codec.openDecoder(signal);
+  const blocks = archive.payload
+    ? readSiteChunks(archive.payload, siteObjectReader(readObject, signal), validSignature)
+    : readLegacyPayload(archive, readObject, codec, signal);
   const digest = sha256.create();
   let written = 0;
   const total = Math.ceil(archive.bytes / BLOCK_SIZE);
@@ -500,43 +552,39 @@ export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
   let torrentDigest = sha1.create();
   const torrent = "pieceHashes" in archive ? archive : undefined;
   let torrentRemaining = torrent ? Math.min(torrent.pieceLength, archive.bytes) : 0;
-  try {
-    onProgress?.({ done: 0, total });
-    for (let index = 0; index < total; index++) {
-      const offset = index * BLOCK_SIZE;
-      const block = await readBlock(readObject, decoder, archive, index, signal);
-      const payload = block.subarray(0, archive.bytes - offset);
-      digest.update(payload);
-      if (torrent) {
-        for (let cursor = 0; cursor < payload.length;) {
-          const count = Math.min(payload.length - cursor, torrentRemaining);
-          torrentDigest.update(payload.subarray(cursor, cursor + count));
-          cursor += count;
-          torrentRemaining -= count;
-          if (torrentRemaining === 0) {
-            const expected = torrent.pieceHashes.subarray(torrentPiece * 20, (torrentPiece + 1) * 20);
-            requireValid(Buffer.from(torrentDigest.digest()).equals(expected),
-              `Original torrent piece ${torrentPiece + 1} failed verification.`);
-            torrentPiece++;
-            torrentDigest = sha1.create();
-            torrentRemaining = Math.min(torrent.pieceLength, archive.bytes - offset - cursor);
-          }
+  let index = 0;
+  onProgress?.({ done: 0, total });
+  for await (const block of blocks) {
+    const offset = index * BLOCK_SIZE;
+    const payload = block.subarray(0, archive.bytes - offset);
+    digest.update(payload);
+    if (torrent) {
+      for (let cursor = 0; cursor < payload.length;) {
+        const count = Math.min(payload.length - cursor, torrentRemaining);
+        torrentDigest.update(payload.subarray(cursor, cursor + count));
+        cursor += count;
+        torrentRemaining -= count;
+        if (torrentRemaining === 0) {
+          const expected = torrent.pieceHashes.subarray(torrentPiece * 20, (torrentPiece + 1) * 20);
+          requireValid(Buffer.from(torrentDigest.digest()).equals(expected),
+            `Original torrent piece ${torrentPiece + 1} failed verification.`);
+          torrentPiece++;
+          torrentDigest = sha1.create();
+          torrentRemaining = Math.min(torrent.pieceLength, archive.bytes - offset - cursor);
         }
       }
-      const start = Math.max(file.offset - offset, 0);
-      const stop = Math.min(end - offset, payload.length);
-      if (start < stop) {
-        written += stop - start;
-        yield payload.subarray(start, stop);
-      }
-      onProgress?.({ done: index + 1, total });
     }
-    signal.throwIfAborted();
-    requireValid(bytesToHex(digest.digest()) === archive.sha256, "The full archive payload hash failed verification.");
-    requireValid(written === file.bytes, "The reconstructed file has an unexpected length.");
-  } finally {
-    decoder.close();
+    const start = Math.max(file.offset - offset, 0);
+    const stop = Math.min(end - offset, payload.length);
+    if (start < stop) {
+      written += stop - start;
+      yield payload.subarray(start, stop);
+    }
+    onProgress?.({ done: ++index, total });
   }
+  signal.throwIfAborted();
+  requireValid(bytesToHex(digest.digest()) === archive.sha256, "The full archive payload hash failed verification.");
+  requireValid(written === file.bytes, "The reconstructed file has an unexpected length.");
 }
 
 export async function downloadChainFile(archive: ChainArchive, file: ArchiveFile, options: DownloadOptions) {

@@ -10,7 +10,7 @@ Keep the GitHub repository private until Nubs reviews and approves a scrubbed re
 
 ## Launch scope
 
-The primary `pages-paid-streaming` build enables single-object and streamed HTTP web seeds. Its planned web-seed endpoint is `https://gateway.solanainternet.com`. Verify that the public Mainnet endpoint includes the [chunked-file patch](gateway/iq-gateway-chunked-site.patch) or an equivalent `/site` implementation, then confirm exact HTTP byte ranges and a peerless download in qBittorrent. A healthy gateway response only verifies the endpoint is reachable. A compatible primary gateway selected in Settings overrides the build default.
+The primary `pages-paid-streaming` build enables single-object and generic chunked HTTP web seeds. Its planned web-seed endpoint is `https://gateway.solanainternet.com`. Verify that the public Mainnet endpoint includes the [generic chunked-file patch](gateway/iq-gateway-chunked-site.patch) or an equivalent `/site` implementation, then confirm exact HTTP byte ranges and a peerless download in qBittorrent. A healthy gateway response only verifies reachability. A compatible primary gateway selected in Settings overrides the build default.
 
 The [stock gateway build](https://github.com/NubsCarson/forever-magnet/tree/dc6bdf70e4a5b8323a1ad86d74a372996dbd7041/release) remains available for single-object web seeds up to 512 KiB and browser downloads of larger archives. That build only charges the applicable IQ and Solana costs.
 

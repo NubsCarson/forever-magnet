@@ -1,5 +1,5 @@
 diff --git a/.env.example b/.env.example
-index 3518b8d..5ba2ee4 100644
+index 3518b8d9acf2f637f3e69447ac8553793e3ef4b1..5ba2ee40d2054bb8020ef1f218e2bc06c47c24e7 100644
 --- a/.env.example
 +++ b/.env.example
 @@ -42,4 +42,6 @@ SOLANA_RPC_ENDPOINT=https://api.mainnet-beta.solana.com
@@ -11,7 +11,7 @@ index 3518b8d..5ba2ee4 100644
  # ADMIN_TOKEN=                                # enables /admin/* (queue tuning, evm-index ops)
 diff --git a/docs/chunked-site-files.md b/docs/chunked-site-files.md
 new file mode 100644
-index 0000000..0735652
+index 0000000000000000000000000000000000000000..f7a3f14ad461b9c441d60b632220203e6e059b40
 --- /dev/null
 +++ b/docs/chunked-site-files.md
 @@ -0,0 +1,31 @@
@@ -41,14 +41,14 @@ index 0000000..0735652
 +
 +Whole files stream. Single ranges use HTTP 206; ranges up to 16 MiB have fixed-length bodies for BitTorrent web-seed clients. Cite the URL in a .torrent's url-list to use it as an HTTP web seed. Chunked entries are served as raw bytes.
 +
-+Existing Forever Magnet payload entries also use this byte-range responder through a compatibility reader. Existing single-object site entries use their existing serving path.
++Existing single-object site entries use their existing serving path.
 +
 +Verified index nodes and chunks persist under `CACHE_DIR/site-verified-objects`. The default is 256 MiB and 2,048 objects, separate from the ordinary site and media caches. Set `SITE_CHUNK_CACHE_BYTES` to a byte count or to 0 to disable persistence. The object ceiling grows with the configured byte budget, at one entry per 128 KiB above the 2,048-entry floor. The gateway evicts least-recently-used disk entries within this directory. Cache reads recheck SHA-256 against the manifest. Missing, corrupt, and evicted objects fall back to the original Code-In read.
 +
-+The compatibility reader also retains roots it has resolved from Solana and validated. Root records use the same disk budget. A checksum binds each record to its archive signature and detects corruption on reload. Use a trusted cache directory dedicated to the gateway instance and its network.
++The normalized site manifest uses the ordinary manifest cache. Use a trusted cache directory dedicated to the gateway instance and its network.
 diff --git a/spec/index.md b/spec/index.md
 new file mode 100644
-index 0000000..74a693f
+index 0000000000000000000000000000000000000000..105f79624aedb2cbdb4563d9ae2e254457ba78c3
 --- /dev/null
 +++ b/spec/index.md
 @@ -0,0 +1,31 @@
@@ -80,15 +80,15 @@ index 0000000..74a693f
 +
 +Single ranges up to 16 MiB are returned with their exact content length. Larger ranges and full files stream with backpressure. Invalid ranges produce 416. Requests beyond the shared assembly budget are retryable. HEAD sends the file headers without reading chunks. Independently addressed ordinary site files retain their existing behavior.
 +
-+### Existing archives use a compatibility reader
++### Verified objects survive a gateway restart
 +
-+Existing Forever Magnet payload entries keep their address, verified archive layout, and byte-range behavior. The reader supports historical inline, paged, and grouped indexes. The compatibility path supplies only bytes to the common HTTP responder.
++Verified chunks and index objects are retained within a configurable cache budget. The gateway verifies cached bytes against the same SHA-256 commitments used for reads from Solana.
 diff --git a/src/cache/verified-objects.ts b/src/cache/verified-objects.ts
 new file mode 100644
-index 0000000..1cc00a7
+index 0000000000000000000000000000000000000000..fdefe88c2448200ed3d1492b1dd5a0dd401f9a64
 --- /dev/null
 +++ b/src/cache/verified-objects.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,149 @@
 +import { createHash } from "node:crypto";
 +import { mkdir, open, readdir, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 +import { join } from "node:path";
@@ -97,16 +97,11 @@ index 0000000..1cc00a7
 +const DEFAULT_BYTES = 256 * 1024 * 1024;
 +const DEFAULT_ENTRIES = 2048;
 +const BYTES_PER_ENTRY = 128 * 1024;
-+const ROOT_CHECKSUM_BYTES = 32;
-+const objectName = /^[a-f0-9]{64}\.(?:bin|root)$/;
-+const temporaryName = /^[a-f0-9]{64}\.(?:bin|root)\.tmp$/;
++const objectName = /^[a-f0-9]{64}\.bin$/;
++const temporaryName = /^[a-f0-9]{64}\.bin\.tmp$/;
 +
 +function digest(bytes: Uint8Array): string {
 +  return createHash("sha256").update(bytes).digest("hex");
-+}
-+
-+function rootChecksum(signature: string, bytes: Buffer): Buffer {
-+  return createHash("sha256").update(signature).update(bytes).digest();
 +}
 +
 +async function unlinkIfPresent(path: string) {
@@ -129,23 +124,7 @@ index 0000000..1cc00a7
 +  }
 +
 +  get(id: string, sha256: string): Promise<Buffer | undefined> {
-+    return this.read(this.fileName(id, sha256), MAX_CODE_IN_OBJECT_BYTES,
-+      stored => digest(stored) === sha256 ? stored : undefined);
-+  }
-+
-+  async getConfirmedRoot(signature: string): Promise<Buffer | undefined> {
-+    if (!this.maxBytes) return;
-+    const name = this.rootName(signature);
-+    if (!this.initialized && !await stat(join(this.directory, name)).catch(() => undefined)) return;
-+    return this.read(name, MAX_CODE_IN_OBJECT_BYTES + ROOT_CHECKSUM_BYTES, stored => {
-+      const bytes = stored.subarray(ROOT_CHECKSUM_BYTES);
-+      if (bytes.length && rootChecksum(signature, bytes).equals(stored.subarray(0, ROOT_CHECKSUM_BYTES))) {
-+        return bytes;
-+      }
-+    });
-+  }
-+
-+  private read(name: string, maxLength: number, verify: (stored: Buffer) => Buffer | undefined) {
++    const name = this.fileName(id, sha256);
 +    return this.run(async () => {
 +      const entrySize = this.entries.get(name);
 +      if (entrySize === undefined) return;
@@ -155,10 +134,10 @@ index 0000000..1cc00a7
 +        const file = await open(path, "r");
 +        try {
 +          const { size } = await file.stat();
-+          if (size > 0 && size <= maxLength && size === entrySize) {
++          if (size > 0 && size <= MAX_CODE_IN_OBJECT_BYTES && size === entrySize) {
 +            const result = Buffer.allocUnsafe(size);
 +            const { bytesRead } = await file.read(result, 0, size, 0);
-+            if (bytesRead === size) verified = verify(result);
++            if (bytesRead === size && digest(result) === sha256) verified = result;
 +          }
 +        } finally {
 +          await file.close();
@@ -179,16 +158,7 @@ index 0000000..1cc00a7
 +  async put(id: string, sha256: string, bytes: Buffer): Promise<void> {
 +    if (!bytes.length || bytes.length > MAX_CODE_IN_OBJECT_BYTES || bytes.length > this.maxBytes) return;
 +    if (digest(bytes) !== sha256) return;
-+    await this.write(this.fileName(id, sha256), bytes);
-+  }
-+
-+  /** Call only after the gateway has resolved and validated the confirmed root. */
-+  async putConfirmedRoot(signature: string, bytes: Buffer): Promise<void> {
-+    if (!bytes.length || bytes.length > MAX_CODE_IN_OBJECT_BYTES || bytes.length + ROOT_CHECKSUM_BYTES > this.maxBytes) return;
-+    await this.write(this.rootName(signature), Buffer.concat([rootChecksum(signature, bytes), bytes]));
-+  }
-+
-+  private async write(name: string, bytes: Buffer): Promise<void> {
++    const name = this.fileName(id, sha256);
 +    await this.run(async () => {
 +      if (this.entries.has(name)) return;
 +      await this.trim(bytes.length, 1);
@@ -208,10 +178,6 @@ index 0000000..1cc00a7
 +
 +  private fileName(id: string, sha256: string) {
 +    return createHash("sha256").update(id + ":" + sha256).digest("hex") + ".bin";
-+  }
-+
-+  private rootName(signature: string) {
-+    return createHash("sha256").update(signature).digest("hex") + ".root";
 +  }
 +
 +  private async remove(name: string) {
@@ -239,8 +205,7 @@ index 0000000..1cc00a7
 +      }
 +      if (!objectName.test(entry.name)) continue;
 +      const { size, mtimeMs } = await stat(path);
-+      const maxLength = MAX_CODE_IN_OBJECT_BYTES + (entry.name.endsWith(".root") ? ROOT_CHECKSUM_BYTES : 0);
-+      if (!size || size > maxLength) {
++      if (!size || size > MAX_CODE_IN_OBJECT_BYTES) {
 +        await unlinkIfPresent(path);
 +        continue;
 +      }
@@ -275,7 +240,7 @@ index 0000000..1cc00a7
 +);
 diff --git a/src/chain/solana/code-in-object.ts b/src/chain/solana/code-in-object.ts
 new file mode 100644
-index 0000000..1166bfb
+index 0000000000000000000000000000000000000000..1166bfb738ac32fe63af04a9ece51cd0928efff4
 --- /dev/null
 +++ b/src/chain/solana/code-in-object.ts
 @@ -0,0 +1,13 @@
@@ -293,7 +258,7 @@ index 0000000..1166bfb
 +  return bytes;
 +}
 diff --git a/src/chain/solana/reader.ts b/src/chain/solana/reader.ts
-index 2d38383..00acd0e 100644
+index 2d3838353a9ab4fc331ea3a2aae27871d2837511..00acd0e6fd09a6fe04fd30c76b601c58bd8c9ea8 100644
 --- a/src/chain/solana/reader.ts
 +++ b/src/chain/solana/reader.ts
 @@ -142,7 +142,7 @@ export async function readAsset(txSig: string) {
@@ -305,505 +270,9 @@ index 2d38383..00acd0e 100644
  
    const result = await iqlabs.reader.readUserInventoryCodeInFromTx(tx,
      assetReadRps === undefined ? undefined : {
-diff --git a/src/forever-magnet-compat/archive.ts b/src/forever-magnet-compat/archive.ts
-new file mode 100644
-index 0000000..fbec211
---- /dev/null
-+++ b/src/forever-magnet-compat/archive.ts
-@@ -0,0 +1,290 @@
-+import { createHash } from "node:crypto";
-+import { brotliDecompressSync, constants, inflateRawSync, zstdDecompressSync } from "node:zlib";
-+import { deduped } from "../cache/dedup";
-+import { MemoryCache, TTL } from "../cache/memory";
-+import type { VerifiedObjectDiskCache } from "../cache/verified-objects";
-+import { decodeCodeInObject } from "../chain/solana/code-in-object";
-+import { MemoryBudget } from "../memory-budget";
-+import { isSolanaSignature } from "../utils";
-+import {
-+  BLOCK_BYTES, MAX_BLOCKS, MAX_INFO_BYTES, PAGES_PER_GROUP, PIECES_PER_PAGE,
-+  parseTorrentInfo, safePathComponent, singleFileInfo,
-+  type TorrentInfo,
-+} from "./metainfo";
-+
-+const utf8 = new TextDecoder("utf-8", { fatal: true });
-+
-+export class ForeverMagnetError extends Error {
-+  constructor(readonly status: 400 | 404 | 422 | 502 | 503, message: string) {
-+    super(message);
-+  }
-+}
-+
-+interface BlockRef {
-+  signature: string;
-+  sha1: string;
-+  sha256: string;
-+  codec: 0 | 1 | 2 | 3;
-+}
-+
-+interface IndexRef { signature: string; sha256: string }
-+type ArchiveIndex =
-+  | { kind: "inline"; entries: BlockRef[] }
-+  | { kind: "pages" | "groups"; entries: IndexRef[] };
-+
-+interface ArchiveManifest {
-+  name: string;
-+  mime: string;
-+  bytes: number;
-+  sha256: string;
-+  index: ArchiveIndex;
-+  blockCount: number;
-+  archiveBytes: number;
-+  torrent?: { infoBytes: number; infoHash: string };
-+}
-+
-+export interface ForeverMagnetAsset extends TorrentInfo {
-+  signature: string;
-+  name: string;
-+  sha256: string;
-+  mime: string;
-+  info: Buffer;
-+  manifest: ArchiveManifest;
-+}
-+
-+function object(value: unknown): Record<string, unknown> {
-+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected an archive object");
-+  return value as Record<string, unknown>;
-+}
-+
-+function integer(value: unknown, minimum: number, maximum: number): value is number {
-+  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
-+}
-+
-+function isHex(value: unknown, size: 40 | 64): value is string {
-+  return typeof value === "string" && value.length === size && /^[0-9a-f]+$/.test(value);
-+}
-+
-+function indexRef(value: unknown): IndexRef {
-+  const { signature, sha256 } = object(value);
-+  if (!isSolanaSignature(signature) || !isHex(sha256, 64)) throw new Error("Invalid archive index reference");
-+  return { signature, sha256 };
-+}
-+
-+function blockRef(value: unknown): BlockRef {
-+  const { signature, sha1, sha256, deflate = false, codec = 0 } = object(value);
-+  if (!isSolanaSignature(signature) || !isHex(sha1, 40) || !isHex(sha256, 64)
-+    || typeof deflate !== "boolean" || !integer(codec, 0, 3) || (deflate && codec !== 0)) {
-+    throw new Error("Invalid archive block reference");
-+  }
-+  return { signature, sha1, sha256, codec: (deflate ? 1 : codec) as BlockRef["codec"] };
-+}
-+
-+function manifestFrom(value: unknown): ArchiveManifest {
-+  const { name, mime, bytes, sha256, pieces, piecePages, pieceGroups, torrent, version } = object(value);
-+  if (!safePathComponent(name) || typeof mime !== "string" || mime.length > 160
-+    || !/^[\w!#$&.^+-]+\/[\w!#$&.^+-]+(?:;[\x20-\x7e]+)?$/.test(mime)
-+    || !integer(bytes, 1, BLOCK_BYTES * MAX_BLOCKS) || !isHex(sha256, 64)) {
-+    throw new Error("Invalid Forever Magnet archive manifest");
-+  }
-+  let torrentRef: ArchiveManifest["torrent"];
-+  if (torrent != null) {
-+    const { info_bytes, info_hash } = object(torrent);
-+    if ((version !== 2 && version !== 3 && version !== 4 && version !== 5) || !integer(info_bytes, 1, MAX_INFO_BYTES) || !isHex(info_hash, 40)) {
-+      throw new Error("Invalid original torrent reference");
-+    }
-+    torrentRef = { infoBytes: info_bytes, infoHash: info_hash };
-+  } else if (version !== 1 && version !== 3 && version !== 4 && version !== 5) {
-+    throw new Error("Unsupported Forever Magnet archive version");
-+  }
-+  const archiveBytes = bytes + (torrentRef?.infoBytes ?? 0);
-+  const blockCount = Math.ceil(archiveBytes / BLOCK_BYTES);
-+  if (blockCount > MAX_BLOCKS) throw new Error("Invalid archive block count");
-+  let index: ArchiveIndex;
-+  if (version === 4 || version === 5) {
-+    const groups = version === 5;
-+    const nodes = groups ? pieceGroups : piecePages;
-+    const pageCount = Math.ceil(blockCount / PIECES_PER_PAGE);
-+    const expected = groups ? Math.ceil(pageCount / PAGES_PER_GROUP) : pageCount;
-+    if (pieces !== undefined || !Array.isArray(nodes) || nodes.length !== expected) {
-+      throw new Error("Invalid archive block index");
-+    }
-+    index = { kind: groups ? "groups" : "pages", entries: nodes.map(indexRef) };
-+  } else {
-+    if (!Array.isArray(pieces) || pieces.length !== blockCount) throw new Error("Invalid archive block count");
-+    index = { kind: "inline", entries: pieces.map(blockRef) };
-+  }
-+  return { name, mime, bytes, sha256, archiveBytes, torrent: torrentRef, index, blockCount };
-+}
-+
-+function checkedBlock(reference: BlockRef, stored: Buffer, expected: number): Buffer {
-+  if (stored.length > BLOCK_BYTES) throw new Error("Stored archive block is too large");
-+  const outputLimits = { maxOutputLength: expected };
-+  const decoded = (() => {
-+    switch (reference.codec) {
-+      case 0: return stored;
-+      case 1: return inflateRawSync(stored, outputLimits);
-+      case 2: return zstdDecompressSync(stored, {
-+        ...outputLimits, params: { [constants.ZSTD_d_windowLogMax]: 20 },
-+      });
-+      case 3: return brotliDecompressSync(stored, outputLimits);
-+    }
-+  })();
-+  if (decoded.length !== expected
-+    || createHash("sha1").update(decoded).digest("hex") !== reference.sha1
-+    || createHash("sha256").update(decoded).digest("hex") !== reference.sha256) {
-+    throw new Error("Archive block integrity check failed");
-+  }
-+  return decoded;
-+}
-+
-+export class ForeverMagnetStore {
-+  // Each cached block is at most 256 KiB and each info dictionary at most 4 MiB.
-+  private readonly assets = new MemoryCache<ForeverMagnetAsset>(12);
-+  private readonly blocks = new MemoryCache<Buffer>(128);
-+  private readonly indexPages = new MemoryCache<BlockRef[]>(64);
-+  private readonly indexGroups = new MemoryCache<IndexRef[]>(64);
-+  private readonly coldMemory = new MemoryBudget(32 * 1024 * 1024);
-+  private readonly inflight = new Map<string, Promise<unknown>>();
-+
-+  constructor(private readonly readAsset: (id: string) => Promise<{ data: string | null }>,
-+    private readonly disk?: VerifiedObjectDiskCache) {}
-+
-+  async load(id: string): Promise<ForeverMagnetAsset> {
-+    if (!isSolanaSignature(id)) throw new ForeverMagnetError(400, "Invalid Code-In archive signature");
-+    const asset = this.assets.get(id) ?? await this.readOnce(`archive:${id}`, async () => {
-+      const release = this.coldMemory.tryReserve(8 * 1024 * 1024);
-+      if (!release) throw new ForeverMagnetError(503, "Archive reader is busy");
-+      try {
-+        const cached = await this.disk?.getConfirmedRoot(id);
-+        const raw = cached ?? await this.readObject(id);
-+        const manifest = manifestFrom(JSON.parse(utf8.decode(raw)));
-+        const info = manifest.torrent
-+          ? await this.range(manifest, manifest.bytes, manifest.archiveBytes)
-+          : await this.generatedInfo(manifest);
-+        const layout = parseTorrentInfo(info);
-+        if (layout.byteLength !== manifest.bytes
-+          || (manifest.torrent && layout.infoHash !== manifest.torrent.infoHash)) {
-+          throw new Error("Archived original torrent metadata does not match the manifest");
-+        }
-+        const asset: ForeverMagnetAsset = {
-+          ...layout, signature: id, name: manifest.name, sha256: manifest.sha256, mime: manifest.mime, info, manifest,
-+        };
-+        if (!cached) await this.disk?.putConfirmedRoot(id, raw);
-+        this.assets.set(id, asset, TTL.META_IMMUTABLE);
-+        return asset;
-+      } catch (error) {
-+        if (error instanceof ForeverMagnetError) throw error;
-+        throw new ForeverMagnetError(422, "Invalid Forever Magnet archive manifest or torrent metadata");
-+      } finally {
-+        release();
-+      }
-+    });
-+    return asset;
-+  }
-+
-+  async readRange(asset: ForeverMagnetAsset, start: number, endExclusive: number): Promise<Buffer> {
-+    if (!integer(start, 0, asset.byteLength) || !integer(endExclusive, start + 1, asset.byteLength)
-+      || endExclusive - start > MAX_INFO_BYTES) throw new Error("Invalid archive byte range");
-+    return this.range(asset.manifest, start, endExclusive);
-+  }
-+
-+  private readOnce<T>(key: string, read: () => Promise<T>): Promise<T> {
-+    if (this.inflight.size >= 128 && !this.inflight.has(key)) {
-+      throw new ForeverMagnetError(503, "Archive reader is busy");
-+    }
-+    return deduped(this.inflight, key, read);
-+  }
-+
-+  private async readObject(id: string): Promise<Buffer> {
-+    let value: string | null;
-+    try {
-+      ({ data: value } = await this.readAsset(id));
-+    } catch (error) {
-+      const message = error instanceof Error ? error.message : "";
-+      if (message === "transaction not found" || message.includes("instruction not found")) {
-+        throw new ForeverMagnetError(404, "Code-In archive inscription was not found");
-+      }
-+      throw new ForeverMagnetError(502, "Could not read the Code-In archive inscription");
-+    }
-+    if (typeof value !== "string") throw new ForeverMagnetError(404, "Code-In archive inscription was not found");
-+    try { return decodeCodeInObject(value); } catch {
-+      throw new ForeverMagnetError(422, "Invalid Code-In archive object");
-+    }
-+  }
-+
-+  private async generatedInfo(archive: ArchiveManifest) {
-+    if (archive.blockCount * 20 > MAX_INFO_BYTES) throw new Error("Torrent metainfo exceeds the format budget");
-+    const hashes = Buffer.allocUnsafe(archive.blockCount * 20);
-+    for (let index = 0; index < archive.blockCount; index++) {
-+      hashes.write((await this.blockReference(archive, index)).sha1, index * 20, 20, "hex");
-+    }
-+    return singleFileInfo(archive.name, archive.bytes, hashes);
-+  }
-+
-+  private async resolveIndex<T>(reference: IndexRef, expected: number, cache: MemoryCache<T[]>,
-+    parse: (value: unknown) => T, kind: string) {
-+    const key = `${kind}:${reference.signature}:${reference.sha256}:${expected}`;
-+    return cache.get(key) ?? await this.readOnce(key, async () => {
-+      const raw = await this.disk?.get(reference.signature, reference.sha256) ?? await this.readObject(reference.signature);
-+      try {
-+        if (createHash("sha256").update(raw).digest("hex") !== reference.sha256) throw new Error();
-+        const values: unknown = JSON.parse(utf8.decode(raw));
-+        if (!Array.isArray(values) || values.length !== expected) throw new Error();
-+        const entries = values.map(parse);
-+        await this.disk?.put(reference.signature, reference.sha256, raw);
-+        cache.set(key, entries, TTL.META_IMMUTABLE);
-+        return entries;
-+      } catch {
-+        throw new ForeverMagnetError(422, "Archive index object failed verification");
-+      }
-+    });
-+  }
-+
-+  private async blockReference(archive: ArchiveManifest, index: number) {
-+    const { index: root, blockCount } = archive;
-+    if (root.kind === "inline") return root.entries[index];
-+    const page = Math.floor(index / PIECES_PER_PAGE);
-+    let reference = root.entries[page];
-+    if (root.kind === "groups") {
-+      const group = Math.floor(page / PAGES_PER_GROUP);
-+      const count = Math.min(PAGES_PER_GROUP, Math.ceil(blockCount / PIECES_PER_PAGE) - group * PAGES_PER_GROUP);
-+      const pages = await this.resolveIndex(root.entries[group], count, this.indexGroups, indexRef, "group");
-+      reference = pages[page % PAGES_PER_GROUP];
-+    }
-+    const count = Math.min(PIECES_PER_PAGE, blockCount - page * PIECES_PER_PAGE);
-+    const blocks = await this.resolveIndex(reference, count, this.indexPages, blockRef, "page");
-+    return blocks[index % PIECES_PER_PAGE];
-+  }
-+
-+  private async block(archive: ArchiveManifest, index: number): Promise<Buffer> {
-+    const reference = await this.blockReference(archive, index);
-+    const expected = Math.min(BLOCK_BYTES, archive.archiveBytes - index * BLOCK_BYTES);
-+    const key = `block:${reference.signature}:${reference.codec}:${expected}:${reference.sha1}:${reference.sha256}`;
-+    return this.blocks.get(key) ?? await this.readOnce(key, async () => {
-+      try {
-+        const cached = await this.disk?.get(reference.signature, reference.sha256);
-+        const valid = cached?.length === expected && createHash("sha1").update(cached).digest("hex") === reference.sha1;
-+        const value = valid ? cached : checkedBlock(reference, await this.readObject(reference.signature), expected);
-+        if (!valid) await this.disk?.put(reference.signature, reference.sha256, value);
-+        this.blocks.set(key, value, TTL.META_IMMUTABLE);
-+        return value;
-+      } catch (error) {
-+        if (error instanceof ForeverMagnetError) throw error;
-+        throw new ForeverMagnetError(422, "Archive block integrity check failed");
-+      }
-+    });
-+  }
-+
-+  private async range(archive: ArchiveManifest, start: number, end: number): Promise<Buffer> {
-+    const parts: Buffer[] = [];
-+    for (let cursor = start; cursor < end;) {
-+      const bytes = await this.block(archive, Math.floor(cursor / BLOCK_BYTES));
-+      const blockOffset = cursor % BLOCK_BYTES;
-+      const count = Math.min(end - cursor, bytes.length - blockOffset);
-+      parts.push(bytes.subarray(blockOffset, blockOffset + count));
-+      cursor += count;
-+    }
-+    return parts.length === 1 ? parts[0] : Buffer.concat(parts, end - start);
-+  }
-+}
-diff --git a/src/forever-magnet-compat/metainfo.ts b/src/forever-magnet-compat/metainfo.ts
-new file mode 100644
-index 0000000..0136d3d
---- /dev/null
-+++ b/src/forever-magnet-compat/metainfo.ts
-@@ -0,0 +1,164 @@
-+import { createHash } from "node:crypto";
-+
-+const utf8 = new TextDecoder("utf-8", { fatal: true });
-+export const BLOCK_BYTES = 256 * 1024;
-+export const MAX_INFO_BYTES = 4 * 1024 * 1024;
-+export const PIECES_PER_PAGE = 128;
-+export const PAGES_PER_GROUP = 32;
-+// Maximum number of group references in one Code-In root, with header space.
-+export const MAX_BLOCKS = Math.floor((512 * 1024 - 1024) / 181) * PIECES_PER_PAGE * PAGES_PER_GROUP;
-+const MAX_PAYLOAD_BYTES = BLOCK_BYTES * MAX_BLOCKS;
-+
-+interface Dictionary { [key: string]: Bencode; }
-+type Bencode = Buffer | number | Bencode[] | Dictionary;
-+
-+export interface TorrentFile {
-+  path: string[];
-+  start: number;
-+  length: number;
-+}
-+
-+export interface TorrentInfo {
-+  rootName: string;
-+  multiFile: boolean;
-+  files: Map<string, TorrentFile>;
-+  byteLength: number;
-+  pieceLength: number;
-+  pieceCount: number;
-+  pieceHashes: Buffer;
-+  infoHash: string;
-+}
-+
-+export function bencodeBytes(value: string | Buffer): Buffer {
-+  const bytes = typeof value === "string" ? Buffer.from(value) : value;
-+  return Buffer.concat([Buffer.from(`${bytes.length}:`), bytes]);
-+}
-+
-+export function singleFileInfo(name: string, bytes: number, pieceHashes: Buffer): Buffer {
-+  return Buffer.concat([
-+    Buffer.from(`d6:lengthi${bytes}e4:name`),
-+    bencodeBytes(name),
-+    Buffer.from(`12:piece lengthi${BLOCK_BYTES}e6:pieces`),
-+    bencodeBytes(pieceHashes),
-+    Buffer.from("e"),
-+  ]);
-+}
-+
-+function readInfo(bytes: Buffer): Dictionary {
-+  let cursor = 0;
-+  function readBytes(): Buffer {
-+    const colon = bytes.indexOf(58, cursor);
-+    if (colon < cursor + 1 || colon - cursor > 8) throw new Error("Invalid bencoded byte length");
-+    const digits = bytes.toString("latin1", cursor, colon);
-+    if (!/^(0|[1-9][0-9]*)$/.test(digits)) throw new Error("Invalid bencoded byte length");
-+    const end = colon + 1 + Number(digits);
-+    if (end > bytes.length) throw new Error("Truncated bencoded byte string");
-+    cursor = end;
-+    return bytes.subarray(colon + 1, end);
-+  }
-+  function readValue(depth: number): Bencode {
-+    if (depth > 32 || cursor >= bytes.length) throw new Error("Invalid bencode nesting");
-+    switch (bytes[cursor]) {
-+      case 105: { // i
-+        const start = ++cursor;
-+        const end = bytes.indexOf(101, start);
-+        if (end < start + 1 || end - start > 17) throw new Error("Invalid bencoded integer");
-+        const digits = bytes.toString("latin1", start, end);
-+        const number = Number(digits);
-+        if (!/^(0|-?[1-9][0-9]*)$/.test(digits) || !Number.isSafeInteger(number)) {
-+          throw new Error("Invalid bencoded integer");
-+        }
-+        cursor = end + 1;
-+        return number;
-+      }
-+      case 108: { // l
-+        cursor++;
-+        const list: Bencode[] = [];
-+        while (bytes[cursor] !== 101) list.push(readValue(depth + 1));
-+        cursor++;
-+        return list;
-+      }
-+      case 100: { // d
-+        cursor++;
-+        const dictionary: Dictionary = Object.create(null);
-+        let previous: Buffer | undefined;
-+        while (bytes[cursor] !== 101) {
-+          const key = readBytes();
-+          if (previous && previous.compare(key) >= 0) throw new Error("Unsorted or duplicate bencode key");
-+          previous = key;
-+          dictionary[key.toString("latin1")] = readValue(depth + 1);
-+        }
-+        cursor++;
-+        return dictionary;
-+      }
-+      default: return readBytes();
-+    }
-+  }
-+  if (bytes[0] !== 100) throw new Error("Torrent info must be a dictionary");
-+  const info = readValue(0) as Dictionary;
-+  if (cursor !== bytes.length) throw new Error("Unexpected data after torrent info");
-+  return info;
-+}
-+
-+function isDictionary(value: Bencode | undefined): value is Dictionary {
-+  return typeof value === "object" && !Buffer.isBuffer(value) && !Array.isArray(value);
-+}
-+
-+export function safePathComponent(value: unknown): value is string {
-+  return typeof value === "string" && value.length > 0 && value !== "." && value !== ".."
-+    && !/[\\/:\u0000-\u001f\u007f]/u.test(value) && Buffer.byteLength(value) <= 255;
-+}
-+
-+function readName(value: Bencode | undefined): string {
-+  if (!Buffer.isBuffer(value)) throw new Error("Missing torrent filename");
-+  const decoded = utf8.decode(value);
-+  if (!safePathComponent(decoded)) throw new Error("Unsafe torrent filename");
-+  return decoded;
-+}
-+
-+export function parseTorrentInfo(bytes: Buffer): TorrentInfo {
-+  if (bytes.length === 0 || bytes.length > MAX_INFO_BYTES) throw new Error("Invalid torrent info length");
-+  const info = readInfo(bytes);
-+  if (info["meta version"] !== undefined || (info.private !== undefined && info.private !== 0)) {
-+    throw new Error("Forever Seed supports public BitTorrent v1 torrents");
-+  }
-+  const pieceLength = info["piece length"];
-+  const pieceHashes = info.pieces;
-+  if (typeof pieceLength !== "number" || pieceLength < 1 || pieceLength > 0xffffffff ||
-+      !Buffer.isBuffer(pieceHashes)) {
-+    throw new Error("Invalid torrent pieces");
-+  }
-+  const rootName = readName(info["name.utf-8"] ?? info.name);
-+  const multiFile = info.files !== undefined;
-+  if (multiFile === (info.length !== undefined)) throw new Error("Invalid torrent file layout");
-+  const records = multiFile ? info.files : [{ length: info.length } as Dictionary];
-+  if (!Array.isArray(records) || records.length === 0 || records.length > 65_536) {
-+    throw new Error("Invalid torrent file count");
-+  }
-+  let byteLength = 0;
-+  const files = new Map<string, TorrentFile>();
-+  for (const record of records) {
-+    if (!isDictionary(record) || typeof record.length !== "number" || record.length < 0
-+      || (Buffer.isBuffer(record.attr) && record.attr.includes(0x6c))) {
-+      throw new Error("Invalid torrent file or unsupported symlink");
-+    }
-+    const components = multiFile ? record["path.utf-8"] ?? record.path : [];
-+    if (!Array.isArray(components) || (multiFile && components.length === 0) || components.length > 64) {
-+      throw new Error("Invalid torrent file path");
-+    }
-+    const path = [rootName, ...components.map(readName)];
-+    const key = path.join("/");
-+    if (files.has(key)) throw new Error("Duplicate torrent file path");
-+    files.set(key, { path, start: byteLength, length: record.length });
-+    byteLength += record.length;
-+    if (byteLength > MAX_PAYLOAD_BYTES) throw new Error("Torrent payload is too large");
-+  }
-+  const pieceCount = Math.ceil(byteLength / pieceLength);
-+  if (pieceCount === 0 || pieceHashes.length !== pieceCount * 20) {
-+    throw new Error("Torrent piece count does not match the payload");
-+  }
-+  return {
-+    rootName, multiFile, files, byteLength, pieceLength, pieceCount, pieceHashes,
-+    infoHash: createHash("sha1").update(bytes).digest("hex"),
-+  };
-+}
-diff --git a/src/forever-magnet-compat/site-payload.ts b/src/forever-magnet-compat/site-payload.ts
-new file mode 100644
-index 0000000..87af65f
---- /dev/null
-+++ b/src/forever-magnet-compat/site-payload.ts
-@@ -0,0 +1,24 @@
-+import { readAsset } from "../chain/solana";
-+import { verifiedObjectDiskCache } from "../cache/verified-objects";
-+import type { HttpByteSource } from "../http-byte-source";
-+import { ForeverMagnetError, ForeverMagnetStore } from "./archive";
-+import { BLOCK_BYTES } from "./metainfo";
-+
-+const store = new ForeverMagnetStore(readAsset, verifiedObjectDiskCache);
-+
-+export function isLegacyPayload(manifest: Record<string, unknown>) {
-+  const payload = manifest["payload.bin"];
-+  return payload !== null && typeof payload === "object"
-+    && "stream" in payload && payload.stream === "forever-magnet-v1"
-+    && "hash" in payload && typeof payload.hash === "string" && payload.hash === manifest.sha256;
-+}
-+
-+export async function openLegacyPayload(signature: string): Promise<HttpByteSource> {
-+  const asset = await store.load(signature);
-+  if (asset.multiFile) throw new ForeverMagnetError(422, "The legacy payload requires a single-file archive");
-+  return {
-+    byteLength: asset.byteLength,
-+    blockSize: BLOCK_BYTES,
-+    read: (start, end) => store.readRange(asset, start, end),
-+  };
-+}
 diff --git a/src/http-byte-source.ts b/src/http-byte-source.ts
 new file mode 100644
-index 0000000..33db0fa
+index 0000000000000000000000000000000000000000..33db0fa9d8d4f3f42b6e9059873f88d6a089f280
 --- /dev/null
 +++ b/src/http-byte-source.ts
 @@ -0,0 +1,117 @@
@@ -926,7 +395,7 @@ index 0000000..33db0fa
 +}
 diff --git a/src/http-range.ts b/src/http-range.ts
 new file mode 100644
-index 0000000..2685715
+index 0000000000000000000000000000000000000000..2685715b7654ce9ea858a42e7a04994acda0a87b
 --- /dev/null
 +++ b/src/http-range.ts
 @@ -0,0 +1,15 @@
@@ -947,7 +416,7 @@ index 0000000..2685715
 +}
 diff --git a/src/memory-budget.ts b/src/memory-budget.ts
 new file mode 100644
-index 0000000..deb60e2
+index 0000000000000000000000000000000000000000..deb60e2389686233debe3f72b224c9a405237445
 --- /dev/null
 +++ b/src/memory-budget.ts
 @@ -0,0 +1,16 @@
@@ -968,7 +437,7 @@ index 0000000..deb60e2
 +  }
 +}
 diff --git a/src/routes/media.ts b/src/routes/media.ts
-index d256f44..8190185 100644
+index d256f4432023e0a96b5231be955023cd68c9a4c2..8190185812d8bf7c67914310e2252a4ac3bd833c 100644
 --- a/src/routes/media.ts
 +++ b/src/routes/media.ts
 @@ -2,7 +2,7 @@ import { Hono } from "hono";
@@ -981,10 +450,10 @@ index d256f44..8190185 100644
  // Only passive media is served inline. Never fetch URLs embedded in a row.
  const MEDIA_TYPES = new Set([
 diff --git a/src/routes/site.ts b/src/routes/site.ts
-index 6afd3a7..95750ef 100644
+index 6afd3a7a0e31ba62825ea0423c9b21772e831fde..dd72c00288639c72d1c6d85fbc7ab750facfaf72 100644
 --- a/src/routes/site.ts
 +++ b/src/routes/site.ts
-@@ -1,11 +1,22 @@
+@@ -1,11 +1,20 @@
  import { Hono } from "hono";
  import { readAsset, decodeAssetData, generateETag } from "../chain/solana";
  import { MemoryCache, TTL, getDiskCache, setDiskCache } from "../cache";
@@ -994,8 +463,6 @@ index 6afd3a7..95750ef 100644
 +import { parseRange } from "../http-range";
 +import { isSolanaSignature } from "../utils";
 +import { parseChunkedSiteFile, SiteChunkError, SiteChunkStore, type ChunkedSiteFile } from "../site-chunked-file";
-+import { isLegacyPayload, openLegacyPayload } from "../forever-magnet-compat/site-payload";
-+import { ForeverMagnetError } from "../forever-magnet-compat/archive";
  
  export const siteRouter = new Hono();
  
@@ -1007,12 +474,11 @@ index 6afd3a7..95750ef 100644
  
  // Sequential read queue to avoid RPC rate limits.
  let readQueue: Promise<void> = Promise.resolve();
-@@ -19,31 +30,51 @@ function enqueueRead<T>(fn: () => Promise<T>): Promise<T> {
+@@ -19,31 +28,48 @@ function enqueueRead<T>(fn: () => Promise<T>): Promise<T> {
  export interface Manifest {
    indexPath: string;
    files: Record<string, string>; // path -> txId
 +  chunkedFiles?: Record<string, ChunkedSiteFile>;
-+  legacyPayload?: true;
  }
  
  // Gateway format: { index: { path }, paths: { file: { id } } }
@@ -1055,19 +521,17 @@ index 6afd3a7..95750ef 100644
    }
  
 -  return { indexPath, files };
-+  const legacyPayload = !files["payload.bin"] && !chunkedFiles["payload.bin"] && isLegacyPayload(raw);
 +  return { indexPath, files,
 +    ...(Object.keys(chunkedFiles).length ? { chunkedFiles } : {}),
-+    ...(legacyPayload ? { legacyPayload: true } : {}),
 +  };
 +}
 +
 +function hasFiles(manifest: Manifest) {
-+  return Object.keys(manifest.files).length > 0 || Boolean(manifest.chunkedFiles || manifest.legacyPayload);
++  return Object.keys(manifest.files).length > 0 || Boolean(manifest.chunkedFiles);
  }
  
  const MIME_TYPES: Record<string, string> = {
-@@ -83,7 +114,11 @@ async function fetchManifest(sig: string): Promise<Manifest> {
+@@ -83,7 +109,11 @@ async function fetchManifest(sig: string): Promise<Manifest> {
    const key = `manifest:${sig}`;
    const cached = manifestCache.get(key);
    if (cached) return JSON.parse(cached) as Manifest;
@@ -1079,7 +543,7 @@ index 6afd3a7..95750ef 100644
    const disk = await getDiskCache("site", sig);
    if (disk) {
      const text = new TextDecoder().decode(disk);
-@@ -100,7 +135,7 @@ async function fetchManifest(sig: string): Promise<Manifest> {
+@@ -100,7 +130,7 @@ async function fetchManifest(sig: string): Promise<Manifest> {
          const text = decoded.toString("utf-8");
          const raw = JSON.parse(text);
          const manifest = parseManifest(raw);
@@ -1088,20 +552,12 @@ index 6afd3a7..95750ef 100644
            const normalized = JSON.stringify(manifest);
            manifestCache.set(key, normalized, TTL.META_IMMUTABLE);
            await setDiskCache("site", sig, Buffer.from(normalized));
-@@ -110,15 +145,17 @@ async function fetchManifest(sig: string): Promise<Manifest> {
-     } catch {}
-   }
+@@ -112,13 +142,12 @@ async function fetchManifest(sig: string): Promise<Manifest> {
  
--  const { data } = await readAsset(sig);
--  if (!data) throw new Error("manifest not found");
+   const { data } = await readAsset(sig);
+   if (!data) throw new Error("manifest not found");
 -
--  const decoded = decodeAssetData(data);
-+  let decoded = await verifiedObjectDiskCache.getConfirmedRoot(sig);
-+  if (!decoded) {
-+    const { data } = await readAsset(sig);
-+    if (!data) throw new Error("manifest not found");
-+    decoded = decodeAssetData(data);
-+  }
+   const decoded = decodeAssetData(data);
    const text = decoded.toString("utf-8");
    const raw = JSON.parse(text);
    const manifest = parseManifest(raw);
@@ -1111,7 +567,7 @@ index 6afd3a7..95750ef 100644
      throw new Error("invalid manifest: no files found");
    }
  
-@@ -129,6 +166,7 @@ async function fetchManifest(sig: string): Promise<Manifest> {
+@@ -129,6 +158,7 @@ async function fetchManifest(sig: string): Promise<Manifest> {
  }
  
  async function fetchFile(sig: string): Promise<Buffer> {
@@ -1119,7 +575,7 @@ index 6afd3a7..95750ef 100644
    const key = `file:v2:${sig}`;
    const diskKey = `v2:${sig}`;
    const cached = fileCache.get(key);
-@@ -167,38 +205,6 @@ async function fetchFile(sig: string): Promise<Buffer> {
+@@ -167,38 +197,6 @@ async function fetchFile(sig: string): Promise<Buffer> {
    });
  }
  
@@ -1158,7 +614,7 @@ index 6afd3a7..95750ef 100644
  export function buildFileResponse(
    buf: Buffer,
    filePath: string,
-@@ -208,6 +214,7 @@ export function buildFileResponse(
+@@ -208,6 +206,7 @@ export function buildFileResponse(
    const isImmutable = !filePath.endsWith(".html") && !filePath.endsWith(".htm");
    const headers: Record<string, string> = {
      "Content-Type": mime,
@@ -1166,7 +622,7 @@ index 6afd3a7..95750ef 100644
      "Cache-Control": isImmutable
        ? "public, max-age=31536000, immutable"
        : "public, max-age=300",
-@@ -218,7 +225,7 @@ export function buildFileResponse(
+@@ -218,7 +217,7 @@ export function buildFileResponse(
      ETag: generateETag(buf),
    };
  
@@ -1175,7 +631,7 @@ index 6afd3a7..95750ef 100644
    if (parsed) {
      const { start, end } = parsed;
      const slice = buf.subarray(start, end + 1);
-@@ -233,7 +240,7 @@ export function resolveFile(manifest: Manifest, filePath: string): string | null
+@@ -233,7 +232,7 @@ export function resolveFile(manifest: Manifest, filePath: string): string | null
    let p = filePath;
    if (!p || p === "/") p = manifest.indexPath;
    if (p.startsWith("/")) p = p.slice(1);
@@ -1184,7 +640,7 @@ index 6afd3a7..95750ef 100644
  }
  
  // Request-scoped helper. No globals. Each call serves files from the manifest
-@@ -245,13 +252,17 @@ export async function serveManifestPath(input: {
+@@ -245,13 +244,17 @@ export async function serveManifestPath(input: {
    spaFallback?: boolean;
    ifNoneMatch?: string | null;
    range?: string | null;
@@ -1202,7 +658,7 @@ index 6afd3a7..95750ef 100644
      return new Response(
        `manifest error: ${e instanceof Error ? e.message : "unknown"}`,
        { status: 404, headers: { "Content-Type": "text/plain" } },
-@@ -264,21 +275,35 @@ export async function serveManifestPath(input: {
+@@ -264,21 +267,33 @@ export async function serveManifestPath(input: {
        ? { ...manifest, indexPath: effectiveIndex }
        : manifest;
  
@@ -1216,7 +672,6 @@ index 6afd3a7..95750ef 100644
 -  } else if (spaFallback) {
 -    targetTxId = resolveFile(lookupManifest, effectiveIndex);
 +  const requestedPath = !filePath || filePath === "/" ? effectiveIndex : filePath.replace(/^\//, "");
-+  const legacy = manifest.legacyPayload && requestedPath === "payload.bin";
 +  const getChunked = (path: string) => {
 +    const files = manifest.chunkedFiles;
 +    return files && Object.hasOwn(files, path) ? files[path] : undefined;
@@ -1224,7 +679,7 @@ index 6afd3a7..95750ef 100644
 +  let targetTxId = resolveFile(lookupManifest, filePath);
 +  let servePath = requestedPath;
 +  let chunked = getChunked(servePath);
-+  if (!targetTxId && !chunked && !legacy && spaFallback) {
++  if (!targetTxId && !chunked && spaFallback) {
      servePath = effectiveIndex;
 -  } else {
 -    return new Response("not found", {
@@ -1234,10 +689,9 @@ index 6afd3a7..95750ef 100644
 +    targetTxId = resolveFile(lookupManifest, effectiveIndex);
 +    chunked = getChunked(servePath);
 +  }
-+  if (chunked || legacy) {
++  if (chunked) {
 +    try {
-+      const source = chunked ? chunkStore.source(chunked) : await openLegacyPayload(manifestSig);
-+      const response = await serveByteSource(source, {
++      const response = await serveByteSource(chunkStore.source(chunked), {
 +        range, signal: input.signal, method: input.method, contentType: "application/octet-stream",
 +      });
 +      response.headers.set("X-Content-Type-Options", "nosniff");
@@ -1245,14 +699,14 @@ index 6afd3a7..95750ef 100644
 +      response.headers.set("Access-Control-Expose-Headers", "Content-Range, Retry-After");
 +      return response;
 +    } catch (error) {
-+      const status = error instanceof SiteChunkError || error instanceof ForeverMagnetError ? error.status : 502;
++      const status = error instanceof SiteChunkError ? error.status : 502;
 +      if (status === 503) return busyByteResponse();
 +      return new Response("Could not read the verified site file", { status });
 +    }
    }
  
    if (!targetTxId) {
-@@ -316,11 +341,12 @@ export async function serveManifestPath(input: {
+@@ -316,11 +331,12 @@ export async function serveManifestPath(input: {
  // having to parse the two raw manifest formats themselves.
  siteRouter.get("/:sig/manifest", async (c) => {
    const sig = c.req.param("sig");
@@ -1266,7 +720,7 @@ index 6afd3a7..95750ef 100644
      return c.text(
        `manifest error: ${e instanceof Error ? e.message : "unknown"}`,
        404,
-@@ -328,7 +354,7 @@ siteRouter.get("/:sig/manifest", async (c) => {
+@@ -328,7 +344,7 @@ siteRouter.get("/:sig/manifest", async (c) => {
    }
  });
  
@@ -1275,7 +729,7 @@ index 6afd3a7..95750ef 100644
  // GET /site/:manifestSig/*path    -> serves file at path
  // SPA fallback on miss matches the legacy behavior.
  siteRouter.get("/:sig{.+}", async (c) => {
-@@ -337,9 +363,11 @@ siteRouter.get("/:sig{.+}", async (c) => {
+@@ -337,9 +353,11 @@ siteRouter.get("/:sig{.+}", async (c) => {
    const manifestSig = slashIdx > 0 ? raw.slice(0, slashIdx) : raw;
    const filePath = slashIdx > 0 ? raw.slice(slashIdx + 1) : "";
  
@@ -1288,7 +742,7 @@ index 6afd3a7..95750ef 100644
  
    const response = await serveManifestPath({
      manifestSig,
-@@ -347,12 +375,9 @@ siteRouter.get("/:sig{.+}", async (c) => {
+@@ -347,12 +365,9 @@ siteRouter.get("/:sig{.+}", async (c) => {
      spaFallback: true,
      ifNoneMatch: c.req.header("If-None-Match") ?? null,
      range: c.req.header("Range") ?? null,
@@ -1305,7 +759,7 @@ index 6afd3a7..95750ef 100644
 +  return response;
  });
 diff --git a/src/server.ts b/src/server.ts
-index da7fd8a..8acadc8 100644
+index da7fd8af3695992599ec5e14c30d78e4cafb517d..8acadc815e74f98a41f6d6b2c3f9062b56b29aa0 100644
 --- a/src/server.ts
 +++ b/src/server.ts
 @@ -357,16 +357,13 @@ async function bootSolana(target: Hono<any>): Promise<void> {
@@ -1330,7 +784,7 @@ index da7fd8a..8acadc8 100644
      target.get("/", homeHandler);
 diff --git a/src/site-chunked-file.ts b/src/site-chunked-file.ts
 new file mode 100644
-index 0000000..d950b21
+index 0000000000000000000000000000000000000000..d950b211d5d8928712629274b40eca611c2b4aaa
 --- /dev/null
 +++ b/src/site-chunked-file.ts
 @@ -0,0 +1,145 @@
@@ -1480,7 +934,7 @@ index 0000000..d950b21
 +  }
 +}
 diff --git a/src/utils.ts b/src/utils.ts
-index 37f5e00..97c9185 100644
+index 37f5e001ffaf6a3dde1bfbbd5a17e44841e29abf..97c9185ff16e70e8a886602c3b4c9e9ceb30a2fa 100644
 --- a/src/utils.ts
 +++ b/src/utils.ts
 @@ -9,6 +9,11 @@ export function isValidPublicKey(key: string): boolean {
@@ -1517,7 +971,7 @@ index 37f5e00..97c9185 100644
  // ─── EVM id validators (used by routes/evm/*) ────────────────────────────────
 diff --git a/tests/http-byte-source.test.ts b/tests/http-byte-source.test.ts
 new file mode 100644
-index 0000000..aeacfc0
+index 0000000000000000000000000000000000000000..aeacfc0e8791e8d5304611022e54b5c461288980
 --- /dev/null
 +++ b/tests/http-byte-source.test.ts
 @@ -0,0 +1,46 @@
@@ -1569,7 +1023,7 @@ index 0000000..aeacfc0
 +});
 diff --git a/tests/site-chunked-file.test.ts b/tests/site-chunked-file.test.ts
 new file mode 100644
-index 0000000..cd3fb9c
+index 0000000000000000000000000000000000000000..cd3fb9cc291d2cc497ea01b04740db756f7ca81a
 --- /dev/null
 +++ b/tests/site-chunked-file.test.ts
 @@ -0,0 +1,95 @@
@@ -1669,7 +1123,7 @@ index 0000000..cd3fb9c
 +    .rejects.toThrow("Invalid chunk length");
 +});
 diff --git a/tests/site-parser.test.ts b/tests/site-parser.test.ts
-index b78e8bd..aad4ae1 100644
+index b78e8bdc85651412eca0a6515b01be797f0d3f38..aad4ae1b4746ce3570818c4001eacd06b7b74255 100644
 --- a/tests/site-parser.test.ts
 +++ b/tests/site-parser.test.ts
 @@ -1,5 +1,7 @@
@@ -1704,13 +1158,13 @@ index b78e8bd..aad4ae1 100644
  });
 diff --git a/tests/verified-object-cache.test.ts b/tests/verified-object-cache.test.ts
 new file mode 100644
-index 0000000..57d160a
+index 0000000000000000000000000000000000000000..dc570863be6a41bc82a7fd77ccbdfe7854e7e1b5
 --- /dev/null
 +++ b/tests/verified-object-cache.test.ts
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,48 @@
 +import { expect, test } from "bun:test";
 +import { createHash } from "node:crypto";
-+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
++import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
 +import { VerifiedObjectDiskCache } from "../src/cache/verified-objects";
@@ -1756,25 +1210,3 @@ index 0000000..57d160a
 +  }
 +});
 +
-+test("confirmed roots survive restart and reject corruption or a swapped signature", async () => {
-+  const dir = await mkdtemp(join(tmpdir(), "iq-root-cache-"));
-+  try {
-+    const cache = new VerifiedObjectDiskCache(dir, 1024);
-+    const root = Buffer.from('{"version":5}');
-+    await cache.putConfirmedRoot("first", root);
-+    const [first] = await readdir(dir);
-+    const stored = await readFile(join(dir, first));
-+    await cache.putConfirmedRoot("second", root);
-+    const second = (await readdir(dir)).find(file => file !== first)!;
-+    const restarted = new VerifiedObjectDiskCache(dir, 1024);
-+    expect(await restarted.getConfirmedRoot("first")).toEqual(root);
-+    await writeFile(join(dir, second), stored);
-+    expect(await restarted.getConfirmedRoot("second")).toBeUndefined();
-+    stored[stored.length - 1] ^= 1;
-+    await writeFile(join(dir, first), stored);
-+    expect(await restarted.getConfirmedRoot("first")).toBeUndefined();
-+    expect(await readdir(dir)).toEqual([]);
-+  } finally {
-+    await rm(dir, { recursive: true, force: true });
-+  }
-+});

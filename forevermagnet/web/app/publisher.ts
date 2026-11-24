@@ -11,6 +11,8 @@ import { INDEX_REFERENCE_BYTES, MAX_BLOCKS, OBJECT_LIMIT, PAGES_PER_GROUP, PIECE
 import { CATALOG_REFERENCE_PREFIX, catalogSigner } from "./catalog.ts";
 import { connectArchiveRpc, GENESIS_HASH, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled } from "./gateway.ts";
 import { BLOCK_SIZE, directInfo, directInfoHash, matchTorrent, MAX_METAINFO_BYTES, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { siteChunkIndexSizes, writeSiteChunkIndex } from "./site-chunks.ts";
+import type { SiteChunkReference } from "./site-chunks.ts";
 import { ARCHIVE_UPLOAD_FEE_ENABLED } from "./upload-fee-config.ts";
 import type { ArchivePublishQuote, ArchivePublishSession, FundedUpload } from "./upload-fee.ts";
 
@@ -63,7 +65,8 @@ export { BLOCK_SIZE } from "./metainfo.ts";
 const PLACEHOLDER_SIGNATURE = "1".repeat(88);
 const placeholderBlock = { sha1: "0".repeat(40), sha256: "0".repeat(64), codec: 0 as const };
 const referenceBytes = JSON.stringify({ signature: PLACEHOLDER_SIGNATURE, ...placeholderBlock }).length + 1;
-export const MAX_FILE_BYTES = MAX_BLOCKS * BLOCK_SIZE;
+export const MAX_FILE_BYTES = STREAMED_WEB_SEEDS_ENABLED ? Number.MAX_SAFE_INTEGER : MAX_BLOCKS * BLOCK_SIZE;
+const INDEX_PLACEHOLDER = { id: PLACEHOLDER_SIGNATURE, sha256: placeholderBlock.sha256 };
 
 interface ManifestPlan {
   name: string;
@@ -103,20 +106,20 @@ async function generateLargeTorrent(file: File, signal: AbortSignal) {
 export async function prepareArchive(file: File, { signal, onProgress, metainfo, codec = browserCodec }: PrepareOptions) {
   if (!file.size) throw new Error("Choose a nonempty file.");
   if (file.size > MAX_FILE_BYTES) throw new Error("This file exceeds the archive block limit.");
+  const stream = STREAMED_WEB_SEEDS_ENABLED && file.size > OBJECT_LIMIT;
   const originalTorrent = metainfo ? await matchTorrent(metainfo, file, signal)
     : file.size > BLOCK_SIZE * PIECES_PER_PAGE * PAGES_PER_GROUP ? await generateLargeTorrent(file, signal) : undefined;
-  const source = originalTorrent ? new Blob([file, originalTorrent.infoBytes]) : file;
+  const source = originalTorrent && !stream ? new Blob([file, originalTorrent.infoBytes]) : file;
   const name = safeName(originalTorrent?.name ?? file.name);
   const mime = metainfo ? "application/octet-stream" : safeMime(file.type);
   const total = Math.ceil(source.size / BLOCK_SIZE);
   const torrent = originalTorrent?.torrent;
-  if (total > MAX_BLOCKS) throw new Error("This file and its torrent metadata exceed the archive block limit.");
+  if (!stream && total > MAX_BLOCKS) throw new Error("This file and its torrent metadata exceed the archive block limit.");
   const singleObjectSeed = file.size <= OBJECT_LIMIT ? PLACEHOLDER_SIGNATURE : undefined;
-  const streamSeed = STREAMED_WEB_SEEDS_ENABLED && file.size > OBJECT_LIMIT;
   const header = { name, mime, bytes: file.size, torrent, sha256: placeholderBlock.sha256, blocks: [] };
-  const inlineBytes = archiveManifest(header, [], singleObjectSeed, streamSeed).byteLength
+  const inlineBytes = archiveManifest(header, [], singleObjectSeed).byteLength
     + total * referenceBytes - 1;
-  const paged = inlineBytes > OBJECT_LIMIT;
+  const paged = !stream && inlineBytes > OBJECT_LIMIT;
   const pageSizes = paged ? Array.from({ length: Math.ceil(total / PIECES_PER_PAGE) }, (_, index) =>
     1 + referenceBytes * Math.min(total - index * PIECES_PER_PAGE, PIECES_PER_PAGE)) : [];
   const groupSizes = pageSizes.length > PAGES_PER_GROUP
@@ -125,13 +128,13 @@ export async function prepareArchive(file: File, { signal, onProgress, metainfo,
   const rootReferences = (groupSizes.length ? groupSizes : pageSizes).map(() => ({
     signature: PLACEHOLDER_SIGNATURE, sha256: placeholderBlock.sha256,
   }));
-  const manifestBytes = paged ? archiveManifest(header, [], undefined, streamSeed, rootReferences, groupSizes.length > 0).byteLength
-    : inlineBytes;
-  if (manifestBytes > OBJECT_LIMIT) throw new Error("This archive exceeds the Code-In index size limit.");
+  const legacyManifestBytes = paged
+    ? archiveManifest(header, [], undefined, false, rootReferences, groupSizes.length > 0).byteLength : inlineBytes;
+  if (!stream && legacyManifestBytes > OBJECT_LIMIT) throw new Error("This archive exceeds the Code-In index size limit.");
 
   const blocks = [];
   const complete = sha256.create();
-  const encoder = codec.openEncoder(signal);
+  const encoder = stream ? undefined : codec.openEncoder(signal);
   let storedBytes = 0;
   onProgress?.(0);
   try {
@@ -141,19 +144,19 @@ export async function prepareArchive(file: File, { signal, onProgress, metainfo,
       if (offset < file.size) complete.update(original.subarray(0, file.size - offset));
       const pieceSha1 = bytesToHex(sha1(original));
       const pieceSha256 = bytesToHex(sha256(original));
-      const packed = await encoder.encode(original);
-      const storedSha256 = bytesToHex(sha256(packed.bytes));
+      const packed = encoder ? await encoder.encode(original) : { bytes: original, codec: 0 as const };
+      const storedSha256 = encoder ? bytesToHex(sha256(packed.bytes)) : pieceSha256;
       if (packed.codec === 0 && storedSha256 !== pieceSha256) throw new Error("An uncompressed block differs from the original file.");
       blocks.push({ bytes: packed.bytes.length, codec: packed.codec, sha1: pieceSha1, sha256: pieceSha256, storedSha256 });
       onProgress?.(Math.floor(100 * blocks.length / total));
     }
   } finally {
-    encoder.close();
+    encoder?.close();
   }
   signal.throwIfAborted();
   const storedIndices = new Map<string, number>();
   const objectIndices = blocks.map((block, index) => {
-    if (!paged) {
+    if (!paged && !stream) {
       storedBytes += block.bytes;
       return index;
     }
@@ -164,13 +167,22 @@ export async function prepareArchive(file: File, { signal, onProgress, metainfo,
     storedBytes += block.bytes;
     return next;
   });
-  const storageObjects = paged ? storedIndices.size : blocks.length;
+  const storageObjects = paged || stream ? storedIndices.size : blocks.length;
   const seedPayload = file.size <= OBJECT_LIMIT && (originalTorrent || blocks.length !== 1 || blocks[0]?.codec !== 0) ? file : null;
+  const infoBytes = stream ? originalTorrent?.infoBytes ?? directInfo(name, file.size, blocks) : undefined;
+  const infoHash = torrent?.info_hash ?? (infoBytes ? bytesToHex(sha1(infoBytes)) : directInfoHash(name, file.size, blocks));
+  const infoObjects = infoBytes ? Math.ceil(infoBytes.length / BLOCK_SIZE) : 0;
+  const streamSeed = infoBytes && {
+    infoBytes, payloadIndexSizes: siteChunkIndexSizes(blocks.length), infoIndexSizes: siteChunkIndexSizes(infoObjects),
+  };
+  const manifestBytes = streamSeed ? siteArchiveManifest(header, infoHash, streamSeed.infoBytes.length, INDEX_PLACEHOLDER, INDEX_PLACEHOLDER).length
+    : legacyManifestBytes;
+  const indexObjects = streamSeed ? infoObjects + streamSeed.payloadIndexSizes.length + streamSeed.infoIndexSizes.length
+    : pageSizes.length + groupSizes.length;
   return {
     source, codec, blocks, storedBytes, bytes: file.size, name, manifestBytes, objectIndices, pageSizes, groupSizes,
-    seedPayload, streamSeed, objectCount: storageObjects + pageSizes.length + groupSizes.length + 1 + Number(Boolean(seedPayload)),
-    mime, sha256: bytesToHex(complete.digest()), torrent,
-    infoHash: torrent?.info_hash ?? directInfoHash(name, file.size, blocks),
+    seedPayload, streamSeed, objectCount: storageObjects + indexObjects + 1 + Number(Boolean(seedPayload)),
+    mime, sha256: bytesToHex(complete.digest()), torrent, infoHash,
   };
 }
 
@@ -232,6 +244,7 @@ export async function connectSdk(wallet: ConnectedWallet, signal: AbortSignal) {
 
 const MANIFEST_OBJECT = { filename: "forever-magnet-manifest.json", filetype: "text/plain" };
 const INDEX_OBJECT = { filename: "forever-magnet-index.json", filetype: "text/plain" };
+const TORRENT_INFO_OBJECT = { filename: "forever-magnet-torrent-info", filetype: "text/plain" };
 
 function blockMetadata(plan: ArchivePlan, index: number) {
   return !plan.torrent && plan.blocks.length === 1 && plan.blocks[index]?.codec === 0
@@ -243,20 +256,31 @@ function blockReferences(blocks: ManifestPlan["blocks"], signatures: string[]) {
   return blocks.map((block, index) => ({ signature: signatures[index], sha1: block.sha1, sha256: block.sha256, codec: block.codec }));
 }
 
-function archiveManifest(plan: ManifestPlan, signatures: string[], seed?: string, streamSeed = false,
+function archiveManifest(plan: ManifestPlan, signatures: string[], seed?: string, legacyJournalKey = false,
   index?: { signature: string; sha256: string }[], grouped = false) {
   return new TextEncoder().encode(JSON.stringify({
     version: grouped ? 5 : index ? 4 : 3, name: plan.name, mime: plan.mime, bytes: plan.bytes, sha256: plan.sha256,
     ...(index ? { [grouped ? "pieceGroups" : "piecePages"]: index } : { pieces: blockReferences(plan.blocks, signatures) }),
     ...(plan.torrent ? { torrent: plan.torrent } : {}),
     ...(seed ? { [WEB_SEED_PAYLOAD]: { txId: seed, hash: plan.sha256 } } : {}),
-    ...(streamSeed ? { [WEB_SEED_PAYLOAD]: { stream: "forever-magnet-v1", hash: plan.sha256 } } : {}),
+    ...(legacyJournalKey ? { [WEB_SEED_PAYLOAD]: { stream: "forever-magnet-v1", hash: plan.sha256 } } : {}),
+  }));
+}
+
+function siteArchiveManifest(plan: Pick<ManifestPlan, "name" | "mime" | "bytes" | "sha256">, infoHash: string, infoBytes: number,
+  payloadIndex: SiteChunkReference, infoIndex: SiteChunkReference) {
+  const { name, mime, bytes, sha256: digest } = plan;
+  return new TextEncoder().encode(JSON.stringify({
+    version: 6, name, mime, bytes, sha256: digest,
+    torrent: { info_bytes: infoBytes, info_hash: infoHash, index: infoIndex },
+    paths: { [WEB_SEED_PAYLOAD]: { chunked: { version: 1, bytes, chunkBytes: BLOCK_SIZE, index: payloadIndex } } },
   }));
 }
 
 function archiveIdentity(plan: ArchivePlan) {
-  // Preserve identities for the existing streamed upload journals. A stock upload has a different root and quote.
-  const seedMode = plan.bytes > OBJECT_LIMIT && !plan.streamSeed ? ":browser-only" : "";
+  if (plan.streamSeed) return `${plan.infoHash}:${plan.sha256}:site-chunks-v1`;
+  // Older browser-only journals still use their original receipt order and identity.
+  const seedMode = plan.bytes > OBJECT_LIMIT ? ":browser-only" : "";
   if (plan.groupSizes.length) {
     const { name, mime, bytes, sha256: payloadHash, torrent } = plan;
     const header = archiveManifest({ name, mime, bytes, sha256: payloadHash, torrent, blocks: [] }, [], undefined, true, [], true);
@@ -273,7 +297,15 @@ export async function quoteArchivePublish(plan: ArchivePlan, wallet: ConnectedWa
   for (const [index, block] of plan.blocks.entries()) {
     if (plan.objectIndices[index] === objects.length) objects.push({ bytes: block.bytes, ...blockMetadata(plan, index) });
   }
-  for (const bytes of [...plan.pageSizes, ...plan.groupSizes]) objects.push({ bytes, ...INDEX_OBJECT });
+  if (plan.streamSeed) {
+    const { infoBytes, payloadIndexSizes, infoIndexSizes } = plan.streamSeed;
+    for (let offset = 0; offset < infoBytes.length; offset += BLOCK_SIZE) {
+      objects.push({ bytes: Math.min(infoBytes.length - offset, BLOCK_SIZE), ...TORRENT_INFO_OBJECT });
+    }
+    for (const bytes of [...payloadIndexSizes, ...infoIndexSizes]) objects.push({ bytes, ...INDEX_OBJECT });
+  } else {
+    for (const bytes of [...plan.pageSizes, ...plan.groupSizes]) objects.push({ bytes, ...INDEX_OBJECT });
+  }
   if (plan.seedPayload) objects.push({ bytes: plan.bytes, filename: `iqgit-blob:${WEB_SEED_PAYLOAD}`, filetype: "application/octet-stream" });
   objects.push({ bytes: plan.manifestBytes, ...MANIFEST_OBJECT });
   return quoteUpload(connection, wallet, archiveIdentity(plan), plan.bytes, objects, signal);
@@ -353,14 +385,14 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
       if (failure) throw failure.reason;
     }
     onProgress({ done: 0, total, percent: 0 });
-    const encoder = plan.codec.openEncoder(signal);
+    const encoder = plan.streamSeed ? undefined : plan.codec.openEncoder(signal);
     try {
       for (const [index, block] of plan.blocks.entries()) {
         signal.throwIfAborted();
         const offset = index * BLOCK_SIZE;
         const original = new Uint8Array(await plan.source.slice(offset, offset + BLOCK_SIZE).arrayBuffer());
         if (bytesToHex(sha256(original)) !== block.sha256) throw new Error("The source file changed after preparation. Prepare it again.");
-        const packed = await encoder.encode(original);
+        const packed = encoder ? await encoder.encode(original) : { bytes: original, codec: 0 as const };
         if (packed.codec !== block.codec || packed.bytes.length !== block.bytes
           || bytesToHex(sha256(packed.bytes)) !== block.storedSha256) {
           throw new Error("The encoded block changed after preparation. Prepare the file again.");
@@ -385,13 +417,30 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
       await finishBatch();
     } finally {
       await Promise.allSettled(pending);
-      encoder.close();
+      encoder?.close();
     }
     const signatures = plan.objectIndices.map(index => {
       const signature = stored[index];
       if (!signature) throw new Error("Missing archive storage object receipt.");
       return signature;
     });
+    if (plan.streamSeed) {
+      let position = stored.length;
+      const { infoBytes } = plan.streamSeed;
+      const infoRefs: SiteChunkReference[] = [];
+      for (let offset = 0; offset < infoBytes.length; offset += BLOCK_SIZE) {
+        const bytes = Buffer.from(infoBytes.subarray(offset, offset + BLOCK_SIZE));
+        const id = await inscribe(bytes, position++, TORRENT_INFO_OBJECT);
+        infoRefs.push({ id, sha256: bytesToHex(sha256(bytes)) });
+      }
+      const writeIndexNode = (bytes: Uint8Array<ArrayBuffer>) => inscribe(Buffer.from(bytes), position++, INDEX_OBJECT);
+      const payloadRefs = plan.blocks.map((block, index) => ({ id: signatures[index]!, sha256: block.sha256 }));
+      const payload = await writeSiteChunkIndex(payloadRefs, writeIndexNode);
+      const info = await writeSiteChunkIndex(infoRefs, writeIndexNode);
+      if (position !== total - 1) throw new Error("The streamed archive object count changed after preparation.");
+      const root = siteArchiveManifest(plan, plan.infoHash, infoBytes.length, payload, info);
+      return inscribe(Buffer.from(root), position, MANIFEST_OBJECT);
+    }
     let seed: string | undefined;
     if (!upload?.legacyManifest && plan.bytes <= OBJECT_LIMIT) {
       seed = signatures[0];
@@ -417,9 +466,8 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
       const signature = await inscribe(group, stored.length + piecePages.length + index, INDEX_OBJECT);
       pieceGroups.push({ signature, sha256: bytesToHex(sha256(group)) });
     }
-    const streamSeed = !upload?.legacyManifest && plan.streamSeed;
     const index = pieceGroups.length ? pieceGroups : piecePages.length ? piecePages : undefined;
-    return inscribe(Buffer.from(archiveManifest(plan, signatures, seed, streamSeed, index, pieceGroups.length > 0)),
+    return inscribe(Buffer.from(archiveManifest(plan, signatures, seed, false, index, pieceGroups.length > 0)),
       total - 1, MANIFEST_OBJECT);
   }
 }

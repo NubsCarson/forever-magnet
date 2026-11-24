@@ -138,6 +138,7 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
     }
   }
   const target = protocolCosts + appFeeLamports + systemRent + (transactions + Math.ceil(transactions / 10) + 2) * networkFee;
+  if (!Number.isSafeInteger(target)) throw new Error("The total funding quote exceeds the supported lamport amount.");
   return { appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent + resizeRent,
     recipient: recipient.toBase58(), ...(payloadProfile.version === "v1" ? { payloadTxVersion: "v1" } : {}) };
 }

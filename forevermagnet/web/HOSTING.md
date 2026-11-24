@@ -41,7 +41,9 @@ The browser uses the primary IQ Gateway from **Settings** or the build fallback 
 
 The first read can be slow while a stock gateway reconstructs the raw object from transaction history. The 64 KiB Surfpool fixture took about 53 seconds on a cold stock gateway. The browser allows up to 75 seconds for the first response and 15 seconds of inactivity between chunks. If the gateway times out or is temporarily unavailable, retry with **Verify .torrent** or **Verify .torrent URL**. The browser keeps confirmed receipts so rechecking can reuse them.
 
-Archives with more than 32 index pages use the version 5 grouped index and require a gateway that understands it. New large file uploads use 4 MiB or larger BitTorrent pieces. Imported torrents keep their original info dictionary. The current index budget describes what the format can address. Browser disk capacity, transaction costs, RPC performance, and client compatibility determine what can be transferred in practice.
+New streamed archives use the generic IQ site chunk index. The gateway sees a standard file entry and raw chunks. The original BitTorrent info dictionary is stored separately, so the payload needs only one stored copy and imported torrents keep their infohash. Raw chunks can cost more to inscribe than compressed legacy archive blocks. The tree adds index levels as files grow. Large new torrents use adaptive piece sizes to stay within the v1 metainfo budget. Browser disk space, transaction costs, RPC performance, and client compatibility determine what can be transferred in practice.
+
+Older archives written with the original streamed marker remain readable in the browser and CLI. Their old web-seed URLs require the retired format, so a generic gateway needs a new generic publication for peerless BitTorrent delivery.
 
 For larger local Surfpool tests, start the loopback gateway with `SOLANA_ASSET_READ_RPS=30`. The default IQ SDK session reader fetches two transactions per second, which can exhaust the request timeout while reconstructing a cold manifest with hundreds of references.
 

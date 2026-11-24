@@ -831,12 +831,16 @@ export default function Home() {
                       <span>{size(entry.bytes)}</span>
                     </li>)}</ul>
                   </section>}
-                  {archiveSection === "Blocks" && <table className="content-table block-table">
+                  {archiveSection === "Blocks" && (activeArchive.payload ? <dl className="properties">
+                    <dt>Storage blocks</dt><dd>{activeArchive.pieces}</dd>
+                    <dt>Chunk size</dt><dd>{size(activeArchive.payload.chunkBytes)}</dd>
+                    <dt>Index inscription</dt><dd className="digest">{activeArchive.payload.index.id}</dd>
+                  </dl> : <table className="content-table block-table">
                     <thead><tr><th scope="col">Block</th><th scope="col">Codec</th><th scope="col">Code-In signature</th></tr></thead>
                     <tbody>{activeArchive.blocks.map(({ signature, codec }, index) => <tr key={index}>
                       <th scope="row">{index + 1}</th><td>{codecs[codec]}</td><td className="digest">{signature}</td>
                     </tr>)}</tbody>
-                  </table>}
+                  </table>)}
                   {archiveSection === "Links" && <div className="link-pane">
                     <label htmlFor="archive-link">Archive share link</label>
                     <input id="archive-link" value={archiveLink} readOnly onFocus={(event) => event.target.select()} />
