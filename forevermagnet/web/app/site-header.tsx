@@ -1,7 +1,10 @@
-import type { ConnectionActions, Copy, Pane } from "./ui-types.ts";
+import type { ConnectionActions, Pane } from "./ui-types.ts";
 import type { BoardView } from "./board-location.ts";
+import type { ReactNode } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import ConnectionSettings from "./connection-settings.tsx";
+import { DONATION_ADDRESS, surfpoolWalletEnabled } from "./gateway.ts";
+import { copyToClipboard } from "./navigation.ts";
 import "./client-commandbar.css";
 
 interface SiteHeaderProps extends ConnectionActions {
@@ -9,7 +12,7 @@ interface SiteHeaderProps extends ConnectionActions {
   uploadPending: boolean;
   walletAddress: string | null;
   connecting: boolean;
-  walletError: string;
+  walletError: ReactNode;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   pane: Pane;
@@ -17,17 +20,12 @@ interface SiteHeaderProps extends ConnectionActions {
   goHome(): void;
   openBrowse(): void;
   openRecent(): void;
-  searchBoard(query: string): void;
   openPublish(): void;
-  openInscription(): void;
-  copy: Copy;
 }
-
-const donationAddress = (import.meta.env.VITE_FM_DONATION_ADDRESS || "").trim();
 
 export default function SiteHeader({
   busy, uploadPending, walletAddress, connecting, walletError, connect, disconnect,
-  goHome, openBrowse, openRecent, searchBoard, openPublish, pane, boardView, openInscription, copy,
+  goHome, openBrowse, openRecent, openPublish, pane, boardView,
   onSaveConnections, onResetConnections,
 }: SiteHeaderProps) {
   const about = useRef<HTMLDialogElement>(null);
@@ -57,7 +55,7 @@ export default function SiteHeader({
     const request = Symbol();
     donationRequest.current = request;
     setDonationStatus("pending");
-    const copied = await copy(donationAddress, "donation");
+    const copied = await copyToClipboard(DONATION_ADDRESS);
     if (donationRequest.current !== request || !about.current?.open) return;
     donationRequest.current = null;
     setDonationStatus(copied ? "copied" : "failed");
@@ -103,34 +101,27 @@ export default function SiteHeader({
           <img className="commandbar-ship" src="./forever-magnet-engraved.webp" width="35" height="33" alt="" />Forever Magnet
         </a>
       </div>
-      <div className="masthead-navigation">
-        <nav className="classic-nav" aria-label="Forever Magnet">
-          <button className="classic-link" data-icon="house" type="button" disabled={navigationDisabled} onClick={goHome}>Search Torrents</button>
+        <nav className="classic-nav masthead-navigation" aria-label="Torrent index">
+          <button className="classic-link" data-icon="house" type="button"
+            aria-current={pane === "board" && boardView === "home" ? "page" : undefined}
+            disabled={navigationDisabled} onClick={goHome}>Search Torrents</button>
           <button className="classic-link" data-icon="folder_explore" type="button"
             aria-current={pane === "board" && (boardView === "categories" || boardView === "browse") ? "page" : undefined}
             disabled={navigationDisabled} onClick={openBrowse}>Browse Torrents</button>
           <button className="classic-link" data-icon="arrow_down" type="button"
             aria-current={pane === "board" && boardView === "recent" ? "page" : undefined}
             disabled={navigationDisabled} onClick={openRecent}>Recent Torrents</button>
-          <button className="classic-link" data-icon="page_white_put" type="button" aria-current={pane === "draft" ? "page" : undefined} disabled={navigationDisabled} onClick={openPublish}>Publish</button>
-          <button className="classic-link" data-icon="link_add" type="button" aria-current={pane === "lookup" ? "page" : undefined} disabled={navigationDisabled} onClick={openInscription}>Import magnet</button>
+          <button className="classic-link" data-icon="page_white_put" type="button"
+            aria-current={pane === "add" || pane === "draft" || pane === "convert" ? "page" : undefined}
+            disabled={navigationDisabled} onClick={openPublish}>Add torrent</button>
         </nav>
-        {(pane !== "board" || boardView === "categories") && <form className="masthead-search" role="search" onSubmit={(event) => {
-          event.preventDefault();
-          const query = new FormData(event.currentTarget).get("q");
-          if (typeof query === "string") searchBoard(query);
-        }}>
-          <input type="search" name="q" aria-label="Search the torrent board" placeholder="Search torrents" disabled={navigationDisabled} />
-          <button type="submit" data-icon="magnifier" disabled={navigationDisabled}>Search</button>
-        </form>}
-      </div>
       <div className="commandbar-tools" role="group" aria-label="Site controls">
         {walletAddress ? <div className="commandbar-wallet">
-          <span title={walletAddress}>{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+          <span title={walletAddress}>{surfpoolWalletEnabled && "Test wallet · "}{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
           <button type="button" className="classic-link wallet-disconnect" data-icon="disconnect" disabled={busy || connecting}
             onClick={() => void disconnect()}>Disconnect</button>
-        </div> : <button type="button" className="classic-link" data-icon="key" aria-label="Connect Wallet" disabled={busy || connecting}
-          onClick={() => void connect()}>{connecting ? "[Connecting…]" : "[Connect Wallet]"}</button>}
+        </div> : <button type="button" className="classic-link" data-icon="key" aria-label={surfpoolWalletEnabled ? "Connect test wallet" : "Connect Wallet"} disabled={busy || connecting}
+          onClick={() => void connect()}>{connecting ? "[Connecting…]" : surfpoolWalletEnabled ? "[Connect test wallet]" : "[Connect Wallet]"}</button>}
         <button className="classic-link" data-icon="cog" type="button" ref={settingsTrigger} disabled={busy} aria-expanded={settingsOpen}
           aria-controls={settingsOpen ? "connection-settings" : undefined}
           onClick={() => setSettingsOpen((open) => !open)}>Settings</button>
@@ -181,16 +172,20 @@ export default function SiteHeader({
           <div className="commandbar-dialog-brand"><img className="commandbar-ship" src="./forever-magnet-engraved.webp" width="44" height="42" alt="" />
             <div><strong>Forever Magnet</strong><span>Archives on Solana</span></div>
           </div>
-          <p>Built by the IQ Labs community for the IQ Labs community</p>
-          <p><span lang="ko">이끌림</span> (ikkeullim) · the feeling of being drawn to something.</p>
-          <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.
-            A standalone Forever Magnet peer can serve the same archives to BitTorrent clients.</p>
-          <p><a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a></p>
-          {donationAddress && <section className="commandbar-donation">
+          <p>Share a file without keeping your computer online to seed it. Your upload pays to record the file on Solana
+            with IQ Code-In. Its Forever Magnet page lets anyone recover and verify the file through a gateway or an RPC that retains its history.</p>
+          <p>For files with a web seed, open the .torrent in qBittorrent. IQ Gateway serves the file over HTTP,
+            even when there are no peers. This requires a reachable gateway that can read the archive.</p>
+          <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.</p>
+          <p>
+            <a href="https://github.com/NubsCarson/forever-magnet" target="_blank" rel="noreferrer">Source on GitHub</a>
+            {" · "}<a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a>
+          </p>
+          {DONATION_ADDRESS && <section className="commandbar-donation">
             <h3>Support development</h3>
             <label htmlFor="donation-address">Optional Solana donation address</label>
             <div>
-              <input id="donation-address" ref={donationField} readOnly value={donationAddress}
+              <input id="donation-address" ref={donationField} readOnly value={DONATION_ADDRESS}
                 onFocus={(event) => event.currentTarget.select()} />
               <button type="button" data-icon={donationStatus === "copied" ? "tick" : "page_white_copy"}
                 aria-disabled={donationStatus === "pending" || undefined} onClick={copyDonation}>
@@ -200,7 +195,10 @@ export default function SiteHeader({
             <div className="visually-hidden" role="status">{donationStatus === "copied" ? "Donation address copied." : ""}</div>
             {donationStatus === "failed" && <p role="status">The address is selected. Copy it manually.</p>}
           </section>}
-          <form method="dialog" className="commandbar-dialog-actions"><button ref={closeAbout} type="submit" data-icon="cross">Close</button></form>
+          <form method="dialog" className="commandbar-dialog-actions">
+            <p className="muted"><span lang="ko">이끌림</span> (ikkeullim) · the feeling of being drawn to something.</p>
+            <button ref={closeAbout} type="submit" data-icon="cross">Close</button>
+          </form>
         </div>
       </dialog>
     </header>

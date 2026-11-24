@@ -38,17 +38,17 @@ function request<T>(
 }
 
 export const browserCodec: ArchiveCodec = {
-  async pack(file, signal, onProgress) {
-    signal.throwIfAborted();
-    const worker = openWorker();
-    try {
-      return await request(worker, { file }, signal, (message) => {
-        if ("progress" in message) onProgress?.(message.progress);
-        return "packed" in message ? message.packed : undefined;
-      });
-    } finally {
-      worker.terminate();
-    }
+  openEncoder(signal) {
+    let worker: Worker | undefined;
+    return {
+      encode(bytes) {
+        signal.throwIfAborted();
+        worker ??= openWorker();
+        return request(worker, { encode: bytes }, signal,
+          (message) => "encoded" in message ? message.encoded : undefined, [bytes.buffer]);
+      },
+      close() { worker?.terminate(); },
+    };
   },
   openDecoder(signal) {
     let worker: Worker | undefined;

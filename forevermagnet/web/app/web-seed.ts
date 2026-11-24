@@ -1,3 +1,4 @@
+import { readHttpChunks } from "./http-chunks.ts";
 import type { ChainArchive } from "./chain-archive.ts";
 import type { ConnectedWallet } from "./publisher.ts";
 import { sha1 } from "@noble/hashes/legacy";
@@ -5,7 +6,8 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archive.ts";
-import { readGateway, webSeedGateway } from "./gateway.ts";
+import { connectArchiveRead, readGateway, webSeedGateway } from "./gateway.ts";
+import { indexReference, referenceSigner } from "./catalog.ts";
 import { isRecord } from "./validation.ts";
 import { directInfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { connectSdk } from "./publisher.ts";
@@ -16,12 +18,44 @@ interface WebSeedRequest {
   wallet: ConnectedWallet | null;
   receipt: WebSeedReceipt | null;
   onReceipt(receipt: WebSeedReceipt): void;
+  onVerify?(part: "file" | "range"): void;
   gateway?: string;
 }
 
 export const WEB_SEED_LIMIT = OBJECT_LIMIT;
 
-async function writeSeedObjects({ wallet, receipt, onReceipt }: Pick<WebSeedRequest, "wallet" | "receipt" | "onReceipt">, signal: AbortSignal) {
+export function webSeedFileUrl(gateway: string, manifest: string) {
+  return gateway + "/site/" + manifest + "/" + WEB_SEED_PAYLOAD;
+}
+
+export function webSeedMagnet(hash: string, name: string, gateway: string, manifest: string, torrentUrl?: string) {
+  const params = new URLSearchParams({ dn: name, ws: webSeedFileUrl(gateway, manifest) });
+  if (torrentUrl) params.set("xs", torrentUrl);
+  return "magnet:?xt=urn:btih:" + hash + "&" + params.toString();
+}
+
+export function seedReference(digest: string) { return indexReference("forever-magnet:web-seed:sha256:" + digest); }
+
+export async function findWebSeed(digest: string, signal: AbortSignal) {
+  const [{ connection }, reference] = await Promise.all([connectArchiveRead(signal), seedReference(digest)]);
+  const reader = await openCodeInReader(connection, signal, true);
+  for (const entry of await reader.signaturePage(connection, reference, 24)) {
+    if (entry.err) continue;
+    try {
+      const bytes = await reader.read(entry.signature, reference);
+      if (!bytes) continue;
+      const tree: unknown = JSON.parse(bytes.toString("utf8"));
+      const file = isRecord(tree) ? tree[WEB_SEED_PAYLOAD] : undefined;
+      if (isRecord(file) && file.hash === digest && reader.isSignature(file.txId)) return entry.signature;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  return undefined;
+}
+
+async function writeSeedObjects({ archive, wallet, receipt, onReceipt }: WebSeedRequest, signal: AbortSignal) {
   if (!wallet) throw new Error("Connect a wallet to publish the web seed.");
   const [{ connection, signer }, { codeIn }] = await Promise.all([
     connectSdk(wallet, signal), import("@iqlabs-official/solana-sdk/writer"),
@@ -30,9 +64,11 @@ async function writeSeedObjects({ wallet, receipt, onReceipt }: Pick<WebSeedRequ
   const saved = { ...receipt };
   async function store(key: keyof WebSeedReceipt, bytes: Buffer, filename: string, type: string, existing?: string) {
     signal.throwIfAborted();
-    const signature = saved[key] ?? existing ?? await codeIn(
-      { connection, signer }, bytes.toString("base64"), filename, 0, type,
-    );
+    let signature = saved[key] ?? existing;
+    if (!signature) {
+      const writer = key === "manifest" ? await referenceSigner(signer, [await seedReference(archive.sha256)]) : signer;
+      signature = await codeIn({ connection, signer: writer }, bytes.toString("base64"), filename, 0, type);
+    }
     saved[key] = signature;
     onReceipt({ ...saved });
     if (!(await reader.read(signature))?.equals(bytes)) throw new Error(`Could not verify the published ${key} object.`);
@@ -59,45 +95,27 @@ function siteTree(path: string, txId: string, hash: string) {
 }
 
 async function readSiteFile(url: string, bytes: number, signal: AbortSignal, range = false) {
-  const response = await fetch(url, {
-    credentials: "omit", redirect: "error",
-    ...(range ? { headers: { Range: `bytes=0-${bytes - 1}` } } : {}),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(range ? 15_000 : 75_000)]),
-  });
-  if (!response.body || response.status !== (range ? 206 : 200)) {
-    throw new Error(range ? "The gateway did not serve the requested byte range." : "The gateway could not serve the site file.");
-  }
-  const reader = response.body.getReader();
-  const result = Buffer.alloc(bytes);
+  const output = Buffer.alloc(bytes);
   let offset = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (offset + value.byteLength > bytes) throw new Error("The gateway sent more bytes than expected.");
-      result.set(value, offset);
-      offset += value.byteLength;
-    }
-  } finally {
-    void reader.cancel().catch(() => {});
+  for await (const chunk of readHttpChunks(url, bytes, signal, range)) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
   }
-  if (offset !== bytes) throw new Error("The gateway sent fewer bytes than expected.");
-  return result;
+  return output;
 }
 
-export async function exportWebSeed({ archive, wallet, receipt, onReceipt, gateway: endpoint }: WebSeedRequest, signal: AbortSignal) {
-  if (!archive.singleFile || archive.bytes < 1 || archive.bytes > WEB_SEED_LIMIT) {
-    throw new Error("Web seeds require a public single-file v1 archive up to 512 KiB.");
-  }
+export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVerify, gateway: endpoint }: WebSeedRequest, signal: AbortSignal) {
+  if (!archive.singleFile || archive.bytes < 1) throw new Error("Web seeds require a public single-file v1 archive.");
   const info = archive.infoBytes ?? directInfo(archive.name, archive.bytes, archive.blocks);
   if (bytesToHex(sha1(info)) !== archive.info_hash) throw new Error("The torrent’s infohash could not be reproduced.");
   const gateway = webSeedGateway(endpoint);
   let manifest = receipt?.manifest;
   if (!manifest) {
+    if (archive.bytes > OBJECT_LIMIT) throw new Error("This archive needs a published streamed payload.");
     const entry = archive.files[0];
     if (!entry) throw new Error("The archive has no downloadable file.");
     const [store, original, existing] = await Promise.all([
-      writeSeedObjects({ wallet, receipt, onReceipt }, signal),
+      writeSeedObjects({ archive, wallet, receipt, onReceipt }, signal),
       downloadChainFile(archive, entry, { signal }),
       receipt?.raw ? undefined : reusableBlob(archive, signal),
     ]);
@@ -107,11 +125,21 @@ export async function exportWebSeed({ archive, wallet, receipt, onReceipt, gatew
       "forever-magnet-web-seed.json", "application/json");
   }
 
-  const url = `${gateway}/site/${manifest}/${WEB_SEED_PAYLOAD}`;
-  const full = await readSiteFile(url, archive.bytes, signal);
-  if (bytesToHex(sha256(full)) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
-  const range = await readSiteFile(url, Math.min(128, archive.bytes), signal, true);
-  if (!range.equals(full.subarray(0, range.length))) throw new Error("The web seed returned the wrong byte range.");
+  const url = webSeedFileUrl(gateway, manifest);
+  onVerify?.("file");
+  const digest = sha256.create();
+  const prefix = Buffer.alloc(Math.min(128, archive.bytes));
+  let sampled = 0;
+  for await (const chunk of readHttpChunks(url, archive.bytes, signal, false)) {
+    digest.update(chunk);
+    const part = chunk.subarray(0, prefix.length - sampled);
+    prefix.set(part, sampled);
+    sampled += part.length;
+  }
+  if (bytesToHex(digest.digest()) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
+  onVerify?.("range");
+  const range = await readSiteFile(url, prefix.length, signal, true);
+  if (!range.equals(prefix)) throw new Error("The web seed returned the wrong byte range.");
   return torrentWithWebSeed(info, url);
 }
 

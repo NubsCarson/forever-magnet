@@ -6,7 +6,7 @@ Forever Magnet is a browser archive client built by the IQLabs community. Publis
 
 Archive recovery depends on an RPC retaining the relevant transaction history. Visitors can supply their own live and archive RPCs. The frontend is a static build and the IQ Gateway block cache is optional.
 
-Use **Import magnet** to search the on-chain catalog by v1 infohash, magnet, or `.torrent`. Preparing a new archive checks for an existing copy before asking for wallet approval. To preserve an existing torrent's infohash when publishing, supply its `.torrent` and the matching local file.
+Choose **Add torrent → A magnet or .torrent** to convert a public single-file v1 torrent. Paged archive limits come from the block index and torrent metadata format. Web seeding above 512 KiB requires an IQ Gateway that supports streamed payloads. The browser retrieves and verifies the source, then your wallet approves publication of a new Forever Magnet. The new page has its own Solana inscription and the torrent retains its infohash. Use Search to open an existing archive for free.
 
 ## Run it locally
 
@@ -16,7 +16,7 @@ Use **Import magnet** to search the on-chain catalog by v1 infohash, magnet, or 
 
 ## Host public torrents
 
-The [IQ Git Pages setup](forevermagnet/web/HOSTING.md#pages-packaging) serves the static site from stock IQ Gateway. For supported public single-file v1 archives, use **Get IQ-backed .torrent** to share metainfo with an IQ Gateway HTTP web seed. A compatible BitTorrent client uses that `.torrent` to fetch the archived bytes over HTTP. Browser archive links also offer a verified download without a wallet.
+The [IQ Git Pages setup](forevermagnet/web/HOSTING.md#pages-packaging) serves the static site from stock IQ Gateway. For supported public single-file v1 archives, use **Links → Save .torrent** to share metainfo with an IQ Gateway HTTP web seed. A compatible BitTorrent client uses that `.torrent` to fetch the archived bytes over HTTP. Browser archive links also offer a verified download without a wallet.
 
 ## Project and contributions
 

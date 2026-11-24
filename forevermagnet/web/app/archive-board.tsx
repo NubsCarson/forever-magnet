@@ -2,53 +2,34 @@ import type { BoardCursor, BoardEntry } from "./catalog.ts";
 import type { BoardLocation, FileCategory } from "./board-location.ts";
 import type { OpenArchive } from "./ui-types.ts";
 import { errorMessage } from "./validation.ts";
-import { useEffect, useRef, useState } from "react";
-import { boardUrl, fileCategories, fileCategoryKeys } from "./board-location.ts";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { boardUrl, classify, fileCategories, fileCategoryKeys, formats } from "./board-location.ts";
 import { loadBoardPage } from "./catalog.ts";
-import { size } from "./gateway.ts";
+import { size, webSeedGateway } from "./gateway.ts";
 import { shareUrl } from "./navigation.ts";
+import { webSeedMagnet } from "./web-seed.ts";
 import PendingStatus from "./pending-status.tsx";
 
 interface BoardProps {
   location: BoardLocation;
   onQueryChange(value: string): void;
   onCategoriesChange(categories: FileCategory[]): void;
-  searchBoard(value: string): void;
+  searchBoard(value: string, lucky?: boolean): void;
   openArchive: OpenArchive;
-  openPublish(): void;
-  openImport(): void;
-  openBrowse(): void;
-  openRecent(): void;
-  openCategory(category: FileCategory | null): void;
-  openSearch(): void;
+  openCategory(category: FileCategory | null, format?: string): void;
+  finishLucky(): void;
 }
 
-const classification = [
-  { category: "audio", content: /^audio\//, extension: /\.(aac|flac|m4a|mp3|ogg|opus|wav)$/i },
-  { category: "video", content: /^video\//, extension: /\.(avi|m4v|mkv|mov|mp4|webm)$/i },
-  { category: "image", content: /^image\//, extension: /\.(avif|gif|jpe?g|png|svg|tiff?|webp)$/i },
-  { category: "document", content: /^(?:text\/|application\/(?:pdf$|rtf$|json$|msword$|vnd\.(?:ms-excel|ms-powerpoint|openxmlformats|oasis\.opendocument)))/,
-    extension: /\.(csv|docx?|json|md|od[pts]|pdf|pptx?|rtf|txt|xlsx?)$/i },
-  { category: "archive", content: /^application\/(?:zip|gzip|zstd|x-(?:7z-compressed|bzip2?|gzip|rar-compressed|tar|xz)|vnd\.rar)$/,
-    extension: /\.(7z|bz2|gz|rar|tar|tbz2|tgz|txz|xz|zip|zst)$/i },
-  { category: "application", content: /^application\/(?:wasm|x-(?:apple-diskimage|deb|debian-package|executable|msdownload|msi|rpm)|vnd\.android\.package-archive)$/,
-    extension: /\.(apk|appimage|deb|dmg|exe|msi|pkg|rpm|wasm)$/i },
-] as const;
 const sortableColumns = { name: "Name", at: "Uploaded", bytes: "Size" };
+const times = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dates = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 
-function fileCategory({ mime, name }: BoardEntry): FileCategory {
-  const type = mime?.split(";")[0]?.trim().toLowerCase() ?? "";
-  return (classification.find(({ content }) => content.test(type)) ??
-    classification.find(({ extension }) => extension.test(name)))?.category ?? "other";
-}
-
 export default function ArchiveBoard({
-  location, onQueryChange, onCategoriesChange, searchBoard, openArchive, openPublish, openImport, openBrowse,
-  openRecent, openCategory, openSearch,
+  location, onQueryChange, onCategoriesChange, searchBoard, openArchive, openCategory, finishLucky,
 }: BoardProps) {
-  const { view, query, categories } = location;
+  const { view, query, categories, format } = location;
   const browsing = view === "browse" || view === "recent";
+  const [doubleLine, setDoubleLine] = useState(false);
   const [entries, setEntries] = useState<BoardEntry[]>([]);
   const [cursor, setCursor] = useState<BoardCursor | null>(null);
   const [sort, setSort] = useState<{ column: keyof typeof sortableColumns; descending: boolean } | null>(
@@ -86,9 +67,18 @@ export default function ArchiveBoard({
   }, [browsing]);
 
   const term = query.trim().toLowerCase();
-  const visible = entries.filter((entry) =>
-    (!categories.length || categories.includes(fileCategory(entry))) &&
-    (entry.name.toLowerCase().includes(term) || entry.signature.toLowerCase().includes(term) || entry.infoHash.includes(term)));
+  const visible = entries.filter((entry) => {
+    const kind = classify(entry);
+    return (!categories.length || categories.includes(kind.category)) && (!format || kind.format === format) &&
+      (entry.name.toLowerCase().includes(term) || entry.signature.toLowerCase().includes(term) || entry.infoHash.includes(term));
+  });
+  useEffect(() => {
+    if (!location.lucky || loading) return;
+    finishLucky();
+    const pick = visible[Math.floor(Math.random() * visible.length)];
+    if (pick && !error) void openArchive(pick.signature);
+  }, [location.lucky, loading, error, visible, finishLucky, openArchive]);
+
   if (sort) {
     const { column, descending } = sort;
     visible.sort((left, right) => {
@@ -100,82 +90,106 @@ export default function ArchiveBoard({
     });
   }
   const title = term ? `Search results for ${query.trim()}` : view === "recent" ? "Recent Torrents"
-    : categories.length === 1 && categories[0] ? `${fileCategories[categories[0]]} Torrents` : "Browse Torrents";
+    : categories.length === 1 && categories[0] ? `${fileCategories[categories[0]]}${format ? " > " + format : ""} Torrents` : "Browse Torrents";
 
-  if (view === "categories") return <section className="archive-board" aria-labelledby="board-title">
-    <h1 id="board-title" className="board-title">Browse Torrents</h1>
+  function categoryLink(category: FileCategory | null, subtype?: string) {
+    return <a href={boardUrl({ view: "browse", query: "", categories: category ? [category] : [], format: subtype }).href}
+      onClick={(event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        openCategory(category, subtype);
+      }}>{subtype ?? (category ? fileCategories[category] : "All Torrents")}</a>;
+  }
+
+  if (view === "categories") return <section className="archive-board directory-page" aria-label="Browse torrents">
     <nav className="category-directory" aria-label="Torrent categories">
-      {[null, ...fileCategoryKeys].map((category) => <a key={category ?? "all"}
-        href={boardUrl({ view: "browse", query: "", categories: category ? [category] : [] }).href} onClick={(event) => {
-          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-          event.preventDefault();
-          openCategory(category);
-        }}>{category ? fileCategories[category] : "All Torrents"}</a>)}
+      {(["audio", "game", "video", "document", "application", "image", "archive", "other"] as const).map(category =>
+        <section key={category}><h2>{categoryLink(category)}</h2>
+          <ul>{Object.keys(formats[category]).map(subtype =>
+            <li key={subtype}>{categoryLink(category, subtype)}</li>)}</ul>
+        </section>)}
     </nav>
+    <p>{categoryLink(null)}</p>
   </section>;
 
-  const searchForm = <form className="board-search" onSubmit={(event) => { event.preventDefault(); searchBoard(query); }}>
+  const searchForm = <form className={browsing ? "board-search results-search" : "board-search"} onSubmit={(event) => {
+    event.preventDefault();
+    searchBoard(query, (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "lucky");
+  }}>
     <input type="search" aria-label="Search the torrent board" value={query}
       placeholder={browsing ? "Search or paste a magnet" : "Search Forever Magnet"}
       onChange={(event) => onQueryChange(event.target.value)} />
-    <div className="board-categories" role="group" aria-label="File types">
+    {browsing ? <select aria-label="Filter by file type" value={categories.length === 1 ? categories[0] : categories.length ? "multiple" : ""}
+      onChange={event => onCategoriesChange(fileCategoryKeys.filter(key => key === event.target.value))}>
+      <option value="">All types</option>
+      {categories.length > 1 && <option value="multiple">{categories.map(key => fileCategories[key]).join(", ")}</option>}
+      {fileCategoryKeys.map(key => <option key={key} value={key}>{fileCategories[key]}</option>)}
+    </select> : <div className="board-categories" role="group" aria-label="File types">
       <label><input type="checkbox" checked={!categories.length} onChange={() => onCategoriesChange([])} />All</label>
       {fileCategoryKeys.map((value) => <label key={value}>
         <input type="checkbox" checked={categories.includes(value)} onChange={(event) => {
           onCategoriesChange(event.target.checked ? [...categories, value] : categories.filter((item) => item !== value));
         }} />{fileCategories[value]}
       </label>)}
-    </div>
+    </div>}
     <div className="board-search-actions">
       <button type="submit" data-icon="magnifier">{browsing ? "Search" : "Search Torrents"}</button>
-      {browsing && <button type="button" className="classic-link" data-icon="house" onClick={openSearch}>Search home</button>}
+      <button type="submit" value="lucky">I'm Feeling Lucky</button>
     </div>
   </form>;
   if (!browsing) return <section className="archive-board partner-lobby" aria-labelledby="board-title">
     <h1 id="board-title"><img src="./forever-magnet-engraved.webp" width="270" height="306" alt="Forever Magnet" /></h1>
-    <nav className="classic-nav" aria-label="Torrent index">
-      <strong>Search Torrents</strong>
-      <button type="button" className="classic-link" data-icon="folder_explore" onClick={openBrowse}>Browse Torrents</button>
-      <button type="button" className="classic-link" data-icon="arrow_down" onClick={openRecent}>Recent Torrents</button>
-      <button type="button" className="classic-link" data-icon="page_white_put" onClick={openPublish}>Publish</button>
-      <button type="button" className="classic-link" data-icon="link_add" onClick={openImport}>Import magnet</button>
-    </nav>
     {searchForm}
   </section>;
-  return <section className="archive-board" aria-labelledby="board-title">
+  const today = new Date().toDateString();
+  let gateway = "";
+  try { gateway = webSeedGateway(); } catch { /* The configured gateway is optional. */ }
+  return <section className={doubleLine ? "archive-board listings double-line" : "archive-board listings"} aria-labelledby="board-title">
     {searchForm}
-    <h1 id="board-title" className="board-title">{title}</h1>
+    <h1 id="board-title" className="results-title">{title}</h1>
     {loading && <PendingStatus>{entries.length ? "Reading older listings…" : "Reading the on-chain board…"}</PendingStatus>}
     <div className="board-table-wrap" aria-busy={loading}>
       <table className="board-table">
         <thead><tr>
-          <th scope="col" className="board-category">Category</th>
-          {(Object.keys(sortableColumns) as (keyof typeof sortableColumns)[]).map((column) => <th key={column}
+          <th scope="col" className="board-category">Type</th>
+          {(Object.keys(sortableColumns) as (keyof typeof sortableColumns)[]).map((column) => <Fragment key={column}>
+            {column === "bytes" && <th scope="col" className="board-magnet"><span className="visually-hidden">Magnet link</span></th>}
+            <th
             scope="col" className={`board-${column}`} aria-sort={sort?.column === column ? (sort.descending ? "descending" : "ascending") : undefined}>
-            <button type="button" data-icon={sort?.column === column ? (sort.descending ? "arrow_down" : "arrow_up") : "table_sort"}
+            <button type="button" data-icon={sort?.column === column ? (sort.descending ? "arrow_down" : "arrow_up") : undefined}
               onClick={() => setSort((current) => ({ column,
               descending: current?.column === column ? !current.descending : column !== "name" }))}>
               {sortableColumns[column]}
             </button>
-          </th>)}
+            {column === "name" && <span className="line-switch">View: {["Single", "Double"].map((label, index) =>
+              <span key={label}>{index > 0 && " / "}<button className="classic-link" type="button"
+                aria-pressed={doubleLine === Boolean(index)} onClick={() => setDoubleLine(Boolean(index))}>{label}</button></span>)}</span>}
+          </th></Fragment>)}
+          <th scope="col" className="board-count">Files</th><th scope="col" className="board-count">Blocks</th>
         </tr></thead>
         <tbody>
           {visible.map((entry) => {
-            const category = fileCategories[fileCategory(entry)];
+            const kind = classify(entry);
+            const category = [fileCategories[kind.category], kind.format].filter(Boolean).join(" > ");
             const timestamp = new Date((entry.at ?? Number.NaN) * 1000);
-            const date = Number.isNaN(timestamp.getTime()) ? "" : dates.format(timestamp);
+            const date = Number.isNaN(timestamp.getTime()) ? "" : timestamp.toDateString() === today
+              ? "Today " + times.format(timestamp) : dates.format(timestamp);
             return <tr key={entry.signature}>
-              <td className="board-category">{category}</td>
+              <td className="board-category">{categoryLink(kind.category)}{kind.format && <> &gt; {categoryLink(kind.category, kind.format)}</>}</td>
               <th scope="row" className="board-name"><a href={shareUrl("id", entry.signature).href} onClick={(event) => {
                 if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
                 event.preventDefault();
                 void openArchive(entry.signature);
               }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
-              <td className="board-at">{date || "—"}</td>
+              <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "—"}</td>
+              <td className="board-magnet">{entry.hasSeed && gateway && <a aria-label={"Magnet link for " + entry.name}
+                title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature)}>🧲</a>}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
+              <td className="board-count">{entry.files}</td><td className="board-count">{entry.blocks}</td>
+
             </tr>;
           })}
-          {!visible.length && !loading && !error && <tr><td colSpan={4}>
+          {!visible.length && !loading && !error && <tr><td colSpan={7}>
             {term || categories.length ? "No matching listings in these results." : "No public archive listings found."}
           </td></tr>}
         </tbody>

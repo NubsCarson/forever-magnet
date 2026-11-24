@@ -8,7 +8,7 @@ export { readMetainfo } from "./bencode.ts";
 
 interface PieceHash { sha1: string }
 
-const MAX_METAINFO_BYTES = 4 * 1024 * 1024;
+export const MAX_METAINFO_BYTES = 4 * 1024 * 1024;
 export const BLOCK_SIZE = 256 * 1024;
 export const WEB_SEED_PAYLOAD = "payload.bin";
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -19,10 +19,10 @@ export function safeName(value: string) {
     .join("").replace(/^[ .]+|[ .]+$/g, "") || "file";
 }
 
-export function directInfo(name: string, bytes: number, blocks: readonly PieceHash[]) {
+export function directInfo(name: string, bytes: number, blocks: readonly PieceHash[], pieceLength = BLOCK_SIZE) {
   const pieceHashes = Buffer.concat(blocks.map((block) => Buffer.from(block.sha1, "hex")));
   return Buffer.concat([
-    Buffer.from(`d6:lengthi${bytes}e4:name${Buffer.byteLength(name)}:${name}12:piece lengthi${BLOCK_SIZE}e6:pieces${pieceHashes.length}:`),
+    Buffer.from(`d6:lengthi${bytes}e4:name${Buffer.byteLength(name)}:${name}12:piece lengthi${pieceLength}e6:pieces${pieceHashes.length}:`),
     pieceHashes,
     Buffer.from("e"),
   ]);
@@ -90,7 +90,7 @@ export function torrentLayout(info: BencodeDictionary, payloadBytes: number) {
   return { files, singleFile, pieceLength, pieceHashes: info.pieces, rootName };
 }
 
-async function readMetainfoFile(metadata: Blob, signal: AbortSignal) {
+export async function readMetainfoFile(metadata: Blob, signal: AbortSignal) {
   if (!metadata.size || metadata.size > MAX_METAINFO_BYTES) {
     throw new Error("Choose a nonempty .torrent up to 4 MiB.");
   }

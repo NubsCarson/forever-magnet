@@ -15,14 +15,23 @@ export interface ArchiveDecoder {
   close(): void;
 }
 
+export interface EncodedBlock {
+  bytes: Uint8Array<ArrayBuffer>;
+  codec: BlockCodec;
+}
+
+export interface ArchiveEncoder {
+  encode(bytes: Uint8Array<ArrayBuffer>): Promise<EncodedBlock>;
+  close(): void;
+}
+
 export interface ArchiveCodec {
-  pack(file: Blob, signal: AbortSignal, onProgress?: (percent: number) => void): Promise<Blob>;
+  openEncoder(signal: AbortSignal): ArchiveEncoder;
   openDecoder(signal: AbortSignal): ArchiveDecoder;
 }
 
-export type CodecRequest = { file: Blob } | { decode: DecodeBlock };
-export type CodecResponse = { packed: Blob } | { decoded: Uint8Array<ArrayBuffer> }
-  | { progress: number } | { error: string };
+export type CodecRequest = { encode: Uint8Array<ArrayBuffer> } | { decode: DecodeBlock };
+export type CodecResponse = { encoded: EncodedBlock } | { decoded: Uint8Array<ArrayBuffer> } | { error: string };
 
 interface WasmCodec {
   memory: WebAssembly.Memory;
@@ -50,35 +59,27 @@ function hasCodecExports(exports: WebAssembly.Exports): exports is WebAssembly.E
     && typeof exports.fm_unpack === "function";
 }
 
-async function pack({ memory, fm_alloc, fm_free, fm_block_size, fm_pack }: WasmCodec,
-  file: Blob, signal: AbortSignal, onProgress?: (percent: number) => void): Promise<Blob> {
-  const block = fm_block_size();
-  const header = new Uint8Array(12);
-  header.set([70, 77, 66, 49]); // FMB1
-  new DataView(header.buffer).setBigUint64(4, BigInt(file.size), true);
-  const parts = [header];
-  const input = fm_alloc(block);
-  const output = fm_alloc(block + 5);
+function encode({ memory, fm_alloc, fm_free, fm_block_size, fm_pack }: WasmCodec,
+  bytes: Uint8Array<ArrayBuffer>): EncodedBlock {
+  if (!bytes.length || bytes.length > fm_block_size()) throw new Error("Invalid archive block length.");
+  const input = fm_alloc(bytes.length);
+  const capacity = bytes.length + 5;
+  const output = fm_alloc(capacity);
   try {
-    let reported = -1;
-    for (let offset = 0; offset < file.size; offset += block) {
-      signal.throwIfAborted();
-      const chunk = await file.slice(offset, offset + block).arrayBuffer();
-      new Uint8Array(memory.buffer, input, chunk.byteLength).set(new Uint8Array(chunk));
-      const length = fm_pack(input, chunk.byteLength, output);
-      if (length <= 5 || length > chunk.byteLength + 5) throw new Error("Could not compress a file block.");
-      parts.push(new Uint8Array(memory.buffer, output, length).slice());
-      const progress = Math.floor(100 * (offset + chunk.byteLength) / file.size);
-      if (progress !== reported) {
-        onProgress?.(progress);
-        reported = progress;
-      }
+    new Uint8Array(memory.buffer, input, bytes.length).set(bytes);
+    const length = fm_pack(input, bytes.length, output);
+    if (length <= 5 || length > capacity) throw new Error("Could not compress a file block.");
+    const frame = new DataView(memory.buffer, output, length);
+    const kind = frame.getUint8(0);
+    const stored = frame.getUint32(1, true);
+    if (!isBlockCodec(kind) || stored !== length - 5 || (kind === 0 && stored !== bytes.length)) {
+      throw new Error("The compressor returned an invalid block.");
     }
+    return { codec: kind, bytes: new Uint8Array(memory.buffer, output + 5, stored).slice() };
   } finally {
-    fm_free(input, block);
-    fm_free(output, block + 5);
+    fm_free(input, bytes.length);
+    fm_free(output, capacity);
   }
-  return new Blob(parts, { type: "application/octet-stream" });
 }
 
 function unpack({ memory, fm_alloc, fm_free, fm_block_size, fm_unpack }: WasmCodec,
@@ -107,9 +108,16 @@ export function openArchiveCodec(load: () => Promise<Uint8Array<ArrayBuffer>>): 
     return wasm ??= load().then(instantiateCodec);
   }
   return {
-    async pack(file, signal, onProgress) {
-      signal.throwIfAborted();
-      return pack(await codec(), file, signal, onProgress);
+    openEncoder(signal) {
+      return {
+        async encode(bytes) {
+          signal.throwIfAborted();
+          const exports = await codec();
+          signal.throwIfAborted();
+          return encode(exports, bytes);
+        },
+        close() {},
+      };
     },
     openDecoder(signal) {
       return {

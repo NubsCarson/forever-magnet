@@ -5,6 +5,15 @@ export function shareUrl(key?: string, value = "") {
   return url;
 }
 
+export async function copyToClipboard(value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function saveDownload(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

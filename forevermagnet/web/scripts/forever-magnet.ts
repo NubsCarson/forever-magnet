@@ -150,14 +150,15 @@ async function main() {
     }
     if (!args[0]) throw new Error("Choose a local payload file to publish.");
     const payload = await openAsBlob(args[0]);
-    if (!payload.size || payload.size > MAX_FILE_BYTES) throw new Error("Choose a nonempty file up to 100 MiB.");
+    if (!payload.size) throw new Error("Choose a nonempty file.");
+    if (payload.size > MAX_FILE_BYTES) throw new Error("This file exceeds the archive block limit.");
     // Snapshot the input once so packing and verification read exactly the same bytes.
     const file = new File([await payload.arrayBuffer()], basename(args[0]), { type: "application/octet-stream" });
     const torrent = values.torrent ? await openAsBlob(values.torrent) : undefined;
     const plan = await prepareArchive(file, { signal, codec, ...(torrent ? { metainfo: torrent } : {}) });
     const match = await findCatalogArchive(plan.infoHash, signal, { prepared: plan, codec });
     if (!values.send || (match.archive && !values["another-copy"])) {
-      show({ name: plan.name, bytes: plan.bytes, infoHash: plan.infoHash, objects: plan.blocks.length + 1,
+      show({ name: plan.name, bytes: plan.bytes, infoHash: plan.infoHash, objects: plan.objectCount,
         existing: match.archive ? summary(match.archive) : null, incomplete: match.incomplete, sent: false });
       return;
     }

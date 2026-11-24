@@ -10,6 +10,7 @@ const codec = openArchiveCodec(async () => {
 });
 const signal = new AbortController().signal;
 const decoder = codec.openDecoder(signal);
+const encoder = codec.openEncoder(signal);
 
 function send(message: CodecResponse, transfer: Transferable[] = []) {
   scope.postMessage(message, transfer);
@@ -21,7 +22,8 @@ scope.onmessage = async ({ data }: MessageEvent<CodecRequest>) => {
       const decoded = await decoder.decode(data.decode);
       send({ decoded }, [decoded.buffer]);
     } else {
-      send({ packed: await codec.pack(data.file, signal, (progress) => send({ progress })) });
+      const encoded = await encoder.encode(data.encode);
+      send({ encoded }, [encoded.bytes.buffer]);
     }
   } catch (error) {
     send({ error: errorMessage(error, "Browser archive codec failed.") });

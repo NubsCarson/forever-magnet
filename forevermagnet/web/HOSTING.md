@@ -31,15 +31,19 @@ Share an archive URL with the `id` query parameter to open the verified archive 
 
 **Browse Torrents** lists verified archives from the shared on-chain catalog reference. New uploads enter the board through their existing manifest transaction. Use **Links → List on board** to list a previously published archive. Browsing and exact infohash lookup are public reads.
 
-Paste a normal v1 magnet into **Import magnet** to look up its infohash on Solana. To publish a missing archive with a known infohash, choose a local file and attach its matching `.torrent`. Share the archive URL for browser downloads or the IQ-backed `.torrent` for BitTorrent clients.
+Choose **Add torrent → A magnet or .torrent** to publish a new IQ-backed copy. The browser can recover an indexed source from Solana or fetch metadata and pieces through WebTorrent from HTTP web seeds and WebRTC peers. A source needs browser-accessible metadata and bytes. For a TCP-only swarm, download the original file in a native client and supply it alongside the .torrent. Conversion supports public single-file v1 payloads within the archive block limit, including imported torrent metadata. Automatic conversion stages the source in browser disk storage. File uploads read directly from the selected file in 256 KiB slices. Files above 512 KiB require an IQ Gateway that supports streamed payloads. Review the fee and approve the upload to receive the new inscription link.
 
 ## BitTorrent web seeds
 
-Open an archive and choose **Get IQ-backed .torrent**, then **Publish web seed**. The export supports public single-file v1 archives up to 512 KiB, the Code-In object read limit. The browser publishes a site manifest and uses an existing compatible raw IQ blob when available. Other archives need a raw Code-In copy. The wallet signs applicable IQ and Solana fees.
+**Get this torrent** opens the magnet in your registered torrent client. **Download** saves the original file in the browser. **Links → Save .torrent** exports verified metainfo with the stock gateway web seed. Open the exported file in qBittorrent for a peerless download. The full magnet URI on the archive page copies to the clipboard when clicked. The small magnet icons in Browse open the native magnet handler. On Surfpool, qBittorrent 5.0.0 did not acquire metadata from a gateway URL in the magnet’s `xs` parameter. Adding that same HTTP .torrent URL directly to qBittorrent retrieved both the metadata and payload. Both actions work without a wallet. New single-file v1 uploads include a web seed in their signed archive manifest. Up to 512 KiB, publication reuses a compatible raw block or adds a raw object. Larger uploads stream their existing verified blocks through an updated IQ Gateway. Older archives can discover seed manifests indexed by the file’s SHA-256 on the same ledger. **Links → Publish web seed** can add an indexed raw seed to an older eligible archive.
 
-The browser uses the primary IQ Gateway from **Settings** or the build fallback `VITE_FM_WEB_SEED_GATEWAY_URL`. The gateway must serve the same Solana ledger as the app. Before offering **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. **Publish .torrent URL** optionally writes the metainfo and a separate site manifest, then verifies the gateway serves matching bytes. Paste that HTTPS URL into a compatible BitTorrent client to download, or into Forever Magnet to open the archive. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
+The browser uses the primary IQ Gateway from **Settings** or the build fallback `VITE_FM_WEB_SEED_GATEWAY_URL`. The gateway must serve the same Solana ledger as the app. When you select **Save .torrent**, the app checks the raw bytes and a byte-range response from the stock `/site` endpoint. It preserves the exact v1 info dictionary and places the web seed URL outside it. **Publish .torrent URL** optionally writes the metainfo and a separate site manifest, then verifies the gateway serves matching bytes. Paste that HTTPS URL into a compatible BitTorrent client to download, or into Forever Magnet to open the archive. A loopback URL works only on the test machine. [BitTorrent web seeds](https://www.bittorrent.org/beps/bep_0019.html)
 
-The first read can be slow while a stock gateway reconstructs the raw object from transaction history. The 64 KiB Surfpool fixture took about 53 seconds on a cold stock gateway. The browser allows up to 75 seconds for the full read. If the gateway times out or is temporarily unavailable, retry with **Verify .torrent** or **Verify .torrent URL**. The browser keeps confirmed receipts so rechecking can reuse them.
+The first read can be slow while a stock gateway reconstructs the raw object from transaction history. The 64 KiB Surfpool fixture took about 53 seconds on a cold stock gateway. The browser allows up to 75 seconds for the first response and 15 seconds of inactivity between chunks. If the gateway times out or is temporarily unavailable, retry with **Verify .torrent** or **Verify .torrent URL**. The browser keeps confirmed receipts so rechecking can reuse them.
+
+Archives with more than 32 index pages use the version 5 grouped index and require a gateway that understands it. New large file uploads use 4 MiB or larger BitTorrent pieces. Imported torrents keep their original info dictionary. The current index budget describes what the format can address. Browser disk capacity, transaction costs, RPC performance, and client compatibility determine what can be transferred in practice.
+
+For larger local Surfpool tests, start the loopback gateway with `SOLANA_ASSET_READ_RPS=30`. The default IQ SDK session reader fetches two transactions per second, which can exhaust the request timeout while reconstructing a cold manifest with hundreds of references.
 
 ## Pages packaging
 
@@ -81,13 +85,13 @@ Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults
 
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
-For the local demo, use `http://127.0.0.1:19136` in the **Primary gateway** field in Settings when the stock IQ Gateway is running on that port. The browser uses the same Surfpool ledger through RPC port `19109` for archive manifests and wallet operations.
+For the local demo, use `http://127.0.0.1:19137` as the **Primary gateway** for streamed payloads. The stock gateway on port `19136` serves single-object seeds. The browser uses the same Surfpool ledger through RPC port `19109` for archive manifests and wallet operations.
 
 ### Archive catalog
 
 An exact v1 infohash lookup scans confirmed signatures at a deterministic read-only Solana reference, with the same-network archive RPC available for older results. The reference is attached to the normal IQ manifest transaction for new publications. It allocates no account and creates no table. The browser validates the underlying Code-In manifest and infohash before it offers a match. Before publication it also checks file size and SHA-256. [Solana reference keys](https://docs.solanapay.com/spec#reference)
 
-Use **Import magnet** with a magnet, infohash, or local `.torrent`. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return.
+Use the search box with a magnet or v1 infohash to open a matching archive. Older archives can be listed from their **Links** tab or the terminal. That writes a small IQ Code-In reference with the applicable IQ and Solana fees. Existing inscription links open directly even when the catalog cannot find them. A miss is bounded by the history and candidates the configured RPCs return.
 
 ### PublicNode and Old Faithful
 
@@ -128,7 +132,7 @@ npm run build -- --mode mainnet-rehearsal --outDir dist-mainnet-rehearsal
 
 Surfpool signatures exist only on the local simulated ledger. Use an archive RPC serving that same ledger for local fallback tests. Old Faithful's public archives contain Solana mainnet data.
 
-Set `VITE_FM_DONATION_ADDRESS` to a Solana public key to show an optional copyable address in **About**. Leave it unset to hide the donation section. The app uses the address only in that dialog.
+Set `VITE_FM_DONATION_ADDRESS` to show a public Solana address in the donation footer and a copy button in **About**.
 
 ## Existing workspace links
 
@@ -155,3 +159,5 @@ The script uses a new simulated wallet, inscribes each static file, then inscrib
 For a redesign of an existing local site, pass `--reuse PREVIOUS_SIGNATURE`. The script checks the previous manifest and reuses only files with the same path, MIME type, and exact bytes. It publishes a new manifest and verifies the whole site.
 
 The publisher writes the IQ Git tree format to Surfpool. Open `/site/<signature>/index.html` to exercise the IQ Git Pages entry URL. Use `--plan --git-tree` to inspect the export without writing a transaction.
+
+The manual Surfpool build sets `VITE_FM_SURFPOOL_WALLET=1` and pins the simulator genesis and RPC. At `http://127.0.0.1:19114`, **Connect test wallet** creates a disposable account in this tab and funds it with 10 local test SOL when its balance is below 1 SOL. Reloading the tab keeps the account. The wallet checks Surfpool again before each signature and asks for confirmation before signing a transaction. Leave this build flag unset when preparing Pages assets.

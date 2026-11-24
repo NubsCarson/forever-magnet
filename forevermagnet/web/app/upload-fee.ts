@@ -6,9 +6,9 @@ import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js"
 import type { BlockhashWithExpiryBlockHeight, Connection } from "@solana/web3.js";
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
-import { appEnvironment, GENESIS_HASH } from "./gateway.ts";
+import { appEnvironment, isLoopback } from "./gateway.ts";
 import type { ConnectedWallet, WalletTransaction } from "./publisher.ts";
-import { uploadFeeRecipient, paidUploadKey } from "./upload-fee-config.ts";
+import { burnerUnlockMessage, uploadFeeRecipient, paidUploadKey } from "./upload-fee-config.ts";
 
 const LAMPORTS_PER_MIB = 5_000_000;
 const USER_STATE_SPACE = 1_146;
@@ -34,6 +34,7 @@ interface PendingTransaction extends BlockhashWithExpiryBlockHeight {
 }
 
 interface UploadState extends ArchivePublishQuote {
+  seededManifest?: boolean;
   archive: string;
   burner: string;
   funded: boolean;
@@ -51,17 +52,13 @@ function readUpload(wallet: ConnectedWallet): UploadState | null {
 
 async function unlockBurner(wallet: ConnectedWallet, signal: AbortSignal) {
   signal.throwIfAborted();
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-  if (!loopback && (location.protocol !== "https:" || location.origin !== appEnvironment.VITE_FM_UPLOAD_FEE_ORIGIN?.trim())) {
+  if (!isLoopback(location.hostname) && (location.protocol !== "https:" || location.origin !== appEnvironment.VITE_FM_UPLOAD_FEE_ORIGIN?.trim())) {
     throw new Error("Paid uploads require this site's configured HTTPS origin.");
   }
   const cached = unlocks.get(wallet);
   if (cached) return cached;
   if (!wallet.provider.signMessage) throw new Error("This wallet cannot unlock an upload burner. Use a Solana wallet with message signing.");
-  const message = new TextEncoder().encode([
-    "Forever Magnet upload wallet v1. This unlocks your upload wallet and does not move SOL.",
-    location.origin, GENESIS_HASH, wallet.address,
-  ].join("\n"));
+  const message = burnerUnlockMessage(wallet.address);
   const result = await wallet.provider.signMessage(message);
   signal.throwIfAborted();
   if (!(result.signature instanceof Uint8Array) || result.signature.length !== 64
@@ -77,8 +74,8 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   objects: { bytes: number; filename: string; filetype: string }[], signal: AbortSignal): Promise<ArchivePublishQuote> {
   if (!navigator.locks) throw new Error("Paid uploads require a browser that can lock the upload wallet across tabs.");
   const recipient = new PublicKey(uploadFeeRecipient);
-  const burner = await unlockBurner(wallet, signal);
   const stored = readUpload(wallet);
+  const burner = await unlockBurner(wallet, signal);
   if (stored) {
     if (stored.archive !== archive || stored.burner !== burner.publicKey.toBase58()) {
       throw new Error("Finish the existing paid upload or return its unused funds before starting another.");
@@ -115,9 +112,7 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   for (const { bytes, filename, filetype } of objects) {
     const encodedBytes = 4 * Math.ceil(bytes / 3);
     const chunks = Math.ceil(encodedBytes / CHUNK_SIZE);
-    const metadataLength = new TextEncoder()
-      .encode(JSON.stringify({ filetype, method: 0, filename, total_chunks: 1, data: "" })).length;
-    if (chunks === 1 && metadataLength + encodedBytes <= DIRECT_METADATA_MAX_BYTES) {
+    if (fitsInlineCodeIn(bytes, filename, filetype)) {
       protocolCosts += 1_000_000;
       transactions++;
     } else {
@@ -128,6 +123,13 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   const target = protocolCosts + appFeeLamports + systemRent + (transactions + Math.ceil(transactions / 10) + 2) * networkFee;
   return { appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent,
     recipient: recipient.toBase58() };
+}
+
+export function fitsInlineCodeIn(bytes: number, filename: string, filetype: string) {
+  const encodedBytes = 4 * Math.ceil(bytes / 3);
+  const metadataLength = new TextEncoder()
+    .encode(JSON.stringify({ filetype, method: 0, filename, total_chunks: 1, data: "" })).length;
+  return encodedBytes <= CHUNK_SIZE && metadataLength + encodedBytes <= DIRECT_METADATA_MAX_BYTES;
 }
 
 function transfer(from: PublicKey, to: PublicKey, lamports: number, block: BlockhashWithExpiryBlockHeight) {
@@ -275,6 +277,7 @@ export async function completeArchiveUpload(wallet: ConnectedWallet, session: Ar
 }
 
 export interface FundedUpload {
+  legacyManifest: boolean;
   receipts: string[];
   recordBlock(index: number, signature: string): void;
   writeObject(send: (connection: Connection, signer: WalletSigner, signFinal: (transaction: Transaction) => Promise<void>) => Promise<string>): Promise<string>;
@@ -287,7 +290,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
   return navigator.locks.request(key, { signal }, async () => {
     const burner = await unlockBurner(wallet, signal);
     const state: UploadState = readUpload(wallet) ?? {
-      ...quote, archive, burner: burner.publicKey.toBase58(), funded: false, receipts: [],
+      ...quote, archive, burner: burner.publicKey.toBase58(), funded: false, receipts: [], seededManifest: true,
     };
     if (state.archive !== archive || state.burner !== burner.publicKey.toBase58()
         || state.recipient !== uploadFeeRecipient || state.appFeeLamports !== quote.appFeeLamports
@@ -319,6 +322,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     const signer = burnerSigner(burner, signal);
     await settleManifest(connection, state, save, signal);
     const upload: FundedUpload = {
+      legacyManifest: !state.seededManifest,
       receipts: state.receipts,
       recordBlock(index, signature) { state.receipts[index] = signature; save(); },
       async writeObject(send) {

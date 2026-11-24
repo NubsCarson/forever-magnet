@@ -73,7 +73,7 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
       void apply(false);
     }}>
       <fieldset className="connection-settings-fields" disabled={busy || pending}>
-        <legend>IQ Gateway reads</legend>
+        <legend>IQ Gateway</legend>
         <div className="connection-settings-field">
           <label htmlFor={`${id}-gateway`}>Primary gateway</label>
           <input id={`${id}-gateway`} ref={gatewayField} type="url" value={values.gateway}
@@ -93,7 +93,7 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addFallback(); } }} />
           <button type="button" data-icon="add" disabled={!fallback.trim()} onClick={addFallback}>Add fallback</button>
         </div>
-        <p className="connection-settings-note">Gateways are tried in order. Leave both gateway fields empty for RPC-only reads.</p>
+        <p className="connection-settings-note">The primary gateway hosts new web seeds. Reads try the gateways in order, then use Solana RPC when needed.</p>
       </fieldset>
       <details className="connection-rpc">
         <summary>Advanced Solana RPC</summary>

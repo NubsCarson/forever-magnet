@@ -1,3 +1,5 @@
+declare const __FM_SURFPOOL_WALLET__: boolean;
+
 interface ViteTypeOptions {
   strictImportMetaEnv: unknown;
 }

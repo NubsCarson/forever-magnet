@@ -15,6 +15,9 @@ export interface BoardEntry {
   infoHash: string;
   name: string;
   bytes: number;
+  files: number;
+  blocks: number;
+  hasSeed: boolean;
   sha256: string;
   mime: string;
   at: number | null;
@@ -37,7 +40,7 @@ export async function catalogReference(infoHash: string) {
   return indexReference(CATALOG_REFERENCE_PREFIX + infoHash);
 }
 
-async function indexReference(name: string) {
+export async function indexReference(name: string) {
   const { PublicKey } = await import("@solana/web3.js");
   return new PublicKey(sha256(new TextEncoder().encode(name)));
 }
@@ -46,9 +49,12 @@ function boardReference() { return indexReference("forever-magnet:board:v1"); }
 
 export async function catalogSigner(signer: WalletSigner, infoHash: string,
   signFinal?: (transaction: Transaction) => Promise<void>): Promise<WalletSigner> {
-  const [reference, board, { IQ_IDL, PROGRAM_ID }] = await Promise.all([
-    catalogReference(infoHash), boardReference(), import("@iqlabs-official/solana-sdk/contract"),
-  ]);
+  return referenceSigner(signer, await Promise.all([catalogReference(infoHash), boardReference()]), signFinal);
+}
+
+export async function referenceSigner(signer: WalletSigner, references: readonly PublicKey[],
+  signFinal?: (transaction: Transaction) => Promise<void>): Promise<WalletSigner> {
+  const { IQ_IDL, PROGRAM_ID } = await import("@iqlabs-official/solana-sdk/contract");
   const finalizers = IQ_IDL.instructions.filter(({ name }) => ARCHIVE_CODE_IN_FINALIZERS.has(name))
     .map(({ discriminator }) => Buffer.from(discriminator));
   if (finalizers.length !== ARCHIVE_CODE_IN_FINALIZERS.size) {
@@ -62,7 +68,7 @@ export async function catalogSigner(signer: WalletSigner, infoHash: string,
         programId.equals(PROGRAM_ID) && finalizers.some((tag) => data.subarray(0, tag.length).equals(tag)));
       if (finalize) {
         // The address index includes read-only keys even when no account exists at the reference.
-        for (const tag of [reference, board]) {
+        for (const tag of references) {
           if (!finalize.keys.some(({ pubkey }) => pubkey.equals(tag))) {
             finalize.keys.push({ pubkey: tag, isSigner: false, isWritable: false });
           }
@@ -98,9 +104,8 @@ async function gatewayCandidates(address: PublicKey, limit: number, signal: Abor
     const signatures: readonly string[] = index.signatures;
     const start = before ? signatures.indexOf(before) + 1 : 0;
     if (before && !start) return null;
-    const entries = [...new Set(signatures.slice(start, start + limit))]
+    return [...new Set(signatures.slice(start, start + limit))]
       .map((signature) => ({ signature, err: null }));
-    return { entries, cached: index.cached !== false };
   });
 }
 
@@ -108,27 +113,31 @@ export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSig
   const [address, { connection, usingHistory }] = await Promise.all([boardReference(), connectArchiveRead(signal)]);
   const reader = await openCodeInReader(connection, signal, true);
   let archival = usingHistory || Boolean(cursor?.archival);
-  let source = cursor?.archival && !usingHistory ? await reader.historyConnection() : connection;
+  const source = cursor?.archival && !usingHistory ? await reader.historyConnection() : connection;
   if (!source) throw new Error("Configure an archive RPC to load older listings.");
-  const hints = archival ? null : await gatewayCandidates(address, BOARD_PAGE_SIZE, signal, cursor?.signature);
   let page: SignatureEntry[];
-  if (!cursor && hints?.entries.length && !hints.cached) page = hints.entries;
-  else {
-    try { page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature); }
-    catch (failure) {
-      signal.throwIfAborted();
-      if (hints?.entries.length) page = hints.entries;
-      else {
-        const history = archival ? null : await reader.historyConnection();
-        if (!history) throw failure;
+  try { page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature); }
+  catch (failure) {
+    signal.throwIfAborted();
+    if (archival) throw failure;
+    const hints = await gatewayCandidates(address, BOARD_PAGE_SIZE, signal, cursor?.signature);
+    if (hints?.length) page = hints;
+    else {
+      const history = await reader.historyConnection();
+      if (!history) throw failure;
+      archival = true;
+      page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
+    }
+  }
+  if (!page.length && !archival) {
+    if (!cursor) page = await gatewayCandidates(address, BOARD_PAGE_SIZE, signal) ?? page;
+    if (!page.length) {
+      const history = await reader.historyConnection();
+      if (history) {
         archival = true;
         page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
       }
     }
-  }
-  if (!page.length && !archival && (source = await reader.historyConnection())) {
-    archival = true;
-    page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature);
   }
   const archives: BoardEntry[] = [];
   const seen = new Set();
@@ -141,7 +150,9 @@ export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSig
       if (archive && !seen.has(archive.signature)) {
         seen.add(archive.signature);
         archives.push({ signature: archive.signature, infoHash: archive.info_hash, name: archive.name,
-          bytes: archive.bytes, sha256: archive.sha256, mime: archive.mime, at: entry.blockTime ?? null });
+          bytes: archive.bytes, files: archive.files.length, blocks: archive.blocks.length,
+          hasSeed: archive.singleFile && archive.hasSeed,
+          sha256: archive.sha256, mime: archive.mime, at: entry.blockTime ?? null });
       }
     } catch {
       signal.throwIfAborted();
@@ -188,11 +199,11 @@ export async function findCatalogArchive(infoHash: string, signal: AbortSignal, 
     }
   }
 
-  const hints = await gatewayCandidates(reference, CANDIDATE_LIMIT, signal);
-  const cached = hints && await search(hints.entries);
-  if (cached) return { archive: cached, incomplete: false };
   const live = await lookup(connection);
   if (live) return { archive: live, incomplete: false };
+  const hints = await gatewayCandidates(reference, CANDIDATE_LIMIT, signal);
+  const cached = hints && await search(hints);
+  if (cached) return { archive: cached, incomplete: false };
   let historical;
   try { historical = await reader.historyConnection(); }
   catch {

@@ -9,5 +9,11 @@ export function paidUploadKey(wallet: ConnectedWallet) {
 }
 
 export function hasPendingUpload(wallet: ConnectedWallet) {
-  return localStorage.getItem(paidUploadKey(wallet)) !== null;
+  try { return localStorage.getItem(paidUploadKey(wallet)) !== null; }
+  catch { return false; }
+}
+
+export function burnerUnlockMessage(address: string) {
+  return new TextEncoder().encode(["Forever Magnet upload wallet v1. This unlocks your upload wallet and does not move SOL.",
+    location.origin, GENESIS_HASH, address].join("\n"));
 }

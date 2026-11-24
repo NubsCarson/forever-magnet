@@ -32,4 +32,4 @@ Report the archive signature, infohash and output path for a download, or the co
 
 ## Share with a BitTorrent client
 
-Use the original v1 infohash to look up an existing archive. For a supported public single-file archive up to 512 KiB, open its browser archive link and choose **Get IQ-backed .torrent**. The browser can save the `.torrent` and, with separate approval for the additional write, publish its URL. A BitTorrent client with HTTP web-seed support fetches the payload from stock IQ Gateway. Follow `forevermagnet/web/HOSTING.md` to check the gateway and network before approving writes.
+Use the original v1 infohash to look up an existing archive. For a supported public single-file archive with a web seed, open its browser archive link and choose **Links → Save .torrent**. The browser can save the `.torrent` and, with separate approval for the additional write, publish its URL. A BitTorrent client with HTTP web-seed support fetches the payload from IQ Gateway. Web seeds above 512 KiB require a gateway that supports streamed payloads. Follow `forevermagnet/web/HOSTING.md` to check the gateway and network before approving writes.

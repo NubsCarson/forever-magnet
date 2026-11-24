@@ -1,4 +1,4 @@
-import type { Copy, OpenArchive } from "./ui-types.ts";
+import type { OpenArchive } from "./ui-types.ts";
 import type { Workspace } from "./workspaces.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RPC_URL } from "./gateway.ts";
@@ -10,7 +10,7 @@ import "./workspace-panel.css";
 
 interface WorkspaceProps {
   openArchive: OpenArchive;
-  copy: Copy;
+  copy(value: string): Promise<void>;
   copied: string;
   routeSeed: string;
   connectionRevision: number;
@@ -86,7 +86,7 @@ export default function WorkspacePanel({ openArchive, copy, copied, routeSeed, c
       {workspace && <>
         <div className="workspace-actions">
           <button type="button" data-icon={copied === "workspace" ? "tick" : "page_white_copy"}
-            onClick={() => void copy(link, "workspace")}>{copied === "workspace" ? "Copied" : "Copy workspace link"}</button>
+            onClick={() => void copy(link)}>{copied === "workspace" ? "Copied" : "Copy workspace link"}</button>
           <button type="button" data-icon="arrow_refresh" disabled={busy}
             onClick={() => void run("Refreshing workspace…", (signal) => showWorkspace(workspace.seed, signal))}>Refresh</button>
         </div>

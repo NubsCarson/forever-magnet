@@ -2,7 +2,7 @@
 
 Host the Forever Magnet frontend on the IQLabs Git Pages stack and use `forevermagnet.sol` as the public entry point. The source repo stays private until Nubs approves opening it. The IQ Pages release will contain the reviewed static export from `forevermagnet/web`, including `index.html`, `iqpages.json`, the codec, and `skill.md`.
 
-This is a local plan. The current stage is Surfpool testing with stock IQ Gateway. A public IQ repo, Mainnet transactions, and SNS changes belong to a later approved release.
+The current stage is local Surfpool QA. Start on the Mac with the [MacBook handoff](macbook-launch-handoff.md) before Mainnet writes, IQ Pages publishing, or SNS changes.
 
 ## Scrub before opening the source
 
@@ -10,7 +10,7 @@ Keep the GitHub repository private until Nubs reviews and approves a scrubbed re
 
 ## Launch scope
 
-IQ Git Pages and stock IQ Gateway serve the frontend, hosted `.torrent` metainfo, and HTTP web-seed payloads. A compatible BitTorrent client can use the exported `.torrent` to fetch the original payload from the stock gateway. Verify the gateway's public byte-range responses against the original file.
+IQ Git Pages and stock IQ Gateway can serve the frontend, hosted `.torrent` metainfo, and single-object HTTP web seeds. Large web seeds require the [chunked-file gateway patch](gateway/iq-gateway-chunked-site.patch) or an equivalent supported route. A compatible BitTorrent client can use the exported `.torrent` to fetch the original payload from the stock gateway. Verify the gateway's public byte-range responses against the original file.
 
 The browser and CLI can recover archives directly from Solana RPC. Wallet writes go directly to the selected Solana RPC. Users can supply their own compatible live and archive RPCs.
 
@@ -18,7 +18,7 @@ Use stock IQ Gateway by default for supported archive and catalog reads. Offer a
 
 Keep the main navigation focused on browsing, publishing, and importing magnets. Existing workspace links open in a read-only compatibility viewer when the build sets the original IQ root and owner.
 
-Magnet import matches a v1 infohash against the on-chain catalog. For an archive that is missing from the catalog, the publisher can supply a local file and its matching `.torrent` to preserve a known infohash. Historical probe and peer tests remain available for development.
+Conversion retrieves a public single-file v1 source from an IQ archive, a web seed or compatible WebRTC peers (or accepts the original file with its metainfo). It verifies the pieces, quotes a paid IQ upload, and returns a new archive with the original infohash and a gateway web seed. The source transfer ends before publication. Downloading through the published .torrent uses the configured gateway web seed.
 
 ## 1. Prepare the release locally
 

@@ -14,9 +14,33 @@ The lookup accepts magnets and .torrent URLs that identify a Forever Magnet insc
 
 ### The app shows progress for active work
 
+Preparation reads the selected file in 256 KiB slices. It retains block sizes, hashes and codec identifiers for the quote. Publication reopens the original file and encodes each slice again. A changed file, codec, stored length or stored hash stops publication before that block is written. Confirmed receipts still verify against the planned bytes. The file handle and immutable Blob snapshot are provided by the browser. For automatic torrent conversions, a temporary disk-backed file holds the incoming payload and is removed after use.
+
+A block index that exceeds one Code-In object uses version 4. The root carries an ordered `piecePages` array of transaction signatures and SHA-256 digests. Each page encodes a JSON array of 128 ordinary block references, except the last, which holds the remainder. The reader verifies every page digest and checks its declared position by its expected length before consuming any references. The root is published after the pages. The quote and receipts cover every page. Identical encoded blocks within a paged archive share one inscription, while every original block stays in the ordered index and is verified on publication. The byte budget for the torrent info dictionary bounds the number of block hashes. The writer also checks that the root fits in one Code-In object. The ledger and Code-In reader provide confirmed object bytes.
+
+On the local Surfpool demo, independent inline block writes can run in batches after the upload account is initialized. Index pages, session-backed writes, and finalization wait for the preceding batch, including receipt verification.
+
+Archives with more than 32 block-index pages use version 5. The root commits to ordered groups of up to 32 page references. Every group and page has a transaction signature and a SHA-256 verified before reading its children. The file size determines the expected group and page lengths. Publication writes payload objects, pages, groups, and the root in that order. New large file uploads generate a v1 info dictionary with 4 MiB pieces or larger as needed to fit the 4 MiB metainfo budget. Piece hashes are incremental over 256 KiB reads. Imported torrents preserve the original info dictionary and piece length. The archive readers bound the total index by the Code-In root budget.
+
+When a magnet supplies both an HTTP metadata source and a web seed, the browser checks the metadata size and infohash before streaming the web seed into its temporary file. It verifies the torrent's original pieces before publication. Browser CORS access and a complete single-file response are external dependencies. WebTorrent can supply peer-based sources.
+
+```quint
+type PreparedBlock = { originalMatches: bool, encodingMatches: bool }
+pure val uploadBlockValues = Set(
+  { originalMatches: true, encodingMatches: true },
+  { originalMatches: false, encodingMatches: true },
+  { originalMatches: true, encodingMatches: false }
+)
+pure def preparedBlockCanPublish(uploadBlock: PreparedBlock): bool =
+  uploadBlock.originalMatches and uploadBlock.encodingMatches
+pure def lawChangedBlockCannotPublish(uploadBlock: PreparedBlock): bool =
+  (not(uploadBlock.originalMatches) or not(uploadBlock.encodingMatches)) implies
+  not(preparedBlockCanPublish(uploadBlock))
+```
+
 Draft progress comes from preparation or Code-In publishing. Download progress comes from verified payload blocks and stays below 100% until verification and browser handoff. Stop cancels the active download. The archive detail view shows the last completed file and lets visitors inspect files, share links, Code-In block signatures and codecs. The browser cannot observe where the visitor saves the file.
 
-The archive page shows its metadata before download, share link, and IQ-backed .torrent actions. The metadata uses two columns on wide screens and a single column on narrow screens.
+The archive page uses the classic detail panel from the captured design reference. The title strip precedes compact metadata in two columns on wide screens and one on narrow screens. For an eligible archive, Get this torrent opens its magnet URI in the visitor's registered torrent client without fetching the web seed. Download saves the verified original file in the browser. Save .torrent is available from Links for metainfo export. That file supplies the original info dictionary and the stock gateway web seed. The detail page displays the complete magnet URI. Clicking or pressing Enter on it copies the URI directly. Copying does not trigger web-seed verification or start a download. If clipboard access fails, the browser provides a selectable URI. While preparing a .torrent, the page identifies whether it is reading the file or checking the byte range. The user can cancel a read and retry. The page shows progress during verification and a reason beside the disabled action when the seed or gateway is unavailable. The Links section shows a selectable archive URL, the SHA-256 digest, and the inscription signature.
 
 The inscription signature remains visible and selectable. When a gateway is configured, the archive page links to its inscription viewer. Mainnet-pinned builds also link to the inscription transaction on Solscan. The links use the validated signature and the build's network configuration.
 
@@ -99,11 +123,13 @@ pure def lawUploadReuseRequiresSamePayload(hit: CatalogMatch): bool =
 
 ### Code-In writes require the connected wallet and the configured network
 
-The header offers Connect Wallet on every view. After the wallet approves the connection, the header shows its address and a Disconnect action. The same connected account is available to publishing, catalog listings, and web seed writes. Disconnecting clears the app's wallet selection when no write is in progress. The browser observes the injected wallet's responses and account events.
+The header offers Connect Wallet on every view. If no compatible wallet provider is detected, the prompt links to the official Phantom download page and directs mobile users to open the site in the Phantom app's browser. Wallet rejections retain the provider's error. After the wallet approves the connection, the header shows its address and a Disconnect action. The same connected account is available to publishing, catalog listings, and web seed writes. Disconnecting clears the app's wallet selection when no write is in progress. The browser observes the injected wallet's responses and account events.
 
 The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published objects and opens the on-chain manifest before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
 
 Preparation and recovery share the same torrent filename and attribute validation. The publisher reuses a recorded Code-In receipt if verification needs to be retried.
+
+Before the wallet prompt, the publisher can see what the recipient gets: a shareable page for a verified browser download and, within the web seed size limit, a peerless .torrent. File selection reports the applicable delivery methods. Upload fees pay for writing the archive. Peerless BitTorrent delivery assumes a reachable gateway serving the verified payload and a client that supports HTTP web seeds.
 
 Browser publishing requires a configured network genesis hash. Before requesting the first signature, the browser checks that the publishing RPC returns that hash.
 
@@ -136,7 +162,7 @@ pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
 
 When the build names a fee recipient, the browser quotes a service fee of 5,000,000 lamports per MiB of the original file, rounded up to the next lamport, alongside a maximum SOL deposit for this upload. An upload with a saved funding session uses its recorded quote when resumed. The publisher sees both amounts before approving the transfer from their wallet. A wallet message derives a reusable burner scoped to the site and network. Its private key stays in memory. The deposit covers the service fee, Code-In costs, and Solana transaction fees. The browser serializes paid uploads for this burner. Builds without a recipient use the connected-wallet flow.
 
-The browser adds the fee transfer to the same transaction as the final Code-In manifest. It does not add fees to storage blocks, catalog reuse, or download. Before submitting a funding, finalization, or return transaction, it records the signed transaction, its expiry, and the slot that supplied its blockhash. It reuses a successful receipt. A replacement requires a finalized failure or expiry and a recent signature cache that covers the attempted transaction and shows no record. A journal that outlives the cache needs matching finalized history before another transaction is attempted. The browser can return the burner's spendable balance to the funding wallet once its transactions have settled, minus the Solana return fee. Funds locked by IQ accounts and protocol or network fees are separate from that return.
+The browser adds the fee transfer to the same transaction as the final Code-In manifest. It does not add fees to storage blocks, catalog reuse, or download. Before submitting a funding, finalization, or return transaction, it records the signed transaction, its expiry, and the slot that supplied its blockhash. It reuses a successful receipt. A replacement requires a finalized failure or expiry and a recent signature cache that covers the attempted transaction and shows no record. A journal that outlives the cache needs matching finalized history before another transaction is attempted. The browser can return the burner's spendable balance to the funding wallet once its transactions have settled, minus the Solana return fee. Funds locked by IQ accounts and protocol or network fees are separate from that return. When browser storage is unavailable, the app can still connect a wallet and open archives. Paid publishing needs browser storage to record its journal.
 
 Paid uploads require a loopback or explicitly configured HTTPS origin controlled by the app. The model assumes that Solana applies the entire final transaction atomically and that the publishing RPC provides correct transaction status and expiry. It models which action can introduce a service fee, while browser runs check real transaction contents and balances.
 
@@ -181,13 +207,21 @@ Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. I
 
 New archive publications and explicit listings tag a shared Solana reference in their existing IQ transaction. The board queries that reference through RPC and only displays candidates whose archive manifests can be verified. Older publications can be listed explicitly. The model observes the address index and the existing archive verifier. An index page can omit history that the configured RPC does not retain.
 
+Opening an archive link does not require a board listing. The Links section checks the board without asking for wallet access. It offers the listing action only when the lookup completes without finding a matching archive. The app checks again before signing a new listing, since someone else could have listed the archive in the meantime.
+
 The search page and listings share the file category filter. Listings show a verified archive's category, name, indexed upload date, and size. Sorting by name, date, or size applies to the verified results already loaded. The app derives audio, video, image, document, archive, and application categories from the manifest content type, using the filename extension for a missing or unrecognized type. Unclassified files appear under Other. The RPC supplies the indexed block time when available. At narrow widths the same metadata appears under the file name. Open a listing to find its download and IQ-backed .torrent actions.
 
 The masthead search and the search page use the same archive lookup. Submitting a name stores the query in the Browse URL. Reloading or returning to that URL restores the query. The browser provides the navigation history and the configured index provides the verified results available for filtering.
 
 Browse Torrents opens a directory of the supported file categories. Each category links to verified listings with its filter applied. Category filters and submitted search queries survive reload and browser history navigation. Recent Torrents starts a fresh unfiltered listing, sorted by indexed time with known dates first and undated entries in index order. The index supplies both the listing order and any indexed times. Existing Browse URLs continue opening listings.
 
+The directory groups formats under their file types. A format link narrows the listing and survives reload. Classification uses the verified manifest name and declared content type. A filename alone cannot establish genre, audience, or swarm activity.
+
 The search home opens an archive directly for a supported share link, magnet, or infohash. Name searches and file-type filters narrow the verified listings on the browse page. The hosted static assets include the Forever Magnet masthead artwork. The search and listings read from the Forever Magnet catalog.
+
+I'm Feeling Lucky opens one random verified match from the loaded search results. With no matches it leaves the filtered results visible. The action runs once per click. Reload, Back, and ordinary Search never trigger a random selection. The configured index supplies the page of verified entries.
+
+Results have a compact search row, a category filter and single- or double-line listings. The magnet column sits between upload time and file size. The indexed timestamp supplies today's local upload time when available. The masthead links back to Search Torrents. Details show the archive's type, original size, download actions and file list. Supplemental block and share information remains accessible.
 
 ```quint
 type BoardEntry = { indexed: bool, archiveVerified: bool }
@@ -229,13 +263,25 @@ pure def lawPublicFallbackRequiresHostedMainnetRead(hosted: HostedDefaults): boo
 
 ### A web seed preserves the info dictionary and serves the verified original bytes
 
-The optional export supports a public single-file v1 archive up to the Code-In object read limit. The archive details link directly to the export. The user explicitly approves any new wallet writes. The browser recovers and verifies the original file before writing the IQ site manifest. Publications of a single raw block use the gateway's IQ blob encoding, so that block can back both the archive and the web seed. Other archives use a separate raw Code-In object. The browser saves confirmed receipts for retry.
+New uploads include an IQ site entry for the original payload in the archive manifest. Files beyond the single-object limit reference the archive's existing storage blocks with a versioned streamed payload entry. A gateway with this capability verifies and decodes each intersecting block and serves the payload as one file. The gateway excludes bytes belonging to attached torrent metainfo. The manifest signature is also the seed site signature. The funding quote includes any additional raw payload object. A legacy archive can discover a separately published site through a reference derived from its payload SHA-256. The browser checks the signed site's payload entry and verifies gateway bytes and range before handing off a torrent. A new browser can download using only the archive URL.
 
-The export is available after the selected gateway serves the matching file digest and a matching HTTP byte range. The original bencoded info dictionary stays byte-for-byte identical and the web seed URL lives outside it. A separate wallet action can publish the .torrent and its site manifest. The frontend offers the public .torrent URL after verifying the gateway serves the same metainfo. Pasting that URL in Forever Magnet resolves the archive signature encoded in its filename through Solana RPC. The model observes the archive reader, wallet authorization, confirmed receipts, gateway responses, and the torrent encoder. RPC retention and availability of the chosen gateway are external dependencies.
+The optional export supports public single-file v1 archives with a published payload entry. A single-object seed is compatible with existing gateways. A streamed seed requires the updated gateway. Save .torrent supplies verified metainfo so a fresh client can download using only IQ Gateway. Get this torrent opens the magnet with the original infohash, display name, web seed and, when verified, the hosted .torrent URL as xs. HTTP metadata lookup from a native magnet depends on the client. The archive readers bound the block count by the Code-In root budget. New torrents choose a piece size that fits the separate v1 metainfo budget. The 512 KiB single-object limit determines the storage representation. Both actions are wallet-free. Download remains available when the archive has no published seed. Links offers a separate Publish web seed action, where the user explicitly approves any new wallet writes. The browser recovers and verifies the original file before writing the IQ site manifest. Publications of a single raw block use the gateway's IQ blob encoding, so that block can back both the archive and the web seed. Other archives use a separate raw Code-In object. The browser saves confirmed receipts for retry.
 
-The frontend uses the stock IQ site web-seed workflow for BitTorrent delivery. Pasted magnets are looked up by v1 infohash. A publisher can supply the file and matching .torrent when publishing a torrent that is missing from the catalog. Browser verification checks the original bencoded info dictionary and piece hashes before offering wallet approval. The frontend never requests tracker or swarm endpoints.
+The export is available after the selected gateway serves the matching file digest and a matching HTTP byte range. Full download verification hashes incoming chunks incrementally and retains only the sample needed to compare the partial response. The original bencoded info dictionary stays byte-for-byte identical and the web seed URL lives outside it. A separate wallet action can publish the .torrent and its site manifest. The frontend offers the public .torrent URL after verifying the gateway serves the same metainfo. Pasting that URL in Forever Magnet resolves the archive signature encoded in its filename through Solana RPC. The model observes the archive reader, wallet authorization, confirmed receipts, gateway responses, and the torrent encoder. RPC retention and availability of the chosen gateway are external dependencies.
+
+The frontend uses the stock IQ site web-seed workflow for BitTorrent delivery. Pasted magnets are looked up by v1 infohash. A publisher can supply the file and matching .torrent when publishing a torrent that is missing from the catalog. Browser verification checks the original bencoded info dictionary and piece hashes before offering wallet approval. Archive delivery uses the stock gateway. Source conversion may contact the input torrent's WebRTC trackers, peers or HTTP web seeds before publication.
+
+Add torrent opens an inline choice. Each method has its own URL and shows only its form. Change method and browser history preserve the in-memory draft. Convert an existing torrent accepts a public single-file v1 magnet or metainfo, obtains the source from a compatible web seed, WebRTC peer, or a verified on-chain copy and checks the original infohash and pieces. A catalog hit can supply source bytes but never substitutes for publishing a new link. Conversion uses the same file preparation limit as regular uploads. Source retrieval is cancellable and read-only. The publisher reviews the quote and approves the ordinary IQ archive publication. A new archive signature is reported only after readback. The model assumes an available metadata and payload source, browser access to that source, and wallet approval for publication. Ordinary Search still opens existing archives without a write.
 
 ```quint
+pure val methodValues = Set("publish", "file", "add-link")
+pure def addForms(method: str): Set[str] =
+  if (method == "file") Set("file")
+  else if (method == "add-link") Set("torrent")
+  else Set()
+pure def lawAddStepShowsAtMostOneForm(method: str): bool =
+  addForms(method).size() <= 1 and ((method == "publish") implies (addForms(method).size() == 0))
+
 type WebSeedCheck = { rawMatches: bool, rangeMatches: bool, sameInfo: bool }
 pure val availableWebSeed: WebSeedCheck = { rawMatches: true, rangeMatches: true, sameInfo: true }
 pure val seedValues = Set(

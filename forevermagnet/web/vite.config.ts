@@ -38,6 +38,6 @@ export default defineConfig(({ mode }) => {
     worker: { rolldownOptions: { output: { entryFileNames: "compression-worker.js" } } },
     plugins: [siteDocuments],
     oxc: { jsx: { runtime: "automatic" } },
-    define: { global: "globalThis", "process.env": {} },
+    define: { global: "globalThis", "process.env": {}, __FM_SURFPOOL_WALLET__: env.VITE_FM_SURFPOOL_WALLET === "1" },
   };
 });

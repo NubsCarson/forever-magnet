@@ -8,15 +8,19 @@
 
 The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. Stock IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` shows the app entry. Stock IQ site routes serve the torrent metainfo and any web-seeded file bytes. The browser does not depend on a Forever Magnet server.
 
-The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name. The header has one control each for Settings and Help. The browser checks that the two Help choices fit inside the viewport and that Escape returns focus to Help.
+The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name. Help opens the About dialog, which links to the Forever Magnet source repository on GitHub. GitHub manages repository access. The header has one control each for Settings and Help. The browser checks that the two Help choices fit inside the viewport and that Escape returns focus to Help.
 
-The home page, inner-page header, About dialog, and browser tab use the same ship artwork from the static export. The header and dialog crop the wordmark because each already shows the site name as text.
+The home page, inner-page header, About dialog, and browser tab use the same ship artwork from the static export. The header and dialog crop the wordmark because each already shows the site name as text. About explains how Code-In archives, browser verification, and IQ Gateway web seeds work. The About footer places the 이끌림 note beside Close and lets the text wrap on narrow screens.
+
+The logo, main navigation and site controls use the same header layout across every view. Search and category forms are part of the page below the header. The browser checks that navigating between views preserves the header and control positions at each viewport width.
 
 Action buttons show a small pixel icon alongside their text. The icons are decorative and the existing text or accessible label identifies each control. The static export includes the icons when served at a root or subpath.
 
 The archive detail links to its IQ-backed .torrent export. Each button keeps its accessible name.
 
 The static export includes plain-text copies of the project's MIT license and attribution notice. A packaging check compares the files served by the local preview with the repository documents.
+
+The local Surfpool demo can explicitly enable a disposable browser wallet. Connect creates or reopens a tab-scoped test account and funds it with local test SOL. Signing and airdrops require the demo origin, its configured loopback RPC, the pinned genesis, and a live Surfpool response. The release build uses the visitor's wallet provider. The browser, local simulator, and RPC responses supply these observations.
 
 ### Connection overrides keep the site's network
 
@@ -25,6 +29,10 @@ The settings panel stores per-browser endpoint overrides at the app path. Before
 ### Gateways can accelerate reads without authorizing writes
 
 The settings panel shows the primary gateway, an ordered list of alternatives, and advanced live and archive RPC settings. The browser tries the configured gateways for archive blocks and for catalog address-index hints. It verifies returned blocks against the signed archive and checks catalog candidates through Solana. RPC provides fresh board and workspace history when gateway data is unavailable or stale. Wallet writes use the visitor's wallet and the pinned live RPC. The model observes successful gateway responses and the existing signature and digest checks.
+
+Both upload forms provide an Advanced gateway setting for the same primary gateway shown in Settings. Applying an override checks the chosen gateway directly before saving the browser preference. Canceling or failing validation leaves the existing connection in use. The RPC continues to supply the pinned ledger for publication. The gateway health endpoint confirms reachability from the browser. Serving an archive also requires access to the ledger where it was published.
+
+Board pages and exact infohash searches try a bounded live RPC signature page first. A usable page or verified match skips the gateway's full signature index. The browser can ask for a gateway index hint when the live RPC cannot supply the result. File downloads continue to try the gateway's verified block cache.
 
 ```quint
 type GatewayRead = { gatewayAvailable: bool, contentVerified: bool }
@@ -165,4 +173,4 @@ pure def lawChangedAssetRequiresNewWrite(reuse: ReuseCheck): bool =
 
 ### Donation is a separate action
 
-About shows the optional public donation address only when one is set for the build. The action copies that address to the clipboard. Clipboard feedback belongs to the current About dialog. If copying fails, the dialog selects the address for manual copying. Code-In publishing uses the regular SDK transaction instructions.
+The footer stays at the bottom of the viewport. It welcomes donations and shows the optional public Solana address when the build provides one. The text wraps on narrow screens. About shows that same address with a copy action. Clipboard feedback belongs to the current About dialog. If copying fails, the dialog selects the address for manual copying. Code-In publishing uses the regular SDK transaction instructions.

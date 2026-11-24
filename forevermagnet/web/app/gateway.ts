@@ -26,7 +26,10 @@ export function installBuffer() {
 
 type AppEnvironment = Pick<ImportMetaEnv, Extract<keyof ImportMetaEnv, `VITE_FM_${string}`>>;
 export const appEnvironment: AppEnvironment = import.meta.env ?? globalThis.process?.env ?? {};
+export const DONATION_ADDRESS = (appEnvironment.VITE_FM_DONATION_ADDRESS ?? "").trim();
 export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
+export const surfpoolWalletEnabled = typeof __FM_SURFPOOL_WALLET__ !== "undefined" && __FM_SURFPOOL_WALLET__
+  && typeof window !== "undefined" && window.location.origin === "http://127.0.0.1:19114";
 const PUBLIC_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 const mainnet = GENESIS_HASH === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
@@ -43,7 +46,7 @@ export let connectionSettings = loadConnectionSettings();
 export let RPC_URL = connectionSettings.rpc;
 export let WALLET_WRITES_ENABLED = Boolean(RPC_URL && GENESIS_HASH);
 
-function isLoopback(host: string) {
+export function isLoopback(host: string) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(host);
 }
 
@@ -152,6 +155,19 @@ function loadConnectionSettings() {
   return DEFAULT_CONNECTION_SETTINGS;
 }
 
+export async function checkGatewayHealth(gateway: string, signal: AbortSignal) {
+  try {
+    const health = await fetch(`${gateway}/health`, {
+      credentials: "omit", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    });
+    await health.body?.cancel().catch(() => {});
+    if (!health.ok) throw new Error(`HTTP ${health.status}`);
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw new Error("Could not reach this IQ Gateway from the browser.", { cause });
+  }
+}
+
 export async function validateConnectionSettings(settings: ConnectionSettings, signal: AbortSignal) {
   const candidate = normalizeConnectionSettings(settings);
   const primary = await connectArchiveRpc(signal, candidate.rpc);
@@ -178,13 +194,7 @@ export async function validateConnectionSettings(settings: ConnectionSettings, s
   const gateways = [candidate.gateway, ...candidate.fallbacks].filter(Boolean);
   if (gateways.length) {
     try {
-      await Promise.any(gateways.map(async (gateway) => {
-        const health = await fetch(`${gateway}/health`, {
-          credentials: "omit", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-        });
-        await health.body?.cancel().catch(() => {});
-        if (!health.ok) throw new Error(`HTTP ${health.status}`);
-      }));
+      await Promise.any(gateways.map((gateway) => checkGatewayHealth(gateway, signal)));
     } catch (cause) {
       signal.throwIfAborted();
       throw new Error("Could not reach any configured IQ Gateway health endpoint.", { cause });
@@ -254,7 +264,7 @@ export function validSignature(value: unknown): value is SolanaSignature {
     && !/[^1-9A-HJ-NP-Za-km-z]/.test(value);
 }
 
-function webUrl(value: string) {
+export function webUrl(value: string) {
   if (!/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value) || /[\\\x00-\x1f\x7f]/.test(value)) return null;
   try {
     return new URL(value);
