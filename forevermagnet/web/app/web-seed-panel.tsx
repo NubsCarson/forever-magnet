@@ -49,8 +49,9 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
   const [discovery, setDiscovery] = useState<"checking" | "done" | "failed">("checking");
   const [attempt, setAttempt] = useState(0);
   const manifest = archive.hasSeed ? archive.signature : receipt.manifest;
+  const canFindSeed = archive.singleFile && archive.bytes <= WEB_SEED_LIMIT;
   useEffect(() => {
-    if (manifest || !gateway) return;
+    if (manifest || !gateway || !canFindSeed) return;
     const control = new AbortController();
     setDiscovery("checking");
     void findWebSeed(archive.sha256, control.signal).then(found => {
@@ -59,7 +60,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
       setDiscovery("done");
     }).catch(() => { if (!control.signal.aborted) setDiscovery("failed"); });
     return () => control.abort();
-  }, [manifest, gateway, archive.sha256, attempt]);
+  }, [manifest, gateway, canFindSeed, archive.sha256, attempt]);
 
   if (!archive.singleFile) return null;
   const canPublish = publish && WALLET_WRITES_ENABLED;
@@ -109,7 +110,8 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     }
   }
 
-  const unavailable = !gateway ? "Set an IQ Gateway in Settings to download a .torrent."
+  const unavailable = !manifest && !canFindSeed ? "Use Download to save this archive in your browser."
+    : !gateway ? "Set an IQ Gateway in Settings to download a .torrent."
     : manifest ? "" : discovery === "checking" ? "Checking for a published web seed…"
     : discovery === "failed" ? "Web seed lookup failed." : "No indexed web seed found. Use Download for the file.";
   const magnet = gateway && manifest && webSeedMagnet(archive.info_hash, archive.name, gateway, manifest, torrentUrl);

@@ -45,10 +45,10 @@ export default function ArchiveBoard({
     setLoading(true);
     setError("");
     try {
-      const page = await loadBoardPage(next, control.signal);
+      const page = await loadBoardPage(next, control.signal, (entry) => {
+        setEntries((current) => current.some(({ signature }) => signature === entry.signature) ? current : [...current, entry]);
+      });
       control.signal.throwIfAborted();
-      setEntries((current) => [...new Map([...current, ...page.archives]
-        .map((entry) => [entry.signature, entry])).values()]);
       setCursor(page.next);
       if (page.incomplete) setIncomplete(true);
     } catch (failure) {
@@ -70,7 +70,7 @@ export default function ArchiveBoard({
   const visible = entries.filter((entry) => {
     const kind = classify(entry);
     return (!categories.length || categories.includes(kind.category)) && (!format || kind.format === format) &&
-      (entry.name.toLowerCase().includes(term) || entry.signature.toLowerCase().includes(term) || entry.infoHash.includes(term));
+      (entry.name.toLowerCase().includes(term) || entry.signature.toLowerCase().includes(term) || entry.infoHash?.includes(term));
   });
   useEffect(() => {
     if (!location.lucky || loading) return;
@@ -147,7 +147,7 @@ export default function ArchiveBoard({
   return <section className={doubleLine ? "archive-board listings double-line" : "archive-board listings"} aria-labelledby="board-title">
     {searchForm}
     <h1 id="board-title" className="results-title">{title}</h1>
-    {loading && <PendingStatus>{entries.length ? "Reading older listings…" : "Reading the on-chain board…"}</PendingStatus>}
+    {loading && <PendingStatus>{cursor ? "Reading older listings…" : entries.length ? "Reading more listings…" : "Reading the on-chain board…"}</PendingStatus>}
     <div className="board-table-wrap" aria-busy={loading}>
       <table className="board-table">
         <thead><tr>
@@ -182,10 +182,10 @@ export default function ArchiveBoard({
                 void openArchive(entry.signature);
               }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
               <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "—"}</td>
-              <td className="board-magnet">{entry.hasSeed && gateway && <a aria-label={"Magnet link for " + entry.name}
+              <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <a aria-label={"Magnet link for " + entry.name}
                 title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature)}>🧲</a>}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
-              <td className="board-count">{entry.files}</td><td className="board-count">{entry.blocks}</td>
+              <td className="board-count">{entry.files ?? "—"}</td><td className="board-count">{entry.blocks}</td>
 
             </tr>;
           })}

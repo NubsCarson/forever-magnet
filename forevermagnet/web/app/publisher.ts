@@ -9,7 +9,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { INDEX_REFERENCE_BYTES, MAX_BLOCKS, OBJECT_LIMIT, PAGES_PER_GROUP, PIECES_PER_PAGE, openCodeInReader } from "./chain-archive.ts";
 import { CATALOG_REFERENCE_PREFIX, catalogSigner } from "./catalog.ts";
-import { connectArchiveRpc, GENESIS_HASH, surfpoolWalletEnabled } from "./gateway.ts";
+import { connectArchiveRpc, GENESIS_HASH, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled } from "./gateway.ts";
 import { BLOCK_SIZE, directInfo, directInfoHash, matchTorrent, MAX_METAINFO_BYTES, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { ARCHIVE_UPLOAD_FEE_ENABLED } from "./upload-fee-config.ts";
 import type { ArchivePublishQuote, ArchivePublishSession, FundedUpload } from "./upload-fee.ts";
@@ -112,8 +112,9 @@ export async function prepareArchive(file: File, { signal, onProgress, metainfo,
   const torrent = originalTorrent?.torrent;
   if (total > MAX_BLOCKS) throw new Error("This file and its torrent metadata exceed the archive block limit.");
   const singleObjectSeed = file.size <= OBJECT_LIMIT ? PLACEHOLDER_SIGNATURE : undefined;
+  const streamSeed = STREAMED_WEB_SEEDS_ENABLED && file.size > OBJECT_LIMIT;
   const header = { name, mime, bytes: file.size, torrent, sha256: placeholderBlock.sha256, blocks: [] };
-  const inlineBytes = archiveManifest(header, [], singleObjectSeed, file.size > OBJECT_LIMIT).byteLength
+  const inlineBytes = archiveManifest(header, [], singleObjectSeed, streamSeed).byteLength
     + total * referenceBytes - 1;
   const paged = inlineBytes > OBJECT_LIMIT;
   const pageSizes = paged ? Array.from({ length: Math.ceil(total / PIECES_PER_PAGE) }, (_, index) =>
@@ -124,10 +125,9 @@ export async function prepareArchive(file: File, { signal, onProgress, metainfo,
   const rootReferences = (groupSizes.length ? groupSizes : pageSizes).map(() => ({
     signature: PLACEHOLDER_SIGNATURE, sha256: placeholderBlock.sha256,
   }));
-  const manifestBytes = paged ? archiveManifest(header, [], undefined, true, rootReferences, groupSizes.length > 0).byteLength
+  const manifestBytes = paged ? archiveManifest(header, [], undefined, streamSeed, rootReferences, groupSizes.length > 0).byteLength
     : inlineBytes;
   if (manifestBytes > OBJECT_LIMIT) throw new Error("This archive exceeds the Code-In index size limit.");
-
 
   const blocks = [];
   const complete = sha256.create();
@@ -168,7 +168,7 @@ export async function prepareArchive(file: File, { signal, onProgress, metainfo,
   const seedPayload = file.size <= OBJECT_LIMIT && (originalTorrent || blocks.length !== 1 || blocks[0]?.codec !== 0) ? file : null;
   return {
     source, codec, blocks, storedBytes, bytes: file.size, name, manifestBytes, objectIndices, pageSizes, groupSizes,
-    seedPayload, objectCount: storageObjects + pageSizes.length + groupSizes.length + 1 + Number(Boolean(seedPayload)),
+    seedPayload, streamSeed, objectCount: storageObjects + pageSizes.length + groupSizes.length + 1 + Number(Boolean(seedPayload)),
     mime, sha256: bytesToHex(complete.digest()), torrent,
     infoHash: torrent?.info_hash ?? directInfoHash(name, file.size, blocks),
   };
@@ -255,12 +255,14 @@ function archiveManifest(plan: ManifestPlan, signatures: string[], seed?: string
 }
 
 function archiveIdentity(plan: ArchivePlan) {
+  // Preserve identities for the existing streamed upload journals. A stock upload has a different root and quote.
+  const seedMode = plan.bytes > OBJECT_LIMIT && !plan.streamSeed ? ":browser-only" : "";
   if (plan.groupSizes.length) {
     const { name, mime, bytes, sha256: payloadHash, torrent } = plan;
     const header = archiveManifest({ name, mime, bytes, sha256: payloadHash, torrent, blocks: [] }, [], undefined, true, [], true);
-    return `${plan.infoHash}:${bytesToHex(sha256(header))}:paged-v5`;
+    return `${plan.infoHash}:${bytesToHex(sha256(header))}:paged-v5${seedMode}`;
   }
-  return `${plan.infoHash}:${bytesToHex(sha256(archiveManifest(plan, [])))}${plan.pageSizes.length ? ":paged-v4" : ""}`;
+  return `${plan.infoHash}:${bytesToHex(sha256(archiveManifest(plan, [])))}${plan.pageSizes.length ? ":paged-v4" : ""}${seedMode}`;
 }
 
 export async function quoteArchivePublish(plan: ArchivePlan, wallet: ConnectedWallet, signal: AbortSignal) {
@@ -415,7 +417,7 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
       const signature = await inscribe(group, stored.length + piecePages.length + index, INDEX_OBJECT);
       pieceGroups.push({ signature, sha256: bytesToHex(sha256(group)) });
     }
-    const streamSeed = !upload?.legacyManifest && plan.bytes > OBJECT_LIMIT;
+    const streamSeed = !upload?.legacyManifest && plan.streamSeed;
     const index = pieceGroups.length ? pieceGroups : piecePages.length ? piecePages : undefined;
     return inscribe(Buffer.from(archiveManifest(plan, signatures, seed, streamSeed, index, pieceGroups.length > 0)),
       total - 1, MANIFEST_OBJECT);

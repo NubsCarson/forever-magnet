@@ -7,7 +7,7 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { connectArchiveRead, connectHistoryRpc, readGateway, validSignature } from "./gateway.ts";
+import { connectArchiveRead, connectHistoryRpc, readGateway, STREAMED_WEB_SEEDS_ENABLED, validSignature } from "./gateway.ts";
 import { BLOCK_SIZE, directInfoHash, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 
 interface DecodedInstruction {
@@ -326,8 +326,16 @@ function isHex(value: unknown, length: number): value is string {
   return typeof value === "string" && value.length === length && !/[^a-f0-9]/.test(value);
 }
 
-async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: AbortSignal) {
-  const { isSignature } = reader;
+function parseIndexReferences(references: unknown, count: number, isSignature: CodeInReader["isSignature"]) {
+  requireValid(isUnknownArray(references) && references.length === count, "Invalid archive block index.");
+  return references.map((reference) => {
+    requireValid(isRecord(reference) && isSignature(reference.signature) && isHex(reference.sha256, 64),
+      "Invalid archive index reference.");
+    return { signature: reference.signature, sha256: reference.sha256 };
+  });
+}
+
+function parseManifestRoot(bytes: Uint8Array, isSignature: CodeInReader["isSignature"]) {
   let manifest: unknown;
   try { manifest = JSON.parse(utf8.decode(bytes)); }
   catch { throw new Error("This inscription does not contain a Forever Magnet archive manifest."); }
@@ -349,19 +357,53 @@ async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: Ab
   const archiveBytes = manifest.bytes + (torrent?.info_bytes ?? 0);
   const count = Math.ceil(archiveBytes / BLOCK_SIZE);
   requireValid(count <= MAX_BLOCKS, "The archive manifest has an invalid storage block count.");
-  let pieces = manifest.pieces;
-  async function readIndex(references: unknown, entryCount: number, entriesPerObject: number) {
-    requireValid(isUnknownArray(references) && references.length === Math.ceil(entryCount / entriesPerObject),
-      "Invalid archive block index.");
+  const seed = manifest[WEB_SEED_PAYLOAD];
+  const hasSeed = isRecord(seed) && seed.hash === manifest.sha256
+    && (isSignature(seed.txId) || (STREAMED_WEB_SEEDS_ENABLED && seed.stream === "forever-magnet-v1"));
+  const archive = { name: manifest.name, bytes: manifest.bytes, mime: manifest.mime, sha256: manifest.sha256, hasSeed,
+    archiveBytes, torrent };
+  if (manifest.version === 4 || manifest.version === 5) {
+    requireValid(manifest.pieces === undefined, "Invalid archive block index.");
+    const pages = Math.ceil(count / PIECES_PER_PAGE);
+    const grouped = manifest.version === 5;
+    const references = grouped ? parseIndexReferences(manifest.pieceGroups, Math.ceil(pages / PAGES_PER_GROUP), isSignature)
+      : parseIndexReferences(manifest.piecePages, pages, isSignature);
+    return { archive, count, index: { grouped, references } };
+  }
+  return { archive, count, blocks: parseBlocks(manifest.pieces, count, isSignature) };
+}
+
+function parseBlocks(pieces: unknown, count: number, isSignature: CodeInReader["isSignature"]) {
+  requireValid(isUnknownArray(pieces) && pieces.length === count, "The archive manifest has an invalid storage block count.");
+  return pieces.map<StorageBlock>((piece) => {
+    requireValid(isRecord(piece), "The archive manifest has an invalid storage block.");
+    const codec = Object.hasOwn(piece, "codec") ? piece.codec : 0;
+    const deflate = Object.hasOwn(piece, "deflate") ? piece.deflate : false;
+    requireValid(isSignature(piece.signature) && isHex(piece.sha1, 40) && isHex(piece.sha256, 64)
+      && isBlockCodec(codec) && typeof deflate === "boolean"
+      && (!deflate || codec === 0), "The archive manifest has an invalid storage block.");
+    return { signature: piece.signature, sha1: piece.sha1, sha256: piece.sha256, codec: deflate ? 1 : codec };
+  });
+}
+
+export function readArchiveListing(reader: CodeInReader, signature: string, bytes: Uint8Array) {
+  const { archive, blocks, count } = parseManifestRoot(bytes, reader.isSignature);
+  const { name, mime, bytes: size, torrent, hasSeed } = archive;
+  const infoHash = torrent?.info_hash ?? (blocks ? directInfoHash(name, size, blocks) : null);
+  return { signature, name, mime, bytes: size, blocks: count, files: torrent ? null : 1, infoHash,
+    hasSeed: !torrent && hasSeed };
+}
+
+async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: AbortSignal) {
+  const { archive, count, index, blocks } = parseManifestRoot(bytes, reader.isSignature);
+  if (!index) return { ...archive, blocks };
+  async function readIndex(references: ReturnType<typeof parseIndexReferences>, entryCount: number, entriesPerObject: number) {
     const entries: unknown[] = [];
-    for (const [index, reference] of references.entries()) {
-      requireValid(isRecord(reference) && isSignature(reference.signature) && isHex(reference.sha256, 64),
-        "Invalid archive index reference.");
-      const { signature, sha256: expectedHash } = reference;
+    for (const [position, { signature, sha256: expectedHash }] of references.entries()) {
       const values = await readVerifiedObject(signature, signal, () => reader.read(signature), (raw) => {
         requireValid(raw && bytesToHex(sha256(raw)) === expectedHash, "Archive index failed verification.");
         const decoded: unknown = JSON.parse(utf8.decode(raw));
-        requireValid(isUnknownArray(decoded) && decoded.length === Math.min(entryCount - index * entriesPerObject, entriesPerObject),
+        requireValid(isUnknownArray(decoded) && decoded.length === Math.min(entryCount - position * entriesPerObject, entriesPerObject),
           "Archive index has an invalid entry count.");
         return decoded;
       });
@@ -369,28 +411,12 @@ async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: Ab
     }
     return entries;
   }
-  if (manifest.version === 4 || manifest.version === 5) {
-    requireValid(pieces === undefined, "Invalid archive block index.");
-    const pages = manifest.version === 5
-      ? await readIndex(manifest.pieceGroups, Math.ceil(count / PIECES_PER_PAGE), PAGES_PER_GROUP)
-      : manifest.piecePages;
-    pieces = await readIndex(pages, count, PIECES_PER_PAGE);
-  }
-  requireValid(isUnknownArray(pieces) && pieces.length === count, "The archive manifest has an invalid storage block count.");
-  const blocks = pieces.map<StorageBlock>((piece) => {
-    requireValid(isRecord(piece), "The archive manifest has an invalid storage block.");
-    const codec = piece && Object.hasOwn(piece, "codec") ? piece.codec : 0;
-    const deflate = piece && Object.hasOwn(piece, "deflate") ? piece.deflate : false;
-    requireValid(isSignature(piece?.signature) && isHex(piece.sha1, 40) && isHex(piece.sha256, 64)
-      && isBlockCodec(codec) && typeof deflate === "boolean"
-      && (!deflate || codec === 0), "The archive manifest has an invalid storage block.");
-    return { signature: piece.signature, sha1: piece.sha1, sha256: piece.sha256, codec: deflate ? 1 : codec };
-  });
-  const seed = manifest[WEB_SEED_PAYLOAD];
-  const hasSeed = isRecord(seed) && seed.hash === manifest.sha256
-    && (isSignature(seed.txId) || seed.stream === "forever-magnet-v1");
-  return { name: manifest.name, bytes: manifest.bytes, mime: manifest.mime, sha256: manifest.sha256, hasSeed,
-    archiveBytes, blocks, torrent };
+  const pageCount = Math.ceil(count / PIECES_PER_PAGE);
+  const pages = index.grouped
+    ? parseIndexReferences(await readIndex(index.references, pageCount, PAGES_PER_GROUP), pageCount, reader.isSignature)
+    : index.references;
+  const pieces = await readIndex(pages, count, PIECES_PER_PAGE);
+  return { ...archive, blocks: parseBlocks(pieces, count, reader.isSignature) };
 }
 
 async function readVerifiedObject<T>(signature: string, signal: AbortSignal,

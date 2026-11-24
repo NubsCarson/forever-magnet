@@ -28,9 +28,11 @@ const help = `Forever Magnet over Solana RPC
   --wallet PATH     Local Solana keypair JSON, required with --send
   --send            Submit the requested write
   --another-copy    Allow publishing a second verified copy
+  --streamed-web-seed  Add a web seed for files over 512 KiB with a compatible gateway
   --entry NAME      Select a file from a multi-file archive
   --codec PATH      Override the generated WASM codec file
 
+By default, files over 512 KiB are published for browser and CLI downloads.
 The commands also read their VITE_FM_* connection settings from the environment.`;
 
 function show(value: unknown) {
@@ -80,6 +82,7 @@ async function main() {
       help: { type: "boolean" }, rpc: { type: "string" }, ws: { type: "string" },
       "archive-rpc": { type: "string" }, genesis: { type: "string" }, root: { type: "string" }, owner: { type: "string" },
       wallet: { type: "string" }, send: { type: "boolean" }, "another-copy": { type: "boolean" },
+      "streamed-web-seed": { type: "boolean" },
       torrent: { type: "string" }, out: { type: "string" }, entry: { type: "string" },
       codec: { type: "string" }, before: { type: "string" },
     },
@@ -92,6 +95,7 @@ async function main() {
   process.env.VITE_FM_RPC_URL = rpc;
   process.env.VITE_FM_RPC_WS_URL = values.ws ?? process.env.VITE_FM_RPC_WS_URL ??
     (rpc === "http://127.0.0.1:19109" ? "ws://127.0.0.1:19110" : "");
+  if (values["streamed-web-seed"]) process.env.VITE_FM_STREAMED_WEB_SEEDS = "1";
   for (const [option, key] of [
     ["archive-rpc", "VITE_FM_HISTORY_RPC_URL"], ["genesis", "VITE_FM_GENESIS_HASH"],
     ["root", "VITE_FM_WORKSPACE_ROOT"], ["owner", "VITE_FM_WORKSPACE_OWNER"],
@@ -103,7 +107,7 @@ async function main() {
   process.once("SIGINT", () => cancel.abort(new Error("Canceled. Check any submitted transaction before retrying.")));
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(600_000)]);
   const codec = openLocalCodec(values.codec);
-  const [{ findCatalogArchive }, { loadChainArchive, downloadChainFile },
+  const [{ findCatalogArchive }, { loadChainArchive, downloadChainFile, OBJECT_LIMIT },
     { parseArchiveInput, GENESIS_HASH }, { torrentFileInfoHash }] = await Promise.all([
     import("../app/catalog.ts"), import("../app/chain-archive.ts"), import("../app/gateway.ts"), import("../app/metainfo.ts"),
   ]);
@@ -158,8 +162,9 @@ async function main() {
     const torrent = values.torrent ? await openAsBlob(values.torrent) : undefined;
     const plan = await prepareArchive(file, { signal, codec, ...(torrent ? { metainfo: torrent } : {}) });
     const match = await findCatalogArchive(plan.infoHash, signal, { prepared: plan, codec });
+    const webSeed = plan.streamSeed ? "streamed" : plan.bytes <= OBJECT_LIMIT ? "single-object" : null;
     if (!values.send || (match.archive && !values["another-copy"])) {
-      show({ name: plan.name, bytes: plan.bytes, infoHash: plan.infoHash, objects: plan.objectCount,
+      show({ name: plan.name, bytes: plan.bytes, infoHash: plan.infoHash, objects: plan.objectCount, webSeed,
         existing: match.archive ? summary(match.archive) : null, incomplete: match.incomplete, sent: false });
       return;
     }
@@ -169,7 +174,7 @@ async function main() {
     if (archive.sha256 !== plan.sha256 || archive.bytes !== plan.bytes || archive.info_hash !== plan.infoHash) {
       throw new Error("The published archive differs from the prepared file.");
     }
-    show({ archive: summary(archive), sent: true });
+    show({ archive: summary(archive), webSeed, sent: true });
     return;
   }
 

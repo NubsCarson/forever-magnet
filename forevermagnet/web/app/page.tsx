@@ -19,7 +19,7 @@ import { findCatalogArchive } from "./catalog.ts";
 import { loadChainArchive, downloadChainFile } from "./chain-archive.ts";
 import {
   applyConnectionSettings, checkGatewayHealth, connectionSettings, DEFAULT_CONNECTION_SETTINGS, DONATION_ADDRESS,
-  gatewayOrigin, GENESIS_HASH, inscriptionLinks, parseArchiveInput, size, surfpoolWalletEnabled,
+  gatewayOrigin, GENESIS_HASH, inscriptionLinks, parseArchiveInput, size, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled,
   validateConnectionSettings, WALLET_WRITES_ENABLED,
 } from "./gateway.ts";
 import { resolveSourceTorrent } from "./convert-torrent.ts";
@@ -642,11 +642,12 @@ export default function Home() {
                 <div className="draft-head">
                   <h2 id="create-torrent-title">{metainfo ? "Review torrent conversion" : "Create a Forever Magnet"}</h2>
                 </div>
-                {metainfo ? <p>Verify the source and review the upload fee. Publishing creates a new Forever Magnet page with the original infohash and an IQ Gateway web seed.</p> : <p>Record your file on Solana with IQ Code-In and share its Forever Magnet page.
+                {metainfo ? <p>Verify the source and review the upload fee. Publishing creates a new Forever Magnet page with the original infohash.</p> : <p>Record your file on Solana with IQ Code-In and share its Forever Magnet page.
                   Preparing the file is free and checks for an existing copy. You pay when you publish.</p>}
+                <p>Files up to {WEB_SEED_LIMIT / 1024} KiB include an IQ Gateway web seed. {STREAMED_WEB_SEEDS_ENABLED
+                  ? "Larger files use the configured gateway’s streamed web seed."
+                  : "Larger files use browser downloads, which depend on available memory."}</p>
                 {metainfo && file ? <p className="torrent-field"><strong>{file.name}</strong> · {size(file.size)}</p> : <>
-                <p>Your browser reads the file in chunks. Large archives store the block index in pages.
-                  Files over {WEB_SEED_LIMIT / 1024} KiB use a gateway that supports streamed payloads.</p>
                 <div className={drag ? "payload-field drag" : "payload-field"}
                   onDragOver={(event) => { event.preventDefault(); if (!draftLocked) setDrag(true); }}
                   onDragLeave={() => setDrag(false)}
@@ -674,7 +675,8 @@ export default function Home() {
                     <dt>Stored blocks</dt><dd>{size(plan.storedBytes)}</dd>
                     <dt>Code-In objects</dt><dd>{plan.objectCount}</dd>
                     <dt>BitTorrent web seed</dt><dd>{plan.seedPayload ? "Included with an additional raw file inscription"
-                      : plan.bytes <= WEB_SEED_LIMIT ? "Included using the file block" : "Streams the existing storage blocks"}</dd>
+                      : plan.bytes <= WEB_SEED_LIMIT ? "Included using the file block"
+                      : plan.streamSeed ? "Streams the storage blocks" : "Use the archive page to download"}</dd>
                     <dt>Infohash</dt><dd className="digest">{plan.infoHash}</dd>
                   </dl>
                   {uploadQuote && <>

@@ -6,22 +6,11 @@ import { isRecord, isUnknownArray } from "./validation.ts";
 import type { ArchiveCodec } from "./archive-codec.ts";
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
-import { ARCHIVE_CODE_IN_FINALIZERS, openCodeInReader, readArchiveManifest } from "./chain-archive.ts";
+import { ARCHIVE_CODE_IN_FINALIZERS, openCodeInReader, readArchiveListing, readArchiveManifest } from "./chain-archive.ts";
 import { connectArchiveRead, readGateway, validSignature } from "./gateway.ts";
 
 export interface BoardCursor { signature: string; archival: boolean }
-export interface BoardEntry {
-  signature: string;
-  infoHash: string;
-  name: string;
-  bytes: number;
-  files: number;
-  blocks: number;
-  hasSeed: boolean;
-  sha256: string;
-  mime: string;
-  at: number | null;
-}
+export type BoardEntry = ReturnType<typeof readArchiveListing> & { at: number | null };
 type SignatureEntry = Pick<ConfirmedSignatureInfo, "signature" | "err" | "blockTime">;
 interface CatalogOptions {
   prepared?: Pick<ChainArchive, "bytes" | "sha256">;
@@ -84,7 +73,7 @@ export async function referenceSigner(signer: WalletSigner, references: readonly
   };
 }
 
-async function readCatalogCandidate(reader: CodeInReader, signature: string, signal: AbortSignal, indexedAddress: PublicKey, codec?: ArchiveCodec) {
+async function readCatalogCandidate(reader: CodeInReader, signature: string, indexedAddress: PublicKey) {
   let id = signature;
   let bytes = await reader.read(signature, indexedAddress);
   if (!bytes) return null;
@@ -93,7 +82,7 @@ async function readCatalogCandidate(reader: CodeInReader, signature: string, sig
     if (!reader.isSignature(id)) return null;
     bytes = await reader.read(id);
   }
-  return readArchiveManifest(reader, id, bytes, signal, codec);
+  return bytes && { id, bytes };
 }
 
 async function gatewayCandidates(address: PublicKey, limit: number, signal: AbortSignal, before?: string) {
@@ -109,13 +98,14 @@ async function gatewayCandidates(address: PublicKey, limit: number, signal: Abor
   });
 }
 
-export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSignal) {
+export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSignal, onEntry: (entry: BoardEntry) => void) {
   const [address, { connection, usingHistory }] = await Promise.all([boardReference(), connectArchiveRead(signal)]);
   const reader = await openCodeInReader(connection, signal, true);
   let archival = usingHistory || Boolean(cursor?.archival);
   const source = cursor?.archival && !usingHistory ? await reader.historyConnection() : connection;
   if (!source) throw new Error("Configure an archive RPC to load older listings.");
   let page: SignatureEntry[];
+  let incomplete = false;
   try { page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature); }
   catch (failure) {
     signal.throwIfAborted();
@@ -132,35 +122,36 @@ export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSig
   if (!page.length && !archival) {
     if (!cursor) page = await gatewayCandidates(address, BOARD_PAGE_SIZE, signal) ?? page;
     if (!page.length) {
-      const history = await reader.historyConnection();
-      if (history) {
-        archival = true;
-        page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
+      try {
+        const history = await reader.historyConnection();
+        if (history) {
+          page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
+          archival = true;
+        }
+      } catch {
+        signal.throwIfAborted();
+        incomplete = true;
       }
     }
   }
-  const archives: BoardEntry[] = [];
-  const seen = new Set();
-  let incomplete = false;
+  const seen = new Set<string>();
   for (const entry of page) {
     signal.throwIfAborted();
     if (entry.err !== null) continue;
     try {
-      const archive = await readCatalogCandidate(reader, entry.signature, signal, address);
-      if (archive && !seen.has(archive.signature)) {
-        seen.add(archive.signature);
-        archives.push({ signature: archive.signature, infoHash: archive.info_hash, name: archive.name,
-          bytes: archive.bytes, files: archive.files.length, blocks: archive.blocks.length,
-          hasSeed: archive.singleFile && archive.hasSeed,
-          sha256: archive.sha256, mime: archive.mime, at: entry.blockTime ?? null });
-      }
+      const candidate = await readCatalogCandidate(reader, entry.signature, address);
+      signal.throwIfAborted();
+      if (!candidate || seen.has(candidate.id)) continue;
+      const archive = readArchiveListing(reader, candidate.id, candidate.bytes);
+      seen.add(archive.signature);
+      onEntry({ ...archive, at: entry.blockTime ?? null });
     } catch {
       signal.throwIfAborted();
       incomplete = true;
     }
   }
   const last = page.at(-1);
-  return { archives, incomplete, next: last ? { signature: last.signature, archival } : null };
+  return { incomplete, next: last ? { signature: last.signature, archival } : null };
 }
 
 export async function findCatalogArchive(infoHash: string, signal: AbortSignal, { prepared, requireBoard = false, codec }: CatalogOptions = {}) {
@@ -177,7 +168,9 @@ export async function findCatalogArchive(infoHash: string, signal: AbortSignal, 
       if (err !== null || seen.has(signature)) continue;
       seen.add(signature);
       try {
-        const archive = await readCatalogCandidate(reader, signature, signal, board ?? reference, codec);
+        const candidate = await readCatalogCandidate(reader, signature, board ?? reference);
+        if (!candidate) continue;
+        const archive = await readArchiveManifest(reader, candidate.id, candidate.bytes, signal, codec);
         if (archive?.info_hash === infoHash &&
             (!prepared || (archive.bytes === prepared.bytes && archive.sha256 === prepared.sha256))) {
           return archive;

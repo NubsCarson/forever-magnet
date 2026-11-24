@@ -27,6 +27,7 @@ export function installBuffer() {
 
 type AppEnvironment = Pick<ImportMetaEnv, Extract<keyof ImportMetaEnv, `VITE_FM_${string}`>>;
 export const appEnvironment: AppEnvironment = import.meta.env ?? globalThis.process?.env ?? {};
+export const STREAMED_WEB_SEEDS_ENABLED = appEnvironment.VITE_FM_STREAMED_WEB_SEEDS === "1";
 export const DONATION_ADDRESS = (appEnvironment.VITE_FM_DONATION_ADDRESS ?? "").trim();
 export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
 export const surfpoolWalletEnabled = typeof __FM_SURFPOOL_WALLET__ !== "undefined" && __FM_SURFPOOL_WALLET__
