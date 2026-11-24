@@ -2,6 +2,8 @@
 
 Start here when moving from the Windows Surfpool demo to the MacBook.
 
+The [Mainnet rehearsal budget](macbook-mainnet-rehearsal-budget.md) records the read-only funding estimates, ZIP checksum check, and 524,289-byte rehearsal fixture.
+
 ## What is ready
 
 The browser publishes files and converts public single-file v1 torrents with a browser-reachable source. It verifies the bytes, writes through IQ Code-In, and gives the archive a share link. The CLI and agent guide share lookup and publication code.
