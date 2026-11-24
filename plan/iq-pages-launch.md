@@ -2,7 +2,7 @@
 
 Host the Forever Magnet frontend on the IQLabs Git Pages stack and use `forevermagnet.sol` as the public entry point. The source repo stays private until Nubs approves opening it. The IQ Pages release will contain the reviewed static export from `forevermagnet/web`, including `index.html`, `iqpages.json`, the codec, and `skill.md`.
 
-The current stage is local Surfpool QA. Start on the Mac with the [MacBook handoff](macbook-launch-handoff.md) before Mainnet writes, IQ Pages publishing, or SNS changes.
+The primary release is staged as a ZIP in the private `qa/macbook-launch` branch. The frontend, gateway patch, and SNS routing are awaiting deployment. Start on the Mac with the [MacBook handoff](macbook-launch-handoff.md).
 
 ## Scrub before opening the source
 
@@ -10,11 +10,13 @@ Keep the GitHub repository private until Nubs reviews and approves a scrubbed re
 
 ## Launch scope
 
-The Pages candidate uses stock IQ Gateway for the frontend, hosted `.torrent` metainfo, and single-object HTTP web seeds on uploads up to 512 KiB. Larger archives still publish and download in the browser. To publish a web seed for a larger archive, enable `VITE_FM_STREAMED_WEB_SEEDS=1` on a build whose gateway includes the [chunked-file patch](gateway/iq-gateway-chunked-site.patch) or an equivalent `/site` implementation. Verify the gateway's public byte-range responses and a peerless qBittorrent download against the original file.
+The primary `pages-paid-streaming` build enables single-object and streamed HTTP web seeds. Its planned web-seed endpoint is `https://gateway.solanainternet.com`. Verify that the public Mainnet endpoint includes the [chunked-file patch](gateway/iq-gateway-chunked-site.patch) or an equivalent `/site` implementation, then confirm exact HTTP byte ranges and a peerless download in qBittorrent. A healthy gateway response only verifies the endpoint is reachable. A compatible primary gateway selected in Settings overrides the build default.
+
+The [stock gateway build](https://github.com/NubsCarson/forever-magnet/tree/dc6bdf70e4a5b8323a1ad86d74a372996dbd7041/release) remains available for single-object web seeds up to 512 KiB and browser downloads of larger archives. That build only charges the applicable IQ and Solana costs.
 
 The browser and CLI can recover archives directly from Solana RPC. Wallet writes go directly to the selected Solana RPC. Users can supply their own compatible live and archive RPCs.
 
-The Pages candidate uses the public live and history RPC defaults and stock IQ Gateway for supported archive and catalog reads. Settings let visitors provide a primary gateway, alternatives, and custom RPCs. The selected live Solana RPC submits wallet and burner writes. The candidate charges IQ and Solana costs only. Enabling the Forever Magnet browser fee requires a separate build with a dedicated HTTPS origin and funded treasury public key, followed by an approved Mainnet payment rehearsal.
+The primary build uses the public live and history RPC defaults and `https://gateway.iqlabs.dev` for supported archive and catalog reads. Settings let visitors provide a primary gateway, alternatives, and custom RPCs. The selected live Solana RPC submits wallet and burner writes. The browser publication fee is 0.005 SOL per MiB of original file bytes, or 5.12 SOL per GiB, paid to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` on successful archive finalization. CLI publications use the applicable IQ and Solana charges only.
 
 The stock `/data/<signature>` cache stores decoded Code-In objects. Stock `/site` can reuse those objects when serving a file. A cold cache still needs transaction history. BlockChan's `/table/<tablePda>/notify` refreshes IQ database row caches and reads the submitted transaction from RPC. Forever Magnet's Code-In archive publications use an address index and do not submit table notifications. [IQ Gateway API](https://github.com/IQCoreTeam/iq-gateway#api-reference)
 
@@ -24,7 +26,7 @@ Conversion retrieves a public single-file v1 source from an IQ archive, a web se
 
 ## 1. Prepare the release locally
 
-- Pick the release commit from `main` after Nubs tests the browser and terminal flows. Use the [release checks](../RELEASING.md) and the [hosting guide](../forevermagnet/web/HOSTING.md).
+- Confirm the source commit and compare the ZIP digest from the private QA branch after Nubs tests the browser and terminal flows. Use the [release checks](../RELEASING.md) and the [hosting guide](../forevermagnet/web/HOSTING.md).
 - In the ignored [Mainnet rehearsal profile](../forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile), record the intended HTTPS origin, expected genesis hash, and the disposable rehearsal wallet and spend cap. For existing workspace links, also record the root and owner and check the archive provider's address history. Confirm the provider can serve older Code-In transactions from the release origin.
 - Build and test the production export at both a root URL and a site subpath. Check the relative assets, WASM worker, `skill.md`, infohash catalog, archive share links, and IQ-hosted `.torrent` URLs. Keep the Mainnet artifact separate from the Surfpool preview. Inspect the artifact for local endpoints and private configuration before approving publication.
 - From `forevermagnet/web`, inspect the exact export with `node --import tsx scripts/publish-local-site.ts --plan --git-tree --dist /path/to/pages-export`. The local estimate uses the Surfpool publisher's asset format. Budget separately for the actual IQ Git push, Pages registration, and SNS changes.
@@ -52,10 +54,10 @@ Test the latest-commit URL printed by `pages status`. Confirm it serves relative
 
 Once the HTTPS site has passed its checks, the domain owner can set the SNS **URL** record to the verified Pages URL. If the available URL points to a specific `/site/<treeTxId>/index.html`, it pins the current release and needs an SNS update when the tree changes. Record the previous value before changing it. Test the bare name through an SNS-enabled browser. [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway SNS integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
 
-The current `https://forevermagnet.sol.site/` response is an SNS profile. To serve the app there, confirm the required CNAME, host-routing record, and TLS setup with the IQ hosting operator. Check DNS, the certificate, and browser RPC CORS from the exact final HTTPS origin. [IQ Gateway SNS integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
+The current `https://forevermagnet.sol.site/` response is an SNS profile. The paid ZIP pins the browser burner to that exact HTTPS origin. Coordinate DNS, host routing, and TLS with the IQ hosting operator. Configure the edge to serve only the approved site tree and its assets, and verify that requests to generic gateway `/site` routes cannot serve other applications on that origin. Check the certificate and browser RPC CORS at the final hostname. The shared IQ Pages URL can serve a preview of this ZIP. To test or use paid uploads, open the dedicated origin. [IQ Gateway SNS integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
 
 ## 4. Verify the live release and retain a rollback target
 
-- Confirm both the Pages URL and the configured domain serve the approved app and `skill.md`. Publish a small file after approving the rehearsal spend. Open the resulting archive link in a fresh browser without a wallet and compare the bytes with the original. Record the IQ and Solana costs. For a fee-enabled build, also record the Forever Magnet transfer and burner refund.
+- Confirm both the Pages URL and the configured domain serve the approved app and `skill.md`. At `https://forevermagnet.sol.site`, publish a small file after approving the rehearsal spend. Open the resulting archive link in a fresh browser without a wallet and compare the bytes with the original. Record IQ and Solana costs, the Forever Magnet fee transfer, and the burner refund.
 - Keep the last verified tree URL and export. If routing breaks, restore the last working SNS pointer. If the latest Pages build breaks, an approved corrective IQ Git commit can republish the known-good export.
-- Verify the public IQ-backed `.torrent` and payload through stock gateway routes. Check exact bytes, matching infohash, and the HTTP `206` range response from the final gateway URL.
+- Verify the public IQ-backed `.torrent` and large payload through the selected Mainnet gateway. Check exact bytes, matching infohash, and the HTTP `206` range response. Use a reusable Mainnet fixture for this gateway check where available. Any new large publication needs its own approved spend.

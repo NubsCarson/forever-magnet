@@ -34,6 +34,8 @@ The settings panel shows the primary gateway, an ordered list of alternatives, a
 
 Both upload forms provide an Advanced gateway setting for the same primary gateway shown in Settings. Applying an override checks the chosen gateway directly before saving the browser preference. Canceling or failing validation leaves the existing connection in use. The RPC continues to supply the pinned ledger for publication. The gateway health endpoint confirms reachability from the browser. Serving an archive also requires access to the ledger where it was published.
 
+A build can set a separate default gateway for BitTorrent web seeds while keeping its primary gateway for reads. Selecting a different primary gateway in Settings overrides both defaults. A per-call seed endpoint takes precedence when supplied. Changing only an RPC setting preserves the configured seed gateway.
+
 Board pages and exact infohash searches try a bounded live RPC signature page first. A usable page or verified match skips the gateway's full signature index. The browser can ask for a gateway index hint when the live RPC cannot supply the result. File downloads continue to try the gateway's verified block cache.
 
 ```quint

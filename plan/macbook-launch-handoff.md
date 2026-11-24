@@ -6,7 +6,9 @@ Start here when moving from the Windows Surfpool demo to the MacBook.
 
 The browser publishes files and converts public single-file v1 torrents with a browser-reachable source. It verifies the bytes, writes through IQ Code-In, and gives the archive a share link. The CLI and agent guide share lookup and publication code.
 
-The Pages candidate uses the public Solana RPC defaults and stock IQ Gateway. Up to 512 KiB, the browser can publish a single-object HTTP web seed. Open its exported `.torrent` in qBittorrent to download over HTTP with zero peers. Larger files still publish and download in the browser. Enabling web seeds for those files requires `VITE_FM_STREAMED_WEB_SEEDS=1` and a gateway that supports streamed `/site` files.
+The primary private Pages ZIP enables streamed web seeds and the browser upload fee. It uses the public Solana RPC defaults and `gateway.iqlabs.dev` for general gateway reads. Its planned web-seed endpoint is `https://gateway.solanainternet.com`. The endpoint responds today. Its streamed `/site` support still needs a Mainnet test. Select a verified compatible primary gateway in Settings to override the web-seed endpoint.
+
+The [pinned stock-gateway ZIP](https://github.com/NubsCarson/forever-magnet/tree/dc6bdf70e4a5b8323a1ad86d74a372996dbd7041/release) remains available. It supports single-object HTTP web seeds up to 512 KiB, larger browser downloads, and IQ and Solana charges without a Forever Magnet fee.
 
 The Windows Surfpool QA run reconstructed and downloaded a 1 GiB + 513-byte archive byte-for-byte in qBittorrent. The later 2 GiB verified disk-cache run made zero Solana RPC calls after restarting the gateway with the whole archive cached. The Mac does not need the Windows cache or test wallet.
 
@@ -14,7 +16,7 @@ The [gateway patch](gateway/iq-gateway-chunked-site.patch) applies to IQCoreTeam
 
 ## On the Mac
 
-1. Download `release/forever-magnet-pages.zip` and its SHA-256 file from the private `qa/macbook-launch` branch. Verify the digest and extract the ZIP into a new directory dedicated to IQ Git Pages. The upload tree starts at `index.html` and `iqpages.json`. The Mac does not need to rebuild the frontend or install Rust to publish that export.
+1. Download `release/forever-magnet-pages.zip` and its SHA-256 file from the [private QA branch](https://github.com/NubsCarson/forever-magnet/tree/qa/macbook-launch/release). Verify the digest and extract the ZIP into a new directory dedicated to IQ Git Pages. The upload tree starts at `index.html` and `iqpages.json`. The Mac can publish that export without a frontend rebuild or Rust installation.
 
 2. Install the reviewed IQ Git CLI on the Mac and prepare a funded Solana publishing keypair in its local config. The IQ Git CLI signs with a keypair JSON file. Use your browser wallet separately for the app rehearsal. Configure the CLI's Mainnet RPC when prompted. Browsers loading the app use the public RPC defaults and IQ Gateway from the export.
 
@@ -24,9 +26,9 @@ The [gateway patch](gateway/iq-gateway-chunked-site.patch) applies to IQCoreTeam
    iqgit -n mainnet wallet balance
    ```
 
-3. Start with the stock IQ Pages URL or an operator-confirmed dedicated HTTPS origin. Follow the [IQ Pages deployment commands](iq-pages-launch.md#2-publish-the-frontend-to-iq-git-pages-after-approval) once you approve the publishing spend. Test the served assets, a small `.torrent` through stock IQ Gateway, and a wallet-free browser download before setting the SNS record.
+3. Confirm `https://gateway.solanainternet.com` runs the streamed gateway patch and that `https://forevermagnet.sol.site` can serve only the reviewed site tree. The gateway's shared `/site` routes and arbitrary user content must be blocked at that hostname. Follow the [IQ Pages deployment commands](iq-pages-launch.md#2-publish-the-frontend-to-iq-git-pages-after-approval) after the publishing spend is approved.
 
-4. When the small Mainnet app rehearsal is approved, follow the [Mainnet rehearsal](../RELEASING.md#mainnet-rehearsal-for-archives). If you need the rehearsal tooling or want to rebuild, use the private QA checkout and the [Rust WASM toolchain](../forevermagnet/web/HOSTING.md). Fill in the exact HTTPS origin, test wallet public key, and spend cap in the ignored local profile. Leave the app RPC URL fields empty to use the public defaults. An older archive may require a visitor-provided archive RPC in Settings if the public endpoints lack its history.
+4. When the Mainnet rehearsal spend is approved, follow the [Mainnet rehearsal](../RELEASING.md#mainnet-rehearsal-for-archives) at `https://forevermagnet.sol.site`. Verify the browser fee transfer, burner refund, and wallet-free download. Use an existing streamed archive or a file one byte over 512 KiB to check HTTP ranges and a zero-peer qBittorrent download through the live gateway. Fill in the exact HTTPS origin, test wallet public key, and spend cap in the ignored local profile. Leave the app RPC URL fields empty to use the public defaults. An older archive may require a visitor-provided archive RPC in Settings if the public endpoints lack its history. Use the private QA checkout for the rehearsal tooling.
 
    ```sh
    git clone --branch qa/macbook-launch https://github.com/NubsCarson/forever-magnet.git
@@ -36,16 +38,16 @@ The [gateway patch](gateway/iq-gateway-chunked-site.patch) applies to IQCoreTeam
    node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts --config-only
    ```
 
-5. The Pages candidate leaves the Forever Magnet fee off. To turn it on, approve a funded treasury public key and a dedicated HTTPS origin serving only the app and its assets. Rebuild with `VITE_FM_SERVICE_FEE_RECIPIENT` and `VITE_FM_UPLOAD_FEE_ORIGIN`, then rehearse a paid upload at that origin and verify the fee transfer and refund. A shared gateway or Pages hostname is suitable for the fee-free archive build.
+5. If the reviewed ZIP needs to change, rebuild with the [Rust WASM toolchain](../forevermagnet/web/HOSTING.md) using `npm run build -- --mode pages-paid-streaming --outDir dist-pages-paid-streaming`. The paid build targets exactly `https://forevermagnet.sol.site`. Shared IQ Pages URLs can preview the static export. Open the dedicated hostname for paid browser uploads.
 
 6. Keep this GitHub repo private. Superseded commits still resolve by hash. Use a separately verified clean repository for public source if GitHub has not purged those commits.
 
 ## Fees and transaction formats
 
-- **Forever Magnet** receives 0.005 SOL per MiB of original file bytes, rounded up to the nearest lamport, on successful fee-enabled browser publication. That is 0.005 SOL for 1 MiB or 0.05 SOL for 10 MiB. A torrent conversion uses the same fee. The burner pays the configured public recipient atomically with the final archive transaction. The local fee test used simulated SOL. The USA address in the template footer is a donation address. Configure a funded fee recipient separately.
+- **Forever Magnet** receives 0.005 SOL per MiB of original file bytes, or 5.12 SOL per GiB, rounded up to the nearest lamport. A torrent conversion uses the same fee. The burner pays `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` atomically with the final archive transaction. This public key also appears in the donation footer. A read-only check confirmed it is a funded Mainnet system account. The fee transfer and refund have been tested with Surfpool's simulated SOL.
 - **IQ and Solana** have separate costs. The browser planner estimates IQ Code-In charges by object using 0.001 SOL for inline, 0.003 SOL for linked writes, or 0.005 SOL plus session rent for session writes. Solana transaction fees and any required account rent add to the quoted funding. The unused spendable burner balance is returned. Verify actual Mainnet amounts in rehearsal.
 - **CLI, agent guide, and downloads.** CLI publications currently use the IQ and network fees without the Forever Magnet surcharge. The guide uses that CLI flow. Downloads and searches do not collect an app fee.
-- **Technology in this build.** The browser uses the IQ SDK for Code-In, including inline, linked, and session writes, and Solana RPC for verification. On compatible Solana networks and RPCs, fee-enabled browser-burner uploads and CLI keypair publications use Solana transaction v1 for payload and index objects. IQ Code-In uses up to 3,600 encoded bytes per chunk inside the 4,096-byte transaction envelope. Direct browser wallet writes in the fee-free candidate, wallet approvals, fee settlement, refunds, and catalog finalization use legacy transactions. BitTorrent v1 is the torrent metadata format.
+- **Technology in this build.** The browser uses the IQ SDK for Code-In, including inline, linked, and session writes, and Solana RPC for verification. On compatible Solana networks and RPCs, fee-enabled browser-burner uploads and CLI keypair publications use Solana transaction v1 for payload and index objects. IQ Code-In uses up to 3,600 encoded bytes per chunk inside the 4,096-byte transaction envelope. Wallet approvals, fee settlement, refunds, and catalog finalization use legacy transactions. BitTorrent v1 is the torrent metadata format.
 
 ## QA notes
 

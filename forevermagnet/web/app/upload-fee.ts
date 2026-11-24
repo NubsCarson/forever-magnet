@@ -10,7 +10,8 @@ import { appEnvironment, isLoopback } from "./gateway.ts";
 import type { ConnectedWallet, WalletTransaction } from "./publisher.ts";
 import { burnerUnlockMessage, uploadFeeRecipient, paidUploadKey } from "./upload-fee-config.ts";
 
-const LAMPORTS_PER_MIB = 5_000_000;
+const LAMPORTS_PER_MIB = 5_000_000n;
+const BYTES_PER_MIB = 1024n * 1024n;
 const USER_STATE_SPACE = 1_146;
 const SESSION_RENT_BUDGET_SPACE = 94;
 // Solana keeps recent statuses for 300 rooted slots. Leave room for RPC lag.
@@ -87,7 +88,7 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   }
 
   const payloadProfile = await resolveTxProfile(connection, burner);
-  const appFeeLamports = Math.ceil(originalBytes * LAMPORTS_PER_MIB / (1024 * 1024));
+  const appFeeLamports = Number((BigInt(originalBytes) * LAMPORTS_PER_MIB + BYTES_PER_MIB - 1n) / BYTES_PER_MIB);
   const owner = new PublicKey(wallet.address);
   const { getCodeAccountPda, getUserInventoryPda, getUserPda, PROGRAM_ID } = await import("@iqlabs-official/solana-sdk/contract");
   const accounts = [getCodeAccountPda(burner.publicKey), getUserInventoryPda(burner.publicKey), getUserPda(burner.publicKey)];

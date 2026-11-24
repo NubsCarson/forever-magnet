@@ -644,9 +644,9 @@ export default function Home() {
                 </div>
                 {metainfo ? <p>Verify the source and review the upload fee. Publishing creates a new Forever Magnet page with the original infohash.</p> : <p>Record your file on Solana with IQ Code-In and share its Forever Magnet page.
                   Preparing the file is free and checks for an existing copy. You pay when you publish.</p>}
-                <p>Files up to {WEB_SEED_LIMIT / 1024} KiB include an IQ Gateway web seed. {STREAMED_WEB_SEEDS_ENABLED
-                  ? "Larger files use the configured gateway’s streamed web seed."
-                  : "Larger files use browser downloads, which depend on available memory."}</p>
+                {STREAMED_WEB_SEEDS_ENABLED
+                  ? <p>Uploads include an IQ Gateway web seed. For large files, the gateway streams the verified storage blocks to BitTorrent clients.</p>
+                  : <p>Files up to {WEB_SEED_LIMIT / 1024} KiB include an IQ Gateway web seed. Larger files use browser downloads, which depend on available memory.</p>}
                 {metainfo && file ? <p className="torrent-field"><strong>{file.name}</strong> · {size(file.size)}</p> : <>
                 <div className={drag ? "payload-field drag" : "payload-field"}
                   onDragOver={(event) => { event.preventDefault(); if (!draftLocked) setDrag(true); }}

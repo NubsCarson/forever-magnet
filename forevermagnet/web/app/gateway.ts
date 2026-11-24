@@ -110,9 +110,13 @@ export function inscriptionLinks(signature: string) {
   return links;
 }
 
-export function webSeedGateway(value = connectionSettings.gateway || appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL) {
-  if (!value?.trim()) throw new Error("Set an IQ Gateway in Settings to use a web seed.");
-  return gatewayOrigin(value.trim());
+export function webSeedGateway(value?: string) {
+  const { gateway } = connectionSettings;
+  const defaultSeedGateway = appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL?.trim();
+  const selected = value ?? (gateway && gateway !== DEFAULT_CONNECTION_SETTINGS.gateway
+    ? gateway : defaultSeedGateway || gateway);
+  if (!selected.trim()) throw new Error("Set an IQ Gateway in Settings to use a web seed.");
+  return gatewayOrigin(selected.trim());
 }
 
 export async function readGateway<T>(path: string, byteLimit: number, signal: AbortSignal,
