@@ -12,6 +12,8 @@ The patch adds a generic chunked file entry to the existing Solana `/site` manif
 
 The gateway commit is `987161ad35f26caaad908cc33739c34b61c36be8` on local branch `codex/iq-gateway-chunked-site`, based on IQCoreTeam/iq-gateway `b39abf7e89ffba17b07d418c45bb68756f268689`. The [patch](iq-gateway-chunked-site.patch) passed a clean apply check against that base. Use the gateway's existing build and test tools.
 
+The exact candidate and test evidence are submitted for upstream review. [IQ Gateway PR #40](https://github.com/IQCoreTeam/iq-gateway/pull/40)
+
 ```sh
 git apply --check /path/to/iq-gateway-chunked-site.patch
 git apply /path/to/iq-gateway-chunked-site.patch

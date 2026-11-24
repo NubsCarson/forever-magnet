@@ -2,7 +2,7 @@
 
 Host the Forever Magnet frontend on the IQLabs Git Pages stack and use `forevermagnet.sol` as the public entry point. The source repo stays private until Nubs approves opening it. The IQ Pages release will contain the reviewed static export from `forevermagnet/web`, including `index.html`, `iqpages.json`, the codec, and `skill.md`.
 
-The primary release is staged as a ZIP in the private `qa/macbook-launch` branch. The frontend, gateway patch, and SNS routing are awaiting deployment. Start on the Mac with the [MacBook handoff](macbook-launch-handoff.md).
+The primary release is staged as a ZIP in the private `qa/macbook-launch` branch. The generic gateway patch is under upstream review. Production gateway verification, frontend deployment, and SNS routing remain open. Start on the Mac with the [MacBook handoff](macbook-launch-handoff.md). [IQ Gateway PR #40](https://github.com/IQCoreTeam/iq-gateway/pull/40)
 
 ## Scrub before opening the source
 
