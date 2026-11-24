@@ -1,7 +1,7 @@
 import { utils } from "@coral-xyz/anchor";
-import { CODE_ACCOUNT_SPACE, USER_INVENTORY_SPACE, CHUNK_SIZE, DIRECT_METADATA_MAX_BYTES,
-  DEFAULT_LINKED_LIST_THRESHOLD } from "@iqlabs-official/solana-sdk/constants";
-import type { WalletSigner } from "@iqlabs-official/solana-sdk/utils";
+import { CODE_ACCOUNT_SPACE, USER_INVENTORY_SPACE } from "@iqlabs-official/solana-sdk/constants";
+import { LEGACY_TX_PROFILE, resolveTxProfile, V1_TX_PROFILE } from "@iqlabs-official/solana-sdk/utils";
+import type { SignerInput, TxProfile, WalletSigner } from "@iqlabs-official/solana-sdk/utils";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import type { BlockhashWithExpiryBlockHeight, Connection } from "@solana/web3.js";
 import { sha256 } from "@noble/hashes/sha256";
@@ -23,6 +23,7 @@ export interface ArchivePublishQuote {
   fundingLamports: number;
   retainedRentLamports: number;
   recipient: string;
+  payloadTxVersion?: "v1";
 }
 
 export interface ArchivePublishSession { started?: boolean; receipt?: string }
@@ -81,9 +82,11 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
       throw new Error("Finish the existing paid upload or return its unused funds before starting another.");
     }
     return { appFeeLamports: stored.appFeeLamports, fundingLamports: stored.fundingLamports,
-      retainedRentLamports: stored.retainedRentLamports, recipient: stored.recipient };
+      retainedRentLamports: stored.retainedRentLamports, recipient: stored.recipient,
+      ...(stored.payloadTxVersion === "v1" ? { payloadTxVersion: "v1" } : {}) };
   }
 
+  const payloadProfile = await resolveTxProfile(connection, burner);
   const appFeeLamports = Math.ceil(originalBytes * LAMPORTS_PER_MIB / (1024 * 1024));
   const owner = new PublicKey(wallet.address);
   const { getCodeAccountPda, getUserInventoryPda, getUserPda, PROGRAM_ID } = await import("@iqlabs-official/solana-sdk/contract");
@@ -107,29 +110,42 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   const setup = !existing[1];
   const setupRent = setup ? (await Promise.all([CODE_ACCOUNT_SPACE, USER_INVENTORY_SPACE, USER_STATE_SPACE]
     .map((space) => connection.getMinimumBalanceForRentExemption(space)))).reduce((total, rent) => total + rent, 0) : 0;
-  let transactions = setup ? 1 : 0;
-  let protocolCosts = setupRent;
-  for (const { bytes, filename, filetype } of objects) {
+  let resizeRent = 0;
+  let needsResize = false;
+  if (!setup && payloadProfile.version === "v1") {
+    for (const [index, space] of [CODE_ACCOUNT_SPACE, USER_INVENTORY_SPACE].entries()) {
+      const account = existing[index];
+      if (account && account.data.length < space) {
+        needsResize = true;
+        const rent = await connection.getMinimumBalanceForRentExemption(space);
+        resizeRent += Math.max(0, rent - account.lamports);
+      }
+    }
+  }
+  let transactions = Number(setup) + Number(needsResize);
+  let protocolCosts = setupRent + resizeRent;
+  for (const [index, { bytes, filename, filetype }] of objects.entries()) {
+    const profile = index === objects.length - 1 ? LEGACY_TX_PROFILE : payloadProfile;
     const encodedBytes = 4 * Math.ceil(bytes / 3);
-    const chunks = Math.ceil(encodedBytes / CHUNK_SIZE);
-    if (fitsInlineCodeIn(bytes, filename, filetype)) {
+    const chunks = Math.ceil(encodedBytes / profile.chunkSize);
+    if (fitsInlineCodeIn(bytes, filename, filetype, profile)) {
       protocolCosts += 1_000_000;
       transactions++;
     } else {
-      protocolCosts += chunks >= DEFAULT_LINKED_LIST_THRESHOLD ? 5_000_000 + sessionRent : 3_000_000;
+      protocolCosts += chunks >= profile.linkedListThreshold ? 5_000_000 + sessionRent : 3_000_000;
       transactions += chunks + 1;
     }
   }
   const target = protocolCosts + appFeeLamports + systemRent + (transactions + Math.ceil(transactions / 10) + 2) * networkFee;
-  return { appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent,
-    recipient: recipient.toBase58() };
+  return { appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent + resizeRent,
+    recipient: recipient.toBase58(), ...(payloadProfile.version === "v1" ? { payloadTxVersion: "v1" } : {}) };
 }
 
-export function fitsInlineCodeIn(bytes: number, filename: string, filetype: string) {
+export function fitsInlineCodeIn(bytes: number, filename: string, filetype: string, profile: TxProfile) {
   const encodedBytes = 4 * Math.ceil(bytes / 3);
   const metadataLength = new TextEncoder()
     .encode(JSON.stringify({ filetype, method: 0, filename, total_chunks: 1, data: "" })).length;
-  return encodedBytes <= CHUNK_SIZE && metadataLength + encodedBytes <= DIRECT_METADATA_MAX_BYTES;
+  return encodedBytes <= profile.chunkSize && metadataLength + encodedBytes <= profile.inlineMaxBytes;
 }
 
 function transfer(from: PublicKey, to: PublicKey, lamports: number, block: BlockhashWithExpiryBlockHeight) {
@@ -278,9 +294,11 @@ export async function completeArchiveUpload(wallet: ConnectedWallet, session: Ar
 
 export interface FundedUpload {
   legacyManifest: boolean;
+  payloadProfile: TxProfile;
   receipts: string[];
   recordBlock(index: number, signature: string): void;
-  writeObject(send: (connection: Connection, signer: WalletSigner, signFinal: (transaction: Transaction) => Promise<void>) => Promise<string>): Promise<string>;
+  writeObject(send: (connection: Connection, signer: SignerInput) => Promise<string>): Promise<string>;
+  writeFinal(send: (connection: Connection, signer: WalletSigner, signFinal: (transaction: Transaction) => Promise<void>) => Promise<string>): Promise<string>;
 }
 
 export async function fundAndPublish(connection: Connection, wallet: ConnectedWallet, fundingSigner: WalletSigner,
@@ -294,10 +312,16 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     };
     if (state.archive !== archive || state.burner !== burner.publicKey.toBase58()
         || state.recipient !== uploadFeeRecipient || state.appFeeLamports !== quote.appFeeLamports
-        || state.fundingLamports !== quote.fundingLamports) {
+        || state.fundingLamports !== quote.fundingLamports || state.payloadTxVersion !== quote.payloadTxVersion) {
       throw new Error("This fee review no longer matches the upload. Review the fee again or return unused funds.");
     }
     if (state.refund && !state.receipt) throw new Error("Finish returning the unused balance before starting another upload.");
+    // Existing saved quotes predate the v1 payload opt-in and resume on legacy.
+    const payloadProfile = state.payloadTxVersion === "v1" ? V1_TX_PROFILE : LEGACY_TX_PROFILE;
+    if (!state.receipt && payloadProfile.version === "v1" && (await resolveTxProfile(connection, burner)).version !== "v1") {
+      throw new Error("The reviewed upload requires Solana v1 transactions. Restore a compatible RPC or return unused funds.");
+    }
+    signal.throwIfAborted();
     const save = () => localStorage.setItem(key, JSON.stringify(state));
     save();
     session.started = true;
@@ -323,44 +347,14 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     await settleManifest(connection, state, save, signal);
     const upload: FundedUpload = {
       legacyManifest: !state.seededManifest,
+      payloadProfile,
       receipts: state.receipts,
       recordBlock(index, signature) { state.receipts[index] = signature; save(); },
-      async writeObject(send) {
-        let writing = true;
-        const blocks = new Map<string, TrackedBlockhash>();
-        const tracked = new Proxy(connection, {
-          get(target, property) {
-            if (property === "getLatestBlockhash") return async () => {
-              const block = await trackedBlockhash(target);
-              blocks.set(block.blockhash, block);
-              return block;
-            };
-            if (property === "sendRawTransaction") return (...args: Parameters<Connection["sendRawTransaction"]>) => {
-              if (!writing) throw new Error("The previous upload task has stopped.");
-              signal.throwIfAborted();
-              return target.sendRawTransaction(...args);
-            };
-            const value = Reflect.get(target, property, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-        try {
-          const signature = await send(tracked, signer, async (transaction) => {
-            if (!transaction.recentBlockhash) throw new Error("The final upload transaction is missing a blockhash.");
-            const block = blocks.get(transaction.recentBlockhash);
-            if (!block || state.final || state.receipt) throw new Error("An earlier upload fee still needs confirmation.");
-            transaction.add(SystemProgram.transfer({ fromPubkey: burner.publicKey, toPubkey: new PublicKey(state.recipient),
-              lamports: state.appFeeLamports }));
-            const signed = await signer.signTransaction(transaction);
-            state.final = pendingTransaction(signed, block);
-            save();
-          });
-          if (state.final) {
-            await settleManifest(connection, state, save, signal);
-            if (state.receipt !== signature) throw new Error("The archive finalization failed. Resume to retry it.");
-          }
-          return signature;
-        } finally { writing = false; }
+      writeObject(send) {
+        return write((rpc) => send(rpc, payloadProfile.version === "v1" ? burner : signer));
+      },
+      writeFinal(send) {
+        return write((rpc, signFinal) => send(rpc, signer, signFinal));
       },
     };
     const signature = state.receipt ?? await publish(upload);
@@ -368,5 +362,43 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     await returnBalance(connection, signer, fundingSigner.publicKey, state, save, signal);
     session.receipt = signature;
     return signature;
+
+    async function write(send: (rpc: Connection, signFinal: (transaction: Transaction) => Promise<void>) => Promise<string>) {
+      let writing = true;
+      const blocks = new Map<string, TrackedBlockhash>();
+      const tracked = new Proxy(connection, {
+        get(target, property) {
+          if (property === "getLatestBlockhash") return async () => {
+            const block = await trackedBlockhash(target);
+            blocks.set(block.blockhash, block);
+            return block;
+          };
+          if (property === "sendRawTransaction") return (...args: Parameters<Connection["sendRawTransaction"]>) => {
+            if (!writing) throw new Error("The previous upload task has stopped.");
+            signal.throwIfAborted();
+            return target.sendRawTransaction(...args);
+          };
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      try {
+        const signature = await send(tracked, async (transaction) => {
+          if (!transaction.recentBlockhash) throw new Error("The final upload transaction is missing a blockhash.");
+          const block = blocks.get(transaction.recentBlockhash);
+          if (!block || state.final || state.receipt) throw new Error("An earlier upload fee still needs confirmation.");
+          transaction.add(SystemProgram.transfer({ fromPubkey: burner.publicKey, toPubkey: new PublicKey(state.recipient),
+            lamports: state.appFeeLamports }));
+          const signed = await signer.signTransaction(transaction);
+          state.final = pendingTransaction(signed, block);
+          save();
+        });
+        if (state.final) {
+          await settleManifest(connection, state, save, signal);
+          if (state.receipt !== signature) throw new Error("The archive finalization failed. Resume to retry it.");
+        }
+        return signature;
+      } finally { writing = false; }
+    }
   });
 }

@@ -12,8 +12,8 @@ The browser npm project scopes overrides to Anchor's `toml` and web3.js's `jayso
 
 ## Mainnet rehearsal for archives
 
-1. Fill in the [local Mainnet profile](forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile) and check it offline. Use browser-safe HTTPS RPC URLs and a WSS URL when the provider needs a separate socket endpoint. Build in `mainnet-rehearsal` mode with the Mainnet genesis hash pinned. For an inscription-hosted site, pin the reviewed site manifest at the host.
-2. Run the read-only preflight from `forevermagnet/web`. Pick an archived transaction and an address with enough indexed history for two pages. Use an older `--before` cursor when the head of the index would only test recent records.
+1. Fill in the [local Mainnet profile](forevermagnet/web/HOSTING.md#local-mainnet-rehearsal-profile) and check it offline. The Mainnet build uses public endpoints when the profile omits RPC URLs. Keep visitor-provided overrides browser-safe. Build in `mainnet-rehearsal` mode with the Mainnet genesis hash pinned. For an inscription-hosted site, pin the reviewed site manifest at the host.
+2. Run the read-only preflight from `forevermagnet/web` with `--origin` for the live endpoint. To sample older history, also pass an archived transaction and an address with enough indexed history for two pages. Use an older `--before` cursor when the head of the index would only test recent records.
 
    ```sh
    node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts \

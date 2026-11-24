@@ -45,6 +45,10 @@ Archives with more than 32 index pages use the version 5 grouped index and requi
 
 For larger local Surfpool tests, start the loopback gateway with `SOLANA_ASSET_READ_RPS=30`. The default IQ SDK session reader fetches two transactions per second, which can exhaust the request timeout while reconstructing a cold manifest with hundreds of references.
 
+### Solana transaction v1
+
+A new paid browser upload uses the IQ SDK's v1 profile for payload and index objects when the selected RPC reports the activation gate. The browser signs those writes with its existing local burner. The wallet deposit, refund, and final archive transaction stay on the legacy path for approval and atomic fee settlement. The CLI can also use v1 for payloads and index objects with its selected local keypair. Resuming a pre-upgrade paid upload keeps the original transaction profile and quote. Larger v1 transactions reduce chunk count. The Forever Magnet fee remains based on original file bytes.
+
 ## Pages packaging
 
 The export includes root `iqpages.json` with `index.html` as its entry. The contents of `dist/` are the IQ Git site tree. The local `--git-tree` proof exercises the IQ Git tree structure and blob encoding through stock IQ Gateway. [IQ Git Pages format](https://github.com/IQCoreTeam/iq-git-cli#pages)
@@ -95,7 +99,7 @@ Use the search box with a magnet or v1 infohash to open a matching archive. Olde
 
 ### PublicNode and Old Faithful
 
-For a mainnet Pages build, PublicNode can serve live account state and recent transactions. Set `VITE_FM_RPC_URL=https://solana-rpc.publicnode.com`, `VITE_FM_RPC_WS_URL=wss://solana-rpc.publicnode.com` for wallet confirmations, and `VITE_FM_GENESIS_HASH=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`. Point `VITE_FM_HISTORY_RPC_URL` at a browser-accessible Old Faithful RPC serving the same genesis hash. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
+A Mainnet-pinned Pages build defaults to PublicNode for live Solana RPC and IQ Gateway for reads that the browser can verify against confirmed archive data. The app uses Solana's public Mainnet RPC as a best-effort fallback. Wallet transactions still go to the configured live RPC. Older archives and existing workspace links may need a visitor-provided archive RPC with matching genesis and indexed history. Verify the browser can reach the public defaults from the final HTTPS origin. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
 
 Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Session-based Code-In objects and existing workspace links also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. For a workspace link, the app requires overlap with the live page or enough archival coverage to reach the table's latest update if the live page is empty. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
 
@@ -111,7 +115,7 @@ The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archi
 
 ### Local Mainnet rehearsal profile
 
-Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env.mainnet-rehearsal.local` in `forevermagnet/web`. The file is ignored by Git. Keep the Surfpool configuration in its existing profile. The template pins Mainnet and supplies PublicNode as a live RPC candidate. Set the archive URL after selecting an endpoint with address-index and transaction history.
+Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env.mainnet-rehearsal.local` in `forevermagnet/web`. The file is ignored by Git. Keep the Surfpool configuration in its existing profile. The template pins Mainnet. The app selects its public RPC defaults and IQ Gateway when no endpoints are supplied. Visitors can set overrides in Settings.
 
 - Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-magnet/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
 - To serve existing workspace links, set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. These settings are optional for archive publishing and downloads.

@@ -61,6 +61,7 @@ async function openWallet(path: string | undefined, genesis: string): Promise<Co
   }
   return {
     address: key.publicKey.toBase58(),
+    localKeypair: key,
     provider: {
       publicKey: key.publicKey,
       async signTransaction<T extends WalletTransaction>(tx: T) {

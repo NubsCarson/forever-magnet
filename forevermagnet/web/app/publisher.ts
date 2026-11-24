@@ -1,5 +1,5 @@
 import type { WalletSigner } from "@iqlabs-official/solana-sdk/utils";
-import type { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import type { Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import type { ChainArchive } from "./chain-archive.ts";
 import { browserCodec } from "./browser-codec.ts";
 import type { ArchiveCodec, BlockCodec } from "./archive-codec.ts";
@@ -42,7 +42,12 @@ export interface WalletProvider {
   signMessage?(message: Uint8Array): Promise<{ signature: Uint8Array }>;
 }
 
-export interface ConnectedWallet { provider: WalletProvider; address: string }
+export interface ConnectedWallet {
+  provider: WalletProvider;
+  address: string;
+  /** Available only to the CLI, which opens an operator-provided keypair file. */
+  localKeypair?: Keypair;
+}
 export interface PublishProgress { done: number; total: number; percent: number }
 export type ArchivePlan = Awaited<ReturnType<typeof prepareArchive>>;
 
@@ -289,6 +294,8 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
     connectSdk(wallet, signal),
     import("@iqlabs-official/solana-sdk/writer"),
   ]);
+  const localKeypair = wallet.localKeypair;
+  if (localKeypair && !localKeypair.publicKey.equals(signer.publicKey)) throw new Error("The local keypair does not match the publishing wallet.");
   if (ARCHIVE_UPLOAD_FEE_ENABLED) {
     if (!quote || !session) throw new Error("Review the upload fee before publishing.");
     const { fundAndPublish } = await import("./upload-fee.ts");
@@ -312,13 +319,17 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
         const final = index === total - 1;
         const speed = surfpoolWalletEnabled && filename === INDEX_OBJECT.filename ? "medium" : undefined;
         if (upload) {
-          receipt = await upload.writeObject(async (rpc, payer, signFinal) => codeIn(
-            { connection: rpc, signer: final ? await catalogSigner(payer, plan.infoHash, signFinal) : payer },
-            data, filename, 0, filetype, track, speed,
-          ));
+          receipt = final
+            ? await upload.writeFinal(async (rpc, payer, signFinal) => codeIn(
+              { connection: rpc, signer: await catalogSigner(payer, plan.infoHash, signFinal) },
+              data, filename, 0, filetype, track, speed,
+            ))
+            : await upload.writeObject((rpc, payer) => codeIn(
+              { connection: rpc, signer: payer }, data, filename, 0, filetype, track, speed,
+            ));
           if (!final) upload.recordBlock(index, receipt);
         } else {
-          const writer = final ? await catalogSigner(signer, plan.infoHash) : signer;
+          const writer = final ? await catalogSigner(signer, plan.infoHash) : localKeypair ?? signer;
           receipt = await codeIn({ connection, signer: writer }, data, filename, 0, filetype, track, speed);
           completed[index] = receipt;
         }
@@ -358,7 +369,7 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
           submitted++;
           const metadata = blockMetadata(plan, index);
           const bytes = Buffer.from(packed.bytes);
-          if (objectIndex > 0 && fastInline?.(bytes.length, metadata.filename, metadata.filetype)) {
+          if (objectIndex > 0 && upload && fastInline?.(bytes.length, metadata.filename, metadata.filetype, upload.payloadProfile)) {
             const job = inscribe(bytes, objectIndex, metadata).then(signature => { stored[objectIndex] = signature; });
             void job.catch(() => {});
             pending.push(job);

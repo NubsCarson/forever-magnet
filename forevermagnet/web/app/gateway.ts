@@ -1,3 +1,4 @@
+import { MAINNET_GENESIS, PUBLIC_HISTORY_RPC, PUBLIC_LIVE_RPC } from "./mainnet-rpc.ts";
 // Modified for Forever Magnet. See the repository NOTICE.
 import type { Connection } from "@solana/web3.js";
 import { isRecord, isUnknownArray } from "./validation.ts";
@@ -30,10 +31,9 @@ export const DONATION_ADDRESS = (appEnvironment.VITE_FM_DONATION_ADDRESS ?? "").
 export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
 export const surfpoolWalletEnabled = typeof __FM_SURFPOOL_WALLET__ !== "undefined" && __FM_SURFPOOL_WALLET__
   && typeof window !== "undefined" && window.location.origin === "http://127.0.0.1:19114";
-const PUBLIC_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
-const mainnet = GENESIS_HASH === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const mainnet = GENESIS_HASH === MAINNET_GENESIS;
 export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
-  rpc: (appEnvironment.VITE_FM_RPC_URL || "").trim(),
+  rpc: appEnvironment.VITE_FM_RPC_URL?.trim() || (mainnet ? PUBLIC_LIVE_RPC : ""),
   websocket: (appEnvironment.VITE_FM_RPC_WS_URL || "").trim(),
   archive: (appEnvironment.VITE_FM_HISTORY_RPC_URL || "").trim(),
   gateway: (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? "https://gateway.iqlabs.dev" : "")).trim().replace(/\/+$/, ""),
@@ -234,7 +234,7 @@ export async function connectArchiveRpc(signal: AbortSignal, endpoint = connecti
 export async function connectHistoryRpc(primary: Connection, signal: AbortSignal) {
   const endpoint = new URL(primary.rpcEndpoint);
   const publicFallback = mainnet && endpoint.protocol === "https:" && !isLoopback(endpoint.hostname);
-  const archive = connectionSettings.archive || (publicFallback ? PUBLIC_MAINNET_RPC : "");
+  const archive = connectionSettings.archive || (publicFallback ? PUBLIC_HISTORY_RPC : "");
   if (!archive || checkedEndpoint(archive, "Archive RPC") === primary.rpcEndpoint) return null;
   const history = await connectArchiveRpc(signal, archive);
   const [expected, observed] = await Promise.all([GENESIS_HASH || primary.getGenesisHash(), history.getGenesisHash()]);

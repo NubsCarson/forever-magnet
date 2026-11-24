@@ -326,7 +326,7 @@ function isHex(value: unknown, length: number): value is string {
   return typeof value === "string" && value.length === length && !/[^a-f0-9]/.test(value);
 }
 
-async function parseManifest(bytes: Uint8Array, reader: CodeInReader) {
+async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: AbortSignal) {
   const { isSignature } = reader;
   let manifest: unknown;
   try { manifest = JSON.parse(utf8.decode(bytes)); }
@@ -357,11 +357,14 @@ async function parseManifest(bytes: Uint8Array, reader: CodeInReader) {
     for (const [index, reference] of references.entries()) {
       requireValid(isRecord(reference) && isSignature(reference.signature) && isHex(reference.sha256, 64),
         "Invalid archive index reference.");
-      const raw = await reader.read(reference.signature);
-      requireValid(raw && bytesToHex(sha256(raw)) === reference.sha256, "Archive index failed verification.");
-      const values: unknown = JSON.parse(utf8.decode(raw));
-      requireValid(isUnknownArray(values) && values.length === Math.min(entryCount - index * entriesPerObject, entriesPerObject),
-        "Archive index has an invalid entry count.");
+      const { signature, sha256: expectedHash } = reference;
+      const values = await readVerifiedObject(signature, signal, () => reader.read(signature), (raw) => {
+        requireValid(raw && bytesToHex(sha256(raw)) === expectedHash, "Archive index failed verification.");
+        const decoded: unknown = JSON.parse(utf8.decode(raw));
+        requireValid(isUnknownArray(decoded) && decoded.length === Math.min(entryCount - index * entriesPerObject, entriesPerObject),
+          "Archive index has an invalid entry count.");
+        return decoded;
+      });
       entries.push(...values);
     }
     return entries;
@@ -390,7 +393,15 @@ async function parseManifest(bytes: Uint8Array, reader: CodeInReader) {
     archiveBytes, blocks, torrent };
 }
 
-async function readBlock(reader: CodeInReader, decoder: ArchiveDecoder, archive: ArchiveManifest, index: number, signal: AbortSignal) {
+async function readVerifiedObject<T>(signature: string, signal: AbortSignal,
+  read: () => Promise<Uint8Array<ArrayBuffer> | null>,
+  verify: (stored: Uint8Array<ArrayBuffer> | null) => T | Promise<T>): Promise<T> {
+  const cached = await readGateway(`/data/${signature}`, GATEWAY_RESPONSE_LIMIT, signal,
+    (object) => isRecord(object) && object.signature === signature ? verify(decodeObject(object.data)) : null);
+  return cached ?? verify(await read());
+}
+
+async function readBlock(readObject: CodeInReader["read"], decoder: ArchiveDecoder, archive: ArchiveManifest, index: number, signal: AbortSignal) {
   const block = archive.blocks[index];
   requireValid(block, "Missing archive storage block.");
   const { signature, codec, sha1: expectedSha1, sha256: expectedSha256 } = block;
@@ -404,9 +415,7 @@ async function readBlock(reader: CodeInReader, decoder: ArchiveDecoder, archive:
     return bytes;
   }
 
-  const cached = await readGateway(`/data/${signature}`, GATEWAY_RESPONSE_LIMIT, signal,
-    (object) => isRecord(object) && object.signature === signature ? verify(decodeObject(object.data)) : null);
-  return cached ?? verify(await reader.read(signature));
+  return readVerifiedObject(signature, signal, () => readObject(signature), verify);
 }
 
 export async function loadChainArchive(signature: unknown, signal: AbortSignal, codec: ArchiveCodec = browserCodec) {
@@ -419,7 +428,7 @@ export async function loadChainArchive(signature: unknown, signal: AbortSignal, 
 export async function readArchiveManifest(reader: CodeInReader, signature: string, bytes: Uint8Array | null,
   signal: AbortSignal, codec: ArchiveCodec = browserCodec) {
   requireValid(bytes, "Missing archive manifest.");
-  const archive = await parseManifest(bytes, reader);
+  const archive = await parseManifest(bytes, reader, signal);
   if (!archive.torrent) {
     return { ...archive, signature, pieces: archive.blocks.length,
       info_hash: directInfoHash(archive.name, archive.bytes, archive.blocks),
@@ -431,7 +440,7 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
     const first = Math.floor(archive.bytes / BLOCK_SIZE);
     let offset = 0;
     for (let index = first; index < archive.blocks.length; index++) {
-      const block = await readBlock(reader, decoder, archive, index, signal);
+      const block = await readBlock(reader.read, decoder, archive, index, signal);
       const start = index === first ? archive.bytes % BLOCK_SIZE : 0;
       info.set(block.subarray(start), offset);
       offset += block.length - start;
@@ -451,8 +460,11 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
 export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
   { signal, onProgress, codec = browserCodec }: DownloadOptions) {
   requireValid(archive.files.includes(file), "Select a file from the open archive.");
-  const { connection } = await connectArchiveRead(signal);
-  const reader = await openCodeInReader(connection, signal, true);
+  let rpcReader: Promise<CodeInReader> | undefined;
+  const readObject: CodeInReader["read"] = async (signature) => {
+    rpcReader ??= connectArchiveRead(signal).then(({ connection }) => openCodeInReader(connection, signal, true));
+    return (await rpcReader).read(signature);
+  };
   const decoder = codec.openDecoder(signal);
   const digest = sha256.create();
   let written = 0;
@@ -466,7 +478,7 @@ export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
     onProgress?.({ done: 0, total });
     for (let index = 0; index < total; index++) {
       const offset = index * BLOCK_SIZE;
-      const block = await readBlock(reader, decoder, archive, index, signal);
+      const block = await readBlock(readObject, decoder, archive, index, signal);
       const payload = block.subarray(0, archive.bytes - offset);
       digest.update(payload);
       if (torrent) {

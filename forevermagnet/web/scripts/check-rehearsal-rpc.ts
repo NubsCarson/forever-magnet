@@ -1,8 +1,8 @@
+import { MAINNET_GENESIS, PUBLIC_HISTORY_RPC, PUBLIC_LIVE_RPC } from "../app/mainnet-rpc.ts";
 import { errorMessage, isRecord, isUnknownArray } from "../app/validation.ts";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 
-const mainnetGenesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const publicKey = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const signature = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const pageSize = 2;
@@ -20,9 +20,10 @@ const usage = `Read-only Mainnet RPC preflight
 To check the local profile without making network requests:
 node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts --config-only
 
-For RPC checks, pass the origin and HTTPS endpoints explicitly or load the local profile.
-FM_REHEARSAL_LIVE_RPC and FM_REHEARSAL_ARCHIVE_RPC override the build endpoints when set.
-node --import tsx scripts/check-rehearsal-rpc.ts --origin HTTPS_ORIGIN --address PUBLIC_KEY --signature OLDER_TX_SIGNATURE [--before ADDRESS_HISTORY_CURSOR]
+The live and historical RPC checks use the app's public endpoints by default.
+FM_REHEARSAL_LIVE_RPC and FM_REHEARSAL_ARCHIVE_RPC are optional preflight overrides.
+Pass --address and --signature together to check older history.
+node --import tsx scripts/check-rehearsal-rpc.ts --origin HTTPS_ORIGIN [--address PUBLIC_KEY --signature OLDER_TX_SIGNATURE [--before ADDRESS_HISTORY_CURSOR]]
 `;
 
 function secureUrl(input: string | undefined, label: string, protocol = "https:") {
@@ -44,18 +45,20 @@ function siteOrigin(input: string | undefined) {
 
 async function checkLocalConfig() {
   const settings = [
-    "VITE_FM_GENESIS_HASH", "VITE_FM_RPC_URL", "VITE_FM_HISTORY_RPC_URL", "FM_REHEARSAL_ORIGIN",
+    "VITE_FM_GENESIS_HASH", "FM_REHEARSAL_ORIGIN",
     "FM_REHEARSAL_TEST_WALLET", "FM_REHEARSAL_MAX_SPEND_LAMPORTS",
   ];
   const config = Object.fromEntries(settings.map((key) => [key, process.env[key]?.trim() ?? ""]));
   const missing = settings.filter((key) => !config[key]);
   if (missing.length) throw new Error(`Set these local rehearsal settings before checking the profile: ${missing.join(", ")}.`);
-  if (config.VITE_FM_GENESIS_HASH !== mainnetGenesis) {
+  if (config.VITE_FM_GENESIS_HASH !== MAINNET_GENESIS) {
     throw new Error("VITE_FM_GENESIS_HASH must pin Solana Mainnet.");
   }
   const origin = siteOrigin(config.FM_REHEARSAL_ORIGIN);
-  secureUrl(config.VITE_FM_RPC_URL, "VITE_FM_RPC_URL");
-  secureUrl(config.VITE_FM_HISTORY_RPC_URL, "VITE_FM_HISTORY_RPC_URL");
+  secureUrl(process.env.VITE_FM_RPC_URL?.trim() || PUBLIC_LIVE_RPC, "Live RPC");
+  if (process.env.VITE_FM_HISTORY_RPC_URL?.trim()) {
+    secureUrl(process.env.VITE_FM_HISTORY_RPC_URL, "Archive RPC");
+  }
   if (process.env.VITE_FM_RPC_WS_URL?.trim()) secureUrl(process.env.VITE_FM_RPC_WS_URL, "VITE_FM_RPC_WS_URL", "wss:");
 
   const rootId = process.env.VITE_FM_WORKSPACE_ROOT?.trim() ?? "";
@@ -170,18 +173,28 @@ async function main() {
   if (values.help) { console.log(usage); return; }
   if (values["config-only"]) { await checkLocalConfig(); return; }
   const origin = siteOrigin(values.origin ?? process.env.FM_REHEARSAL_ORIGIN);
-  if (!publicKey.test(values.address ?? "")) throw new Error("Pass the public history address with --address.");
-  if (!signature.test(values.signature ?? "")) throw new Error("Pass an older confirmed transaction signature with --signature.");
-  if (values.before !== undefined && !signature.test(values.before)) throw new Error("Pass a valid history cursor with --before.");
-
-  const live = secureUrl(process.env.FM_REHEARSAL_LIVE_RPC?.trim() || process.env.VITE_FM_RPC_URL, "Live RPC");
-  const archive = secureUrl(process.env.FM_REHEARSAL_ARCHIVE_RPC?.trim() || process.env.VITE_FM_HISTORY_RPC_URL, "Archive RPC");
+  const checkHistory = values.address !== undefined || values.signature !== undefined || values.before !== undefined;
+  if (checkHistory) {
+    if (!publicKey.test(values.address ?? "")) throw new Error("Pass the public history address with --address.");
+    if (!signature.test(values.signature ?? "")) throw new Error("Pass an older confirmed transaction signature with --signature.");
+    if (values.before !== undefined && !signature.test(values.before)) throw new Error("Pass a valid history cursor with --before.");
+  }
+  const live = secureUrl(process.env.FM_REHEARSAL_LIVE_RPC?.trim()
+    || process.env.VITE_FM_RPC_URL?.trim() || PUBLIC_LIVE_RPC, "Live RPC");
   const liveAccess = await checkCors(live, origin, "Live RPC");
+  if (await rpc(live, origin, "Live RPC", "getGenesisHash") !== MAINNET_GENESIS) {
+    throw new Error("Live RPC genesis does not match Solana Mainnet.");
+  }
+  if (!checkHistory) {
+    console.log(JSON.stringify({ scope: "Live Mainnet RPC transport", origin, liveAccess }, null, 2));
+    return;
+  }
+
+  const archive = secureUrl(process.env.FM_REHEARSAL_ARCHIVE_RPC?.trim()
+    || process.env.VITE_FM_HISTORY_RPC_URL?.trim() || PUBLIC_HISTORY_RPC, "Archive RPC");
   const archiveAccess = await checkCors(archive, origin, "Archive RPC");
-  for (const [label, endpoint] of [["Live RPC", live], ["Archive RPC", archive]] as const) {
-    if (await rpc(endpoint, origin, label, "getGenesisHash") !== mainnetGenesis) {
-      throw new Error(`${label} genesis does not match Solana Mainnet.`);
-    }
+  if (await rpc(archive, origin, "Archive RPC", "getGenesisHash") !== MAINNET_GENESIS) {
+    throw new Error("Archive RPC genesis does not match Solana Mainnet.");
   }
 
   const tx = await rpc(archive, origin, "Archive RPC", "getTransaction", [values.signature, {
@@ -229,7 +242,7 @@ async function main() {
 
   console.log(JSON.stringify({
     scope: "Read-only RPC transport and sampled history",
-    origin, mainnetGenesis,
+    origin, mainnetGenesis: MAINNET_GENESIS,
     liveAccess, archiveAccess,
     archiveTransactionSlot: tx.slot,
     archiveTransactionBlockTime: Number.isSafeInteger(tx.blockTime) ? tx.blockTime : null,

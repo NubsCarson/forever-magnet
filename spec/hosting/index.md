@@ -24,6 +24,8 @@ The local Surfpool demo can explicitly enable a disposable browser wallet. Conne
 
 ### Connection overrides keep the site's network
 
+A Mainnet-pinned build defaults to the public Live RPC on PublicNode and IQ Gateway. The Solana Foundation public endpoint is a best-effort historical fallback. No custom RPC is required in the build profile. Visitors can override endpoints in Settings. A public endpoint may reject or lack an older transaction. The app uses a confirmed Solana manifest to authorize archive bytes, checks index nodes and payload blocks against that manifest, and tries IQ Gateway for both. A payload whose verified blocks are entirely available at the gateway does not open a new Solana connection for its download.
+
 The settings panel stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. A configured archive RPC must report the live RPC's genesis hash. When gateways are configured, at least one must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.
 
 ### Gateways can accelerate reads without authorizing writes
