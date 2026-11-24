@@ -36,6 +36,19 @@ Budget **about 0.43–0.45 SOL** for a first Pages publication. The suggested 0.
 
 The registration fee comes from the published CLI bundle. The estimates combine the exact ZIP layout, the current Mainnet rent floors for representative accounts, the app's IQ fee model, and a measured 5,000-lamport single-signature fee. The selected RPC did not return the older registration receipt. These figures estimate the live run. [Pinned IQ Git CLI](https://www.npmjs.com/package/@iqlabs-official/iq-git-cli/v/0.1.12) · [Pages deploy source](https://github.com/IQCoreTeam/iq-git-cli/blob/157801397c9c62986f2986456f9ecdc27553d9f5/src/commands/pages.ts) · [Solana fee structure](https://solana.com/docs/core/fees/fee-structure)
 
+## Full Surfpool Pages rehearsal
+
+IQ Git CLI 0.1.12 ran `init`, `create`, `add`, `commit`, `push`, `pages deploy`, and `pages status` using a disposable local wallet. The runner restricted network requests to the loopback Surfpool and Gateway endpoints. Gateway served all 24 files and 2,049,484 bytes exactly as extracted from the verified Mac ZIP. The local site tree signature was `6oS1m1CccZMwGYAkkaS3mcMKka5sgFQzcza1gbnoi5zkttXoUCGXUfhYaP4B7FwzZDifPL1xfqm9tv8KpkUznR9`.
+
+| Step | Observed simulated SOL |
+| --- | ---: |
+| Repo setup | 0.144397520 |
+| Publish assets and commit | 0.135244560 |
+| Pages registration | 0.239039840 |
+| Total | **0.518681920** |
+
+The local run logged 3,268 transaction submissions. It created a shared Git registry table, a Pages root, and a Pages gallery table, totaling 0.062388120 simulated SOL in setup already present on Mainnet. Surfpool also used higher rent floors than the live Mainnet quote. The Mainnet planning balances above use the live rent floors and existing shared accounts.
+
 ## Prepare on the Mac without spending
 
 From the private `qa/macbook-launch` checkout, verify the Pages ZIP and make a test file locally. The file is 524,289 bytes and the command creates it only if the path is unused.
