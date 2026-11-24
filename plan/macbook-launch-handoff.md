@@ -56,3 +56,5 @@ The pinned Vibestack checkout and spec commands are in [Contributing](../CONTRIB
 The latest desktop and mobile Surfpool preview checks opened Browse, applied the Audio filter, searched by file name, and opened a matching archive with I'm Feeling Lucky. Browse showed its first row within half a second and read about 355 RPC responses per page, down from about 4,700 before the manifest-only listing change. Stock IQ Gateway recovered a v1 payload and served an exact HTTP 206 range. With `/data` warmed, the same gateway served the range from its cache after restart without fetching Solana history again.
 
 A 512 KiB + 1-byte browser conversion published the generic format on Surfpool, preserved the original infohash, and transferred 2,500,005 simulated lamports to the USA recipient exactly once. The generic-only gateway served the original file and an exact cross-chunk HTTP range. The browser recovered the same bytes from the archive link.
+
+The [gateway review and evidence](gateway/review.md) cover the updated response memory budget, reuse of the gateway data cache, rebuild from a clean base, and the repeated zero-peer qBittorrent test.
