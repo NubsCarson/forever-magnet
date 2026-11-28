@@ -1,0 +1,73 @@
+# Akash SDL v2.0 TEMPLATE — Upgrade gateway.solanainternet.com (DSEQ 28688125) to IQ Gateway PR #40
+#
+# STRICTLY LOCAL TEMPLATE — DO NOT DEPLOY WITHOUT:
+#   1. Exporting and backing up the live SDL from Akash DSEQ 28688125 first.
+#   2. Matching `profiles`, `placement`, `expose`, and `storage` EXACTLY to the live SDL
+#      so Akash updates the existing lease in-place and preserves `/app/cache`.
+#   3. Building and pushing the PR #40 image (commit 987161a = b39abf7 + plan/gateway/iq-gateway-chunked-site.patch)
+#      with classic Docker manifest v2 flags:
+#        docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+#          --output="type=registry,oci-mediatypes=false" -t <IMAGE> .
+#   4. Never committing RPC API keys or secrets to git.
+
+version: "2.0"
+
+services:
+  gateway:
+    # Replace with your verified Docker manifest v2 image built from PR #40 (commit 987161a)
+    # Example: ghcr.io/iqcoreteam/iq-gateway:pr40-987161a (or pin @sha256:...)
+    image: ghcr.io/REPLACE_WITH_VERIFIED_PR40_IMAGE:pr40-987161a
+    expose:
+      - port: 3000
+        as: 80
+        to:
+          - global: true
+        accept:
+          - gateway.solanainternet.com
+    env:
+      - NODE_ENV=production
+      - PORT=3000
+      # Explicitly lock Solana-only mode to match live 25427b3 behavior (b39abf7 defaults to multi-chain if unset)
+      - IQ_CHAIN=solana
+      - SOLANA_CLUSTER=mainnet-beta
+      # Copy exact RPC / Helius / cache settings from your exported live SDL for DSEQ 28688125:
+      - SOLANA_RPC_ENDPOINT=https://REPLACE_WITH_LIVE_SOLANA_RPC
+      # - HELIUS_API_KEY=REPLACE_IF_SET_IN_LIVE_SDL
+      - CACHE_DIR=/app/cache
+      - MAX_CACHE_SIZE=10GB
+      # PR #40 verified chunked /site cache under /app/cache/site-verified-objects (256 MiB default; 0 disables)
+      - SITE_CHUNK_CACHE_BYTES=268435456
+    params:
+      storage:
+        cache:
+          mount: /app/cache
+          readOnly: false
+
+profiles:
+  compute:
+    gateway:
+      # MUST match live DSEQ 28688125 compute & storage specs for an in-place update!
+      resources:
+        cpu:
+          units: 1
+        memory:
+          size: 2Gi
+        storage:
+          - size: 2Gi
+          - name: cache
+            size: 12Gi
+            attributes:
+              persistent: true
+              class: beta3
+  placement:
+    dcloud:
+      pricing:
+        gateway:
+          denom: uakt
+          amount: 10000
+
+deployment:
+  gateway:
+    dcloud:
+      profile: gateway
+      count: 1

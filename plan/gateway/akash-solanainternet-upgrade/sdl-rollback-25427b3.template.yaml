@@ -1,0 +1,69 @@
+# Akash SDL v2.0 TEMPLATE — 1-Step Instant Rollback for gateway.solanainternet.com (DSEQ 28688125)
+#
+# Reverts DSEQ 28688125 directly back to Zo's known-good iq-gateway commit 25427b3.
+# Prefer applying your exact exported pre-upgrade backup (`sdl-live-backup-28688125.yaml`).
+# If constructing from this template:
+#   1. Keep `profiles`, `placement`, `expose`, and `storage` IDENTICAL to live DSEQ 28688125
+#      so `/app/cache` stays mounted in-place.
+#   2. Set `image:` to the exact `25427b3` image tag/digest recorded from the live SDL backup
+#      (NOTE: `ghcr.io/iqcoreteam/iq-gateway:sha-25427b3` is OCI-only on GHCR; if your Akash
+#      provider requires Docker manifest v2, use the exact Docker v2 tag/digest from your backup
+#      or rebuild commit `25427b3` with `--provenance=false --sbom=false --output=...,oci-mediatypes=false`).
+#   3. PR #40's `/app/cache/site-verified-objects` directory is safely ignored by `25427b3`.
+
+version: "2.0"
+
+services:
+  gateway:
+    # Replace with the exact 25427b3 image reference recorded in your pre-upgrade live SDL backup
+    image: ghcr.io/REPLACE_WITH_ORIGINAL_25427B3_IMAGE:sha-25427b3
+    expose:
+      - port: 3000
+        as: 80
+        to:
+          - global: true
+        accept:
+          - gateway.solanainternet.com
+    env:
+      - NODE_ENV=production
+      - PORT=3000
+      - SOLANA_CLUSTER=mainnet-beta
+      # Copy exact RPC / Helius / cache settings from your exported live SDL for DSEQ 28688125:
+      - SOLANA_RPC_ENDPOINT=https://REPLACE_WITH_LIVE_SOLANA_RPC
+      # - HELIUS_API_KEY=REPLACE_IF_SET_IN_LIVE_SDL
+      - CACHE_DIR=/app/cache
+      - MAX_CACHE_SIZE=10GB
+    params:
+      storage:
+        cache:
+          mount: /app/cache
+          readOnly: false
+
+profiles:
+  compute:
+    gateway:
+      # MUST match live DSEQ 28688125 compute & storage specs for an in-place update!
+      resources:
+        cpu:
+          units: 1
+        memory:
+          size: 2Gi
+        storage:
+          - size: 2Gi
+          - name: cache
+            size: 12Gi
+            attributes:
+              persistent: true
+              class: beta3
+  placement:
+    dcloud:
+      pricing:
+        gateway:
+          denom: uakt
+          amount: 10000
+
+deployment:
+  gateway:
+    dcloud:
+      profile: gateway
+      count: 1
