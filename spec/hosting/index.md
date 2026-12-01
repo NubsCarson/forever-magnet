@@ -6,7 +6,7 @@
 
 ### Static assets and Solana RPC are sufficient for runtime operations
 
-The browser reads archive objects and workspace rows through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. Stock IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` shows the app entry. Stock IQ site routes serve the torrent metainfo and any web-seeded file bytes. The browser does not depend on a Forever Magnet server.
+The browser reads archive objects through Solana RPC. It checks a pinned network before its first wallet write. A static host serves the bundled files and worker at a root or project subpath. Stock IQ Gateway can load the same files from a site inscription or an IQ Git tree whose `iqpages.json` shows the app entry. Stock IQ site routes serve the torrent metainfo and any web-seeded file bytes. The browser does not depend on a Forever Magnet server.
 
 The Help menu links to the repository's agent guide at `skill.md` relative to the frontend. The static export includes the same Markdown bytes under that name. Help opens the About dialog, which links to the Forever Magnet source repository on GitHub. GitHub manages repository access. The header has one control each for Settings and Help. The browser checks that the two Help choices fit inside the viewport and that Escape returns focus to Help.
 
@@ -22,35 +22,26 @@ The static export includes plain-text copies of the project's MIT license and at
 
 The local Surfpool demo can explicitly enable a disposable browser wallet. Connect creates or reopens a tab-scoped test account and funds it with local test SOL. Signing and airdrops require the demo origin, its configured loopback RPC, the pinned genesis, and a live Surfpool response. The release build uses the visitor's wallet provider. The browser, local simulator, and RPC responses supply these observations.
 
+```quint
+type RuntimeDeps = { staticAssetsServed: bool, solanaRpcAvailable: bool, requiresAppServer: bool }
+pure val staticRuntime: RuntimeDeps = { staticAssetsServed: true, solanaRpcAvailable: true, requiresAppServer: false }
+pure val depsValues = Set(
+  staticRuntime,
+  { ...staticRuntime, staticAssetsServed: false },
+  { ...staticRuntime, solanaRpcAvailable: false },
+  { ...staticRuntime, requiresAppServer: true }
+)
+pure def staticHostCanRun(deps: RuntimeDeps): bool =
+  deps.staticAssetsServed and deps.solanaRpcAvailable and not(deps.requiresAppServer)
+pure def lawNoForeverMagnetServerRequired(deps: RuntimeDeps): bool =
+  deps.requiresAppServer implies not(staticHostCanRun(deps))
+```
+
 ### Connection overrides keep the site's network
 
-A Mainnet-pinned build defaults to the public Live RPC on PublicNode and IQ Gateway. The Solana Foundation public endpoint is a best-effort historical fallback. No custom RPC is required in the build profile. Visitors can override endpoints in Settings. A public endpoint may reject or lack an older transaction. The app uses a confirmed Solana manifest to authorize archive bytes, checks index nodes and payload blocks against that manifest, and tries IQ Gateway for both. A payload whose verified blocks are entirely available at the gateway does not open a new Solana connection for its download.
+A Mainnet-pinned build defaults to the public Live RPC on PublicNode, `https://gateway.iqlabs.dev` as primary read gateway, and `https://gateway.solanainternet.com` as secondary fallback gateway. The Solana Foundation public endpoint is a best-effort historical fallback. No custom RPC is required in the build profile. Visitors can override endpoints in Settings. A public endpoint may reject or lack an older transaction. The app uses a confirmed Solana manifest to authorize archive bytes, checks index nodes and payload blocks against that manifest, and tries IQ Gateway for both. A payload whose verified blocks are entirely available at the gateway does not open a new Solana connection for its download.
 
 The settings panel stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. A configured archive RPC must report the live RPC's genesis hash. When gateways are configured, at least one must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.
-
-### Gateways can accelerate reads without authorizing writes
-
-The settings panel shows the primary gateway, an ordered list of alternatives, and advanced live and archive RPC settings. The browser tries the configured gateways for archive blocks and for catalog address-index hints. It verifies returned blocks against the signed archive and checks catalog candidates through Solana. RPC provides fresh board and workspace history when gateway data is unavailable or stale. Wallet writes use the visitor's wallet and the pinned live RPC. The model observes successful gateway responses and the existing signature and digest checks.
-
-Both upload forms provide an Advanced gateway setting for the same primary gateway shown in Settings. Applying an override checks the chosen gateway directly before saving the browser preference. Canceling or failing validation leaves the existing connection in use. The RPC continues to supply the pinned ledger for publication. The gateway health endpoint confirms reachability from the browser. Serving an archive also requires access to the ledger where it was published.
-
-A build can set a separate default gateway for BitTorrent web seeds while keeping its primary gateway for reads. Selecting a different primary gateway in Settings overrides both defaults. A per-call seed endpoint takes precedence when supplied. Changing only an RPC setting preserves the configured seed gateway.
-
-Board pages and exact infohash searches try a bounded live RPC signature page first. A usable page or verified match skips the gateway's full signature index. The browser can ask for a gateway index hint when the live RPC cannot supply the result. File downloads continue to try the gateway's verified block cache.
-
-```quint
-type GatewayRead = { gatewayAvailable: bool, contentVerified: bool }
-pure val availableGatewayRead: GatewayRead = { gatewayAvailable: true, contentVerified: true }
-pure val readValues = Set(
-  availableGatewayRead,
-  { ...availableGatewayRead, gatewayAvailable: false },
-  { ...availableGatewayRead, contentVerified: false }
-)
-pure def servesVerifiedGatewayContent(read: GatewayRead): bool =
-  read.gatewayAvailable and read.contentVerified
-pure def lawGatewayContentRequiresVerification(read: GatewayRead): bool =
-  not(read.contentVerified) implies not(servesVerifiedGatewayContent(read))
-```
 
 ```quint
 type ConnectionOverride = { liveVerified: bool, onPinnedNetwork: bool, archiveVerified: bool, gatewayReachable: bool }
@@ -72,6 +63,44 @@ pure def lawOverrideRequiresTheConfiguredNetwork(settings: ConnectionOverride): 
   not(settings.onPinnedNetwork) implies not(overrideCanApply(settings))
 ```
 
+### Gateways can accelerate reads without authorizing writes
+
+The settings panel shows the primary gateway, an ordered list of alternatives, and advanced live and archive RPC settings. The browser tries the configured gateways for archive blocks and for catalog address-index hints. It verifies returned blocks against the signed archive and checks catalog candidates through Solana. After confirmed catalog and web-seed writes, the app sends best-effort `POST /table/<tablePda>/notify` notifications to configured gateways so cached indexes refresh without failing the write if a gateway is unreachable. RPC provides fresh board history when gateway data is unavailable or stale. Wallet writes use the visitor's wallet and the pinned live RPC. The model observes successful gateway responses and the existing signature and digest checks.
+
+Both upload forms provide an Advanced gateway setting for the same primary gateway shown in Settings. Applying an override checks the chosen gateway directly before saving the browser preference. Canceling or failing validation leaves the existing connection in use. The RPC continues to supply the pinned ledger for publication. The gateway health endpoint confirms reachability from the browser. Serving an archive also requires access to the ledger where it was published.
+
+A build can set a separate default gateway for BitTorrent web seeds while keeping its primary gateway for reads. Explicitly selecting or confirming a primary gateway in Settings (or Upload → Advanced) overrides both defaults—even when the chosen URL matches the default read gateway—and clearing the primary gateway disables web seeds instead of silently falling back to the build default. A per-call seed endpoint takes precedence when supplied. Changing only an RPC setting preserves the configured seed gateway, and restoring defaults restores both defaults.
+
+Board pages and exact infohash searches try a bounded live RPC signature page first. A usable page or verified match skips the gateway's full signature index. The browser can ask for a gateway index hint when the live RPC cannot supply the result. File downloads continue to try the gateway's verified block cache.
+
+```quint
+type GatewayRead = { gatewayAvailable: bool, contentVerified: bool }
+pure val availableGatewayRead: GatewayRead = { gatewayAvailable: true, contentVerified: true }
+pure val readValues = Set(
+  availableGatewayRead,
+  { ...availableGatewayRead, gatewayAvailable: false },
+  { ...availableGatewayRead, contentVerified: false }
+)
+pure def servesVerifiedGatewayContent(read: GatewayRead): bool =
+  read.gatewayAvailable and read.contentVerified
+pure def lawGatewayContentRequiresVerification(read: GatewayRead): bool =
+  not(read.contentVerified) implies not(servesVerifiedGatewayContent(read))
+
+type WebSeedSelection = { perCallProvided: bool, customGateway: bool, primaryNonEmpty: bool, defaultSeedConfigured: bool }
+pure val selValues = Set(
+  { perCallProvided: true, customGateway: false, primaryNonEmpty: false, defaultSeedConfigured: false },
+  { perCallProvided: false, customGateway: false, primaryNonEmpty: true, defaultSeedConfigured: true },
+  { perCallProvided: false, customGateway: true, primaryNonEmpty: true, defaultSeedConfigured: true },
+  { perCallProvided: false, customGateway: true, primaryNonEmpty: false, defaultSeedConfigured: true }
+)
+pure def usesDefaultWebSeed(sel: WebSeedSelection): bool =
+  not(sel.perCallProvided) and not(sel.customGateway) and sel.defaultSeedConfigured
+pure def usesPrimaryWebSeed(sel: WebSeedSelection): bool =
+  not(sel.perCallProvided) and sel.customGateway and sel.primaryNonEmpty
+pure def lawExplicitCustomGatewayOverridesDefaultSeed(sel: WebSeedSelection): bool =
+  sel.customGateway implies not(usesDefaultWebSeed(sel))
+```
+
 ## Story: Rehearse archives from the intended HTTPS origin
 
 > As a release reviewer, I want a read-only Mainnet transport check before approving a wallet rehearsal.
@@ -80,7 +109,7 @@ pure def lawOverrideRequiresTheConfiguredNetwork(settings: ConnectionOverride): 
 
 The preflight checks the proposed HTTPS origin against both RPCs and their Mainnet genesis hashes. It reads an older transaction and two distinct cursor pages from the archival address index. The model takes URL validation, CORS headers, genesis hashes, transaction status, and indexed history as observations of the configured endpoints. An unrelated public sample establishes transport coverage. Signed archive writes and archive content still need their own rehearsal evidence.
 
-The separate local Mainnet profile records the target origin, endpoints, test wallet address, and rehearsal budget. An IQ root ID and creator address can be supplied together for existing collection reads. A fee-enabled rehearsal also records the approved recipient address and a dedicated paid-upload origin that matches the rehearsal origin. The offline check validates the profile and derives the root address when supplied. Funded balance, root ownership, endpoint coverage, and transaction approval are separate observations.
+The separate local Mainnet profile records the target origin, endpoints, test wallet address, and rehearsal budget. A fee-enabled rehearsal also records the approved recipient address and a dedicated paid-upload origin that matches the rehearsal origin. The offline check validates the profile. Funded balance, endpoint coverage, and transaction approval are separate observations.
 
 ```quint
 type RehearsalTransport = {
@@ -178,3 +207,16 @@ pure def lawChangedAssetRequiresNewWrite(reuse: ReuseCheck): bool =
 ### Donation is a separate action
 
 The footer stays at the bottom of the viewport. It welcomes donations and shows the optional public Solana address when the build provides one. The text wraps on narrow screens. About shows that same address with a copy action. Clipboard feedback belongs to the current About dialog. If copying fails, the dialog selects the address for manual copying. Code-In publishing uses the regular SDK transaction instructions.
+
+```quint
+type DonationFlow = { donationConfigured: bool, publishesCodeIn: bool, addsDonationToCodeInTx: bool }
+pure val separateDonation: DonationFlow = { donationConfigured: true, publishesCodeIn: true, addsDonationToCodeInTx: false }
+pure val flowValues = Set(
+  separateDonation,
+  { ...separateDonation, donationConfigured: false },
+  { ...separateDonation, addsDonationToCodeInTx: true }
+)
+pure def donationKeptSeparate(flow: DonationFlow): bool = not(flow.addsDonationToCodeInTx)
+pure def lawCodeInNeverInjectsDonation(flow: DonationFlow): bool =
+  flow.addsDonationToCodeInTx implies not(donationKeptSeparate(flow))
+```

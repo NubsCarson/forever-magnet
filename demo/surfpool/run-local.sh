@@ -132,7 +132,7 @@ if [[ -n "$gateway_bin" ]]; then
     echo "Gateway HTTP port $gateway_http_port already has a service" >&2
     exit 1
   fi
-  env -u FM_IQ_KEYPAIR -u FM_UPLOAD_TOKEN -u FM_SERVICE_FEE_RECIPIENT \
+  env -u FM_IQ_KEYPAIR -u FM_UPLOAD_TOKEN -u FM_SERVICE_FEE_RECIPIENT FM_NO_FEE=1 \
     FM_SOLANA_RPC="$rpc" FM_HTTP_BIND="127.0.0.1:$gateway_http_port" FM_PUBLIC_URL="$gateway_url" \
     FM_BT_BIND="127.0.0.1:$gateway_peer_port" FM_BT_PUBLIC="127.0.0.1:$gateway_peer_port" \
     FM_TORRENT_DHT=0 FM_TORRENT_WORKSPACE=0 FM_SEED_DIR="$runtime/gateway-seeds" \

@@ -162,7 +162,7 @@
 .partner-lobby .board-search { margin-block: 0; }
 
 .main-pane { padding-top: 10px; }
-.draft-form, .lookup-form, .workspace-panel { width: min(100%, 660px); margin-inline: auto; }
+.draft-form, .lookup-form { width: min(100%, 660px); margin-inline: auto; }
 .draft-form, .lookup-form { padding: 0 10px 10px; border: 1px solid var(--line); background: var(--panel); }
 .archive-details { padding: 0 10px 10px; background: var(--panel); }
 .archive-heading, .draft-head, .lookup-form h2 {
@@ -267,7 +267,6 @@
   .open-row input { flex: 1 1 175px; }
   .content-table { table-layout: fixed; }
   .content-table th, .content-table td { white-space: normal; overflow-wrap: anywhere; }
-  .workspace-archives th:last-child, .workspace-archives td:last-child { width: 105px; }
   .connection-add-fallback { grid-template-columns: minmax(0, 1fr); }
   .connection-add-fallback button { justify-self: end; }
 }

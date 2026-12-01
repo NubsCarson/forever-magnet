@@ -2,7 +2,7 @@
 
 ## Rehearse on Surfpool
 
-Use the [static frontend build](forevermagnet/web/HOSTING.md) with a Surfpool ledger loaded with IQ Code-In. Serve the export on a static preview host and through a stock IQ Gateway pointed at the same ledger. Limit browser requests to the test hosts and Surfpool. Use a disposable wallet to publish an archive. Reopen its share link without a wallet and compare the download with the original payload. Search its exact infohash and confirm it opens the same archive. Use a [Surfpool fixture](forevermagnet/web/HOSTING.md#existing-workspace-links) to check the read-only workspace viewer. For a fee-enabled build, verify the app recipient's credit, the burner's refund, and recovery after a lost finalization response.
+Use the [static frontend build](forevermagnet/web/HOSTING.md) with a Surfpool ledger loaded with IQ Code-In. Serve the export on a static preview host and through a stock IQ Gateway pointed at the same ledger. Limit browser requests to the test hosts and Surfpool. Use a disposable wallet to publish an archive. Reopen its share link without a wallet and compare the download with the original payload. Search its exact infohash and confirm it opens the same archive. For a fee-enabled build, verify the app recipient's credit, the burner's refund, and recovery after a lost finalization response.
 
 For a public single-file v1 fixture, save the IQ-backed `.torrent` and publish its optional URL. Download the metainfo and payload through the stock gateway. Check the infohash, payload digest, and HTTP `206` response for a byte range. Reopen the page and verify the saved publication without signing again. Code-In staging can reuse assets from a previous local manifest after checking their exact bytes and content type.
 
@@ -24,7 +24,7 @@ The browser npm project scopes overrides to Anchor's `toml` and web3.js's `jayso
 
    This checks Mainnet genesis on both endpoints, browser CORS response headers for the proposed origin, and the supplied historical data on the archive endpoint. Use a Code-In v1 transaction for the archived sample when available. An unrelated public transaction or table can prove RPC transport. App-level compatibility is tested in the browser.
 3. Review the test-wallet budget for the HTTPS build. After Mainnet writes are authorized, publish a small file and record its confirmed inscription and fees. Reopen the archive share link in a wallet-free browser and compare the downloaded bytes with the original file.
-4. From that same origin, open an older archive. Confirm the archive RPC served any missing history and that the download matches the payload digest. If the build serves existing workspace links, open one without a wallet and verify that it opens its linked archive.
+4. From that same origin, open an older archive. Confirm the archive RPC served any missing history and that the download matches the payload digest.
 
 ## Public launch gates
 
@@ -46,6 +46,6 @@ Complete the [scrub in the launch plan](plan/iq-pages-launch.md#scrub-before-ope
 
 ## Fees and donations
 
-Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. Setting the [browser fee recipient and origin](forevermagnet/web/HOSTING.md#browser-upload-fees) enables a 0.005 SOL per MiB service fee collected from the browser burner on archive finalization. The Surfpool recipient is a test account. A production fee build uses an approved, funded treasury address on Mainnet. The donation setting displays a separate public address in About.
+Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. Setting the [browser fee recipient and origin](forevermagnet/web/HOSTING.md#upload-fees-browser--cli) enables a 0.005 SOL per MiB service fee collected from the browser burner on archive finalization. CLI publications default to the same 0.005 SOL per MiB atomic fee to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` with an explicit `--no-fee` (`FM_NO_FEE=1`) opt-out for local dev or self-hosters. The Surfpool recipient is a test account. A production fee build uses an approved, funded treasury address on Mainnet. The donation setting displays a separate public address in About.
 
-Catalog search and the existing-workspace viewer are read-only. New publications add an infohash reference to the existing manifest transaction. Listing an older archive writes a small Code-In reference and pays the applicable fees.
+Catalog search is read-only. New publications add an infohash reference to the existing manifest transaction. Listing an older archive writes a small Code-In reference and pays the applicable fees.

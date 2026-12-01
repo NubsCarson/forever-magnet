@@ -1,4 +1,4 @@
-// Modified for Forever Magnet to make the application service fee opt-in and read linked Code-In objects.
+// Modified for Forever Magnet to default the application service fee to 0.005 SOL/MiB (with FM_NO_FEE opt-out) and read linked Code-In objects.
 use std::{
     collections::{BTreeMap, HashSet},
     env,
@@ -20,7 +20,9 @@ use tokio::{
 
 const PROGRAM: Pubkey = solana_pubkey::pubkey!("9KLLchQVJpGkw4jPuUmnvqESdR7mtNCYr3qS4iQLabs");
 const RECEIVER: Pubkey = solana_pubkey::pubkey!("EWNSTD8tikwqHMcRNuuNbZrnYJUiJdKq9UXLXSEU4wZ1");
-const SERVICE_LAMPORTS_PER_MIB: u64 = 100_000;
+const DEFAULT_SERVICE_FEE_RECIPIENT: Pubkey =
+    solana_pubkey::pubkey!("USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7");
+const SERVICE_LAMPORTS_PER_MIB: u64 = 5_000_000;
 const SYSTEM: Pubkey = Pubkey::new_from_array([0; 32]);
 const MAINNET_GENESIS: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const PUBLIC_MAINNET_RPC: &str = "https://api.mainnet-beta.solana.com";
@@ -138,6 +140,29 @@ pub struct PublicationFee {
 impl PublicationFee {
     fn next_transfer(&mut self) -> u64 {
         self.per_transaction + std::mem::take(&mut self.funding)
+    }
+}
+
+fn is_no_fee(value: Option<&str>) -> bool {
+    value.map(str::trim).is_some_and(|flag| {
+        flag == "1" || flag.eq_ignore_ascii_case("true") || flag.eq_ignore_ascii_case("yes")
+    })
+}
+
+fn resolve_service_fee_recipient(
+    no_fee: Option<&str>,
+    configured: Option<&str>,
+) -> Result<Option<Pubkey>> {
+    if is_no_fee(no_fee) {
+        return Ok(None);
+    }
+    match configured.map(str::trim) {
+        Some(value) if !value.is_empty() => Ok(Some(
+            value
+                .parse::<Pubkey>()
+                .context("FM_SERVICE_FEE_RECIPIENT must be a Solana public key")?,
+        )),
+        _ => Ok(Some(DEFAULT_SERVICE_FEE_RECIPIENT)),
     }
 }
 
@@ -291,16 +316,18 @@ fn sequence(state: &Value) -> Result<u64> {
 
 impl Iq {
     pub async fn connect(rpc: String, payer: Option<&Path>) -> Result<Self> {
-        let service_fee_recipient = match env::var("FM_SERVICE_FEE_RECIPIENT") {
-            Ok(value) if !value.trim().is_empty() => Some(
-                value
-                    .trim()
-                    .parse::<Pubkey>()
-                    .context("FM_SERVICE_FEE_RECIPIENT must be a Solana public key")?,
-            ),
-            Ok(_) | Err(env::VarError::NotPresent) => None,
+        let no_fee = match env::var("FM_NO_FEE") {
+            Ok(value) => Some(value),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(error).context("Invalid FM_NO_FEE"),
+        };
+        let configured_recipient = match env::var("FM_SERVICE_FEE_RECIPIENT") {
+            Ok(value) => Some(value),
+            Err(env::VarError::NotPresent) => None,
             Err(error) => return Err(error).context("Invalid FM_SERVICE_FEE_RECIPIENT"),
         };
+        let service_fee_recipient =
+            resolve_service_fee_recipient(no_fee.as_deref(), configured_recipient.as_deref())?;
         let signer = payer
             .map(|path| -> Result<_> {
                 let bytes: Vec<u8> = serde_json::from_slice(&std::fs::read(path)?)?;
@@ -1497,16 +1524,17 @@ mod tests {
 
     #[test]
     fn service_fee_scales_with_original_size_and_funds_the_wallet_once() -> Result<()> {
-        let recipient = Some(Pubkey::new_from_array([8; 32]));
+        let recipient = Some(DEFAULT_SERVICE_FEE_RECIPIENT);
         assert_eq!(service_fee_per_transaction(None, 1024 * 1024, 25)?, 0);
-        assert_eq!(service_fee_per_transaction(recipient, 1, 3)?, 1);
+        assert_eq!(service_fee_per_transaction(recipient, 1, 3)?, 2);
+        assert_eq!(service_fee_per_transaction(recipient, 512 * 1024 + 1, 1)?, 2_500_005);
         assert_eq!(
             service_fee_per_transaction(recipient, 1024 * 1024, 25)?,
-            4000
+            200_000
         );
         assert_eq!(
             service_fee_per_transaction(recipient, 2 * 1024 * 1024, 25)?,
-            8000
+            400_000
         );
         let mut fee = PublicationFee {
             per_transaction: 3,
@@ -1514,6 +1542,30 @@ mod tests {
         };
         assert_eq!(fee.next_transfer(), 103);
         assert_eq!(fee.next_transfer(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn service_fee_recipient_defaults_to_treasury_and_supports_no_fee_opt_out() -> Result<()> {
+        let custom = Pubkey::new_from_array([8; 32]);
+        assert_eq!(
+            resolve_service_fee_recipient(None, None)?,
+            Some(DEFAULT_SERVICE_FEE_RECIPIENT)
+        );
+        assert_eq!(
+            resolve_service_fee_recipient(None, Some(""))?,
+            Some(DEFAULT_SERVICE_FEE_RECIPIENT)
+        );
+        assert_eq!(
+            resolve_service_fee_recipient(None, Some(&custom.to_string()))?,
+            Some(custom)
+        );
+        assert_eq!(resolve_service_fee_recipient(Some("1"), None)?, None);
+        assert_eq!(
+            resolve_service_fee_recipient(Some("true"), Some(&custom.to_string()))?,
+            None
+        );
+        assert!(resolve_service_fee_recipient(None, Some("not-a-pubkey")).is_err());
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 # Forever Magnet archive reference
 
-> Modified for Forever Magnet to use wallet-signed browser publication and make the reference Rust gateway fee opt-in.
+> Modified for Forever Magnet to use wallet-signed browser publication and align the reference Rust gateway fee to 0.005 SOL/MiB (with `FM_NO_FEE=1` opt-out).
 
 The [static frontend](web/HOSTING.md) compresses a local file with WebAssembly and uses the connected wallet to publish its archive through the IQLabs SDK. Open a share URL or Code-In signature and select **Download** to reconstruct and save the original file in the browser. Stock IQ Gateway serves the IQ Pages frontend and web-seeded .torrent files. Start with the [Surfpool demo](../demo/surfpool/README.md) for local testing.
 
@@ -35,7 +35,8 @@ In the browser release, stock IQ Gateway serves the HTTPS web seed using the pub
 | `FM_SOLANA_GENESIS_HASH` | Optional network pin for the native reference. |
 | `FM_SOLANA_FALLBACK_RPC` | Optional same-network read endpoint. A pinned mainnet HTTPS primary defaults to `https://api.mainnet-beta.solana.com`. An empty value disables automatic fallback. |
 | `FM_IQ_KEYPAIR` | Set to a Solana keypair JSON to enable publishing. Unset for a download-only gateway. |
-| `FM_SERVICE_FEE_RECIPIENT` | Optional Solana wallet public key. Unset or empty disables the application service fee. |
+| `FM_SERVICE_FEE_RECIPIENT` | Solana wallet public key for the `0.005 SOL / MiB` (`5,000,000` lamports/MiB) application service fee. Defaults to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7`. |
+| `FM_NO_FEE` | Set to `1` to opt out of the application service fee for local development or self-hosting. |
 | `FM_HTTP_BIND` | `127.0.0.1:8686` |
 | `FM_BT_BIND` | `127.0.0.1:6889` |
 | `FM_PUBLIC_URL` | `http://127.0.0.1:8686`, advertised in generated trackers and web seeds |

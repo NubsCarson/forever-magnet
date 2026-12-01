@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { IQ_IDL, PROGRAM_ID } from "@iqlabs-official/solana-sdk/contract";
+import type { WalletSigner } from "@iqlabs-official/solana-sdk/utils";
+import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { Buffer } from "buffer";
+import { catalogReference, catalogSigner, indexReference } from "../app/catalog.ts";
+import { directFeeFinalizer } from "../app/publisher.ts";
+import {
+  calculateUploadFeeLamports,
+  DEFAULT_SERVICE_FEE_RECIPIENT,
+  resolveCliUploadFee,
+} from "../app/upload-fee-config.ts";
+
+function makeLocalSigner(keypair: Keypair): WalletSigner {
+  return {
+    publicKey: keypair.publicKey,
+    async signTransaction(transaction) {
+      if (transaction instanceof Transaction) transaction.partialSign(keypair);
+      else transaction.sign([keypair]);
+      return transaction;
+    },
+    async signAllTransactions(transactions) {
+      return Promise.all(transactions.map((tx) => this.signTransaction(tx)));
+    },
+  };
+}
+
+function makeFinalizerTx(payer: PublicKey) {
+  const finalizer = IQ_IDL.instructions.find(({ name }) => name === "user_inventory_code_in");
+  assert.ok(finalizer, "Expected user_inventory_code_in in IQ IDL");
+  const tx = new Transaction({
+    feePayer: payer,
+    recentBlockhash: Keypair.generate().publicKey.toBase58(),
+  });
+  tx.add(new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [{ pubkey: payer, isSigner: true, isWritable: true }],
+    data: Buffer.from(finalizer.discriminator),
+  }));
+  return tx;
+}
+
+test("calculateUploadFeeLamports matches 0.005 SOL / MiB rounded up", () => {
+  assert.equal(calculateUploadFeeLamports(1), 5);
+  assert.equal(calculateUploadFeeLamports(512 * 1024 + 1), 2_500_005);
+  assert.equal(calculateUploadFeeLamports(1024 * 1024), 5_000_000);
+  assert.equal(calculateUploadFeeLamports(1024 * 1024 * 1024), 5_120_000_000);
+  assert.throws(() => calculateUploadFeeLamports(0), /positive/);
+  assert.throws(() => calculateUploadFeeLamports(-1), /positive/);
+  assert.throws(() => calculateUploadFeeLamports(1.5), /positive/);
+});
+
+test("resolveCliUploadFee defaults to USA treasury at 0.005 SOL/MiB and honors --no-fee / FM_NO_FEE", () => {
+  assert.deepEqual(resolveCliUploadFee(1024 * 1024, { env: {} }), {
+    recipient: DEFAULT_SERVICE_FEE_RECIPIENT,
+    lamports: 5_000_000,
+  });
+  // Blank env entries must not silently bypass the default fee.
+  assert.deepEqual(resolveCliUploadFee(512 * 1024 + 1, {
+    env: { VITE_FM_SERVICE_FEE_RECIPIENT: "", FM_SERVICE_FEE_RECIPIENT: "   " },
+  }), {
+    recipient: DEFAULT_SERVICE_FEE_RECIPIENT,
+    lamports: 2_500_005,
+  });
+  // Custom recipient override still uses 0.005 SOL / MiB.
+  const custom = Keypair.generate().publicKey.toBase58();
+  assert.deepEqual(resolveCliUploadFee(1024 * 1024, {
+    env: { FM_SERVICE_FEE_RECIPIENT: custom },
+  }), {
+    recipient: custom,
+    lamports: 5_000_000,
+  });
+  // Explicit --no-fee opt-out disables the fee.
+  assert.equal(resolveCliUploadFee(1024 * 1024, { noFee: true, env: {} }), null);
+  assert.equal(resolveCliUploadFee(1024 * 1024, { noFee: true, env: { FM_SERVICE_FEE_RECIPIENT: custom } }), null);
+  // Explicit FM_NO_FEE=1 / true env opt-out disables the fee.
+  assert.equal(resolveCliUploadFee(1024 * 1024, { env: { FM_NO_FEE: "1" } }), null);
+  assert.equal(resolveCliUploadFee(1024 * 1024, { env: { FM_NO_FEE: "true" } }), null);
+  assert.equal(resolveCliUploadFee(1024 * 1024, { env: { FM_NO_FEE: "YES" } }), null);
+  assert.notEqual(resolveCliUploadFee(1024 * 1024, { env: { FM_NO_FEE: "0" } }), null);
+});
+
+test("CLI finalization attaches atomic SystemProgram.transfer when charged and omits it with --no-fee", async () => {
+  const payer = Keypair.generate();
+  const signer = makeLocalSigner(payer);
+  const infoHash = "a".repeat(40);
+  const expectedCatalog = await catalogReference(infoHash);
+  const expectedBoard = await indexReference("forever-magnet:board:v1");
+
+  // Charged path (default)
+  const fee = resolveCliUploadFee(512 * 1024 + 1, { env: {} });
+  assert.ok(fee);
+  const chargedWriter = await catalogSigner(signer, infoHash, await directFeeFinalizer(signer, fee));
+  const chargedTx = await chargedWriter.signTransaction(makeFinalizerTx(payer.publicKey));
+  assert.ok(chargedTx instanceof Transaction);
+  assert.equal(chargedTx.instructions.length, 2);
+  const [finalizeIx, feeIx] = chargedTx.instructions;
+  assert.ok(finalizeIx && feeIx);
+  assert.ok(finalizeIx.keys.some(({ pubkey }) => pubkey.equals(expectedCatalog)));
+  assert.ok(finalizeIx.keys.some(({ pubkey }) => pubkey.equals(expectedBoard)));
+  assert.ok(feeIx.programId.equals(SystemProgram.programId));
+  assert.equal(feeIx.keys[0]?.pubkey.toBase58(), payer.publicKey.toBase58());
+  assert.equal(feeIx.keys[1]?.pubkey.toBase58(), DEFAULT_SERVICE_FEE_RECIPIENT);
+  assert.equal(feeIx.data.readUInt32LE(0), 2); // SystemProgram transfer discriminator
+  assert.equal(feeIx.data.readBigUInt64LE(4), 2_500_005n);
+  assert.ok(chargedTx.signature, "Charged finalization transaction must be signed");
+
+  // --no-fee path
+  const noFee = resolveCliUploadFee(512 * 1024 + 1, { noFee: true, env: {} });
+  assert.equal(noFee, null);
+  const freeWriter = await catalogSigner(signer, infoHash);
+  const freeTx = await freeWriter.signTransaction(makeFinalizerTx(payer.publicKey));
+  assert.ok(freeTx instanceof Transaction);
+  assert.equal(freeTx.instructions.length, 1);
+  assert.ok(freeTx.instructions.every(({ programId }) => !programId.equals(SystemProgram.programId)));
+  assert.ok(freeTx.instructions[0]?.keys.some(({ pubkey }) => pubkey.equals(expectedCatalog)));
+  assert.ok(freeTx.instructions[0]?.keys.some(({ pubkey }) => pubkey.equals(expectedBoard)));
+  assert.ok(freeTx.signature, "No-fee finalization transaction must still be signed");
+});
+
+test("directFeeFinalizer rejects invalid, self, or system recipients", async () => {
+  const payer = Keypair.generate();
+  const signer = makeLocalSigner(payer);
+  await assert.rejects(directFeeFinalizer(signer, { recipient: "bad-key", lamports: 5_000_000 }), /valid Solana public key/);
+  await assert.rejects(directFeeFinalizer(signer, { recipient: payer.publicKey.toBase58(), lamports: 5_000_000 }), /differ/);
+  await assert.rejects(
+    directFeeFinalizer(signer, { recipient: SystemProgram.programId.toBase58(), lamports: 5_000_000 }),
+    /differ/,
+  );
+  await assert.rejects(directFeeFinalizer(signer, { recipient: DEFAULT_SERVICE_FEE_RECIPIENT, lamports: 0 }), /positive/);
+});
+
+test("CLI --help documents --no-fee and omits removed workspace commands", () => {
+  const scriptPath = fileURLToPath(new URL("../scripts/forever-magnet.ts", import.meta.url));
+  const output = execFileSync(process.execPath, ["--import", "tsx", scriptPath, "--help"], { encoding: "utf8" });
+  assert.match(output, /--no-fee/);
+  assert.match(output, /FM_NO_FEE=1/);
+  assert.match(output, /USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7/);
+  assert.doesNotMatch(output, /\bworkspace\b/i);
+});

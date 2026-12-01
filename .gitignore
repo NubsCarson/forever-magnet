@@ -1,3 +1,5 @@
 /.localnet/
+/.spec-cache/
+/gen/
 /node_modules/
 /target/

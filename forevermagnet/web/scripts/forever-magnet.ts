@@ -14,24 +14,23 @@ const help = `Forever Magnet over Solana RPC
   find INFOHASH_OR_LINK                   Find a verified archive summary
   find --torrent FILE                      Search with a local v1 .torrent
   download INFOHASH_OR_LINK --out FILE     Verify and write one file
-  publish FILE [--torrent FILE]            Prepare and check for an existing archive
+  publish FILE [--torrent FILE]            Prepare, quote fee, and check for an existing archive
   list ARCHIVE_SIGNATURE                   Check or list a legacy archive by infohash
-  workspace WORKSPACE_ID                   Read an existing workspace and its first page
-  workspace WORKSPACE_ID --before CURSOR   Read the next page using its cursor or a live signature
 
   --rpc URL         Live RPC, default http://127.0.0.1:19109
   --ws URL          Optional confirmation socket, default local Surfpool socket
   --archive-rpc URL Optional indexed archive RPC on the same network
   --genesis HASH    Expected network genesis hash, required for writes
-  --root ID         IQ database root ID for workspace lookup
-  --owner PUBKEY    Expected IQ root owner for workspace lookup
   --wallet PATH     Local Solana keypair JSON, required with --send
   --send            Submit the requested write
   --another-copy    Allow publishing a second verified copy
+  --no-fee          Opt out of the 0.005 SOL / MiB Forever Magnet service fee (or set FM_NO_FEE=1)
   --streamed-web-seed  Add a web seed for files over 512 KiB with a compatible gateway
   --entry NAME      Select a file from a multi-file archive
   --codec PATH      Override the generated WASM codec file
 
+By default, publish --send includes the 0.005 SOL / MiB (5,000,000 lamports/MiB) atomic Forever Magnet fee
+to USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7 on finalization. Pass --no-fee or set FM_NO_FEE=1 for local dev.
 By default, files over 512 KiB are published for browser and CLI downloads.
 The commands also read their VITE_FM_* connection settings from the environment.`;
 
@@ -80,11 +79,11 @@ async function main() {
     allowPositionals: true,
     options: {
       help: { type: "boolean" }, rpc: { type: "string" }, ws: { type: "string" },
-      "archive-rpc": { type: "string" }, genesis: { type: "string" }, root: { type: "string" }, owner: { type: "string" },
+      "archive-rpc": { type: "string" }, genesis: { type: "string" },
       wallet: { type: "string" }, send: { type: "boolean" }, "another-copy": { type: "boolean" },
-      "streamed-web-seed": { type: "boolean" },
+      "no-fee": { type: "boolean" }, "streamed-web-seed": { type: "boolean" },
       torrent: { type: "string" }, out: { type: "string" }, entry: { type: "string" },
-      codec: { type: "string" }, before: { type: "string" },
+      codec: { type: "string" },
     },
   });
   if (!command || values.help) {
@@ -98,7 +97,6 @@ async function main() {
   if (values["streamed-web-seed"]) process.env.VITE_FM_STREAMED_WEB_SEEDS = "1";
   for (const [option, key] of [
     ["archive-rpc", "VITE_FM_HISTORY_RPC_URL"], ["genesis", "VITE_FM_GENESIS_HASH"],
-    ["root", "VITE_FM_WORKSPACE_ROOT"], ["owner", "VITE_FM_WORKSPACE_OWNER"],
   ] as const) {
     const value = values[option];
     if (value !== undefined) process.env[key] = value;
@@ -141,7 +139,9 @@ async function main() {
   }
 
   if (command === "publish" || command === "list") {
-    const { MAX_FILE_BYTES, prepareArchive, publishArchive, publishCatalogPointer } = await import("../app/publisher.ts");
+    const [{ MAX_FILE_BYTES, prepareArchive, publishArchive, publishCatalogPointer }, { resolveCliUploadFee }] = await Promise.all([
+      import("../app/publisher.ts"), import("../app/upload-fee-config.ts"),
+    ]);
     if (command === "list") {
       const archive = await loadChainArchive(args[0], signal, codec);
       const match = await findCatalogArchive(archive.info_hash, signal, { prepared: archive, codec });
@@ -161,29 +161,27 @@ async function main() {
     const file = new File([await payload.arrayBuffer()], basename(args[0]), { type: "application/octet-stream" });
     const torrent = values.torrent ? await openAsBlob(values.torrent) : undefined;
     const plan = await prepareArchive(file, { signal, codec, ...(torrent ? { metainfo: torrent } : {}) });
+    const directFee = resolveCliUploadFee(plan.bytes, { noFee: Boolean(values["no-fee"]), env: process.env });
     const match = await findCatalogArchive(plan.infoHash, signal, { prepared: plan, codec });
     const webSeed = plan.streamSeed ? "streamed" : plan.bytes <= OBJECT_LIMIT ? "single-object" : null;
     if (!values.send || (match.archive && !values["another-copy"])) {
       show({ name: plan.name, bytes: plan.bytes, infoHash: plan.infoHash, objects: plan.objectCount, webSeed,
+        appFeeLamports: directFee?.lamports ?? 0, feeRecipient: directFee?.recipient ?? null,
         existing: match.archive ? summary(match.archive) : null, incomplete: match.incomplete, sent: false });
       return;
     }
     if (match.incomplete) throw new Error("The catalog could not be checked before publishing.");
-    const id = await publishArchive(plan, await openWallet(values.wallet, GENESIS_HASH), [], signal, () => {});
+    const id = await publishArchive(plan, await openWallet(values.wallet, GENESIS_HASH), [], signal, () => {},
+      null, undefined, directFee);
     const archive = await loadChainArchive(id, signal, codec);
     if (archive.sha256 !== plan.sha256 || archive.bytes !== plan.bytes || archive.info_hash !== plan.infoHash) {
       throw new Error("The published archive differs from the prepared file.");
     }
-    show({ archive: summary(archive), webSeed, sent: true });
+    show({ archive: summary(archive), webSeed, appFeeLamports: directFee?.lamports ?? 0,
+      feeRecipient: directFee?.recipient ?? null, sent: true });
     return;
   }
 
-  if (command === "workspace") {
-    const { loadWorkspace, loadWorkspaceRows } = await import("../app/workspaces.ts");
-    const cursor: unknown = values.before?.startsWith("{") ? JSON.parse(values.before) : values.before;
-    show(cursor ? await loadWorkspaceRows(args[0], cursor, signal) : await loadWorkspace(args[0], signal));
-    return;
-  }
   throw new Error("Unknown command. Run with --help for usage.");
 }
 

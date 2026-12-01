@@ -1,5 +1,6 @@
 import type { ConnectionActions, Pane } from "./ui-types.ts";
 import type { BoardView } from "./board-location.ts";
+import type { WalletOption } from "./publisher.ts";
 import type { ReactNode } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import ConnectionSettings from "./connection-settings.tsx";
@@ -11,9 +12,13 @@ interface SiteHeaderProps extends ConnectionActions {
   busy: boolean;
   uploadPending: boolean;
   walletAddress: string | null;
+  walletName: string | null;
+  wallets: readonly WalletOption[];
+  walletPickerOpen: boolean;
+  onCloseWalletPicker(): void;
   connecting: boolean;
   walletError: ReactNode;
-  connect(): Promise<void>;
+  connect(walletId?: string): Promise<void>;
   disconnect(): Promise<void>;
   pane: Pane;
   boardView: BoardView;
@@ -23,13 +28,19 @@ interface SiteHeaderProps extends ConnectionActions {
   openPublish(): void;
 }
 
+function safeWalletIcon(icon?: string) {
+  return icon && (/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);/i.test(icon) || /^https:\/\//i.test(icon)) ? icon : undefined;
+}
+
 export default function SiteHeader({
-  busy, uploadPending, walletAddress, connecting, walletError, connect, disconnect,
+  busy, uploadPending, walletAddress, walletName, wallets, walletPickerOpen, onCloseWalletPicker,
+  connecting, walletError, connect, disconnect,
   goHome, openBrowse, openRecent, openPublish, pane, boardView,
   onSaveConnections, onResetConnections,
 }: SiteHeaderProps) {
   const about = useRef<HTMLDialogElement>(null);
   const closeAbout = useRef<HTMLButtonElement>(null);
+  const walletDialog = useRef<HTMLDialogElement>(null);
   const donationField = useRef<HTMLInputElement>(null);
   const donationRequest = useRef<symbol | null>(null);
   const help = useRef<HTMLDivElement>(null);
@@ -82,6 +93,16 @@ export default function SiteHeader({
   }, [menuFocus]);
 
   useEffect(() => {
+    const dialog = walletDialog.current;
+    if (!dialog) return;
+    if (walletPickerOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [walletPickerOpen]);
+
+  useEffect(() => {
     if (!menuFocus) return;
     function dismiss(event: PointerEvent) {
       if (!(event.target instanceof Node) || !help.current?.contains(event.target)) setMenuFocus(null);
@@ -117,7 +138,9 @@ export default function SiteHeader({
         </nav>
       <div className="commandbar-tools" role="group" aria-label="Site controls">
         {walletAddress ? <div className="commandbar-wallet">
-          <span title={walletAddress}>{surfpoolWalletEnabled && "Test wallet · "}{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+          <span title={walletName ? `${walletName} · ${walletAddress}` : walletAddress}>
+            {surfpoolWalletEnabled && "Test wallet · "}{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}
+          </span>
           <button type="button" className="classic-link wallet-disconnect" data-icon="disconnect" disabled={busy || connecting}
             onClick={() => void disconnect()}>Disconnect</button>
         </div> : <button type="button" className="classic-link" data-icon="key" aria-label={surfpoolWalletEnabled ? "Connect test wallet" : "Connect Wallet"} disabled={busy || connecting}
@@ -166,6 +189,28 @@ export default function SiteHeader({
       {walletError && <p className="error wallet-feedback" role="alert">{walletError}</p>}
       {settingsOpen && <ConnectionSettings busy={busy} onSaveConnections={onSaveConnections}
         onResetConnections={onResetConnections} onClose={closeSettings} />}
+      <dialog className="commandbar-dialog" ref={walletDialog} aria-labelledby="wallet-picker-title"
+        onCancel={(event) => { event.preventDefault(); onCloseWalletPicker(); }}>
+        <div className="commandbar-dialog-title"><h2 id="wallet-picker-title">Choose a Solana wallet</h2></div>
+        <div className="commandbar-dialog-body">
+          <p className="muted">Select a detected Wallet Standard or browser Solana wallet.</p>
+          <div className="wallet-picker-list">
+            {wallets.map((option) => {
+              const icon = safeWalletIcon(option.icon);
+              return <button key={option.id} type="button" className="wallet-picker-option"
+                disabled={busy || connecting} onClick={() => void connect(option.id)}>
+                {icon && <img src={icon} width="20" height="20" alt="" />}
+                <strong>{option.name}</strong>
+                <span>{option.standard ? "Wallet Standard" : "Browser wallet"}</span>
+              </button>;
+            })}
+          </div>
+          <div className="commandbar-dialog-actions">
+            <span />
+            <button type="button" data-icon="cross" onClick={onCloseWalletPicker}>Cancel</button>
+          </div>
+        </div>
+      </dialog>
       <dialog className="commandbar-dialog" ref={about} aria-labelledby="about-title">
         <div className="commandbar-dialog-title"><h2 id="about-title">About Forever Magnet</h2></div>
         <div className="commandbar-dialog-body">

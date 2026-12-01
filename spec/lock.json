@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "specs": {
+    "spec/archive/index.md": {
+      "@document": [
+        "5f2d472f489a"
+      ],
+      "## Story: Return to an archive": [
+        "d9c398876aea"
+      ],
+      "Story: Return to an archive / Archive links work without a wallet": [
+        "ac4b007d1a10",
+        "91ef79621dfc"
+      ],
+      "Story: Return to an archive / Pasted torrent links keep the archive verification boundary": [
+        "85c1d8de189a",
+        "1d8986c1fa83"
+      ],
+      "Story: Return to an archive / The app shows progress for active work": [
+        "fcc290d62058",
+        "6f1791d25041"
+      ],
+      "Story: Return to an archive / Share links open the selected item": [
+        "fd56b02e19da",
+        "0a0caa4f9159"
+      ],
+      "## Story: Download an archive from Solana": [
+        "24a9eb9e7355"
+      ],
+      "Story: Download an archive from Solana / The browser saves only verified payload bytes": [
+        "07ea42f40087",
+        "642da7198d0c"
+      ],
+      "## Story: Publish from the hosted frontend": [
+        "341c65437fac"
+      ],
+      "Story: Publish from the hosted frontend / A catalog lookup verifies a match before offering reuse": [
+        "4abca5050a66",
+        "0b975f55268e"
+      ],
+      "Story: Publish from the hosted frontend / Code-In writes require the connected wallet and the configured network": [
+        "8f731fb6d106",
+        "d5c40295ba0a"
+      ],
+      "Story: Publish from the hosted frontend / The browser collects one disclosed archive fee": [
+        "17a197aaa790",
+        "e2acbe249b46"
+      ],
+      "Story: Publish from the hosted frontend / A hosted release loads its assets from its own site inscription": [
+        "7f6c75ebb32a",
+        "1d792aec738e"
+      ],
+      "## Story: Browse the on-chain torrent board": [
+        "8f2f4610e1b5"
+      ],
+      "Story: Browse the on-chain torrent board / Board entries come from verified archive references": [
+        "9934b44cddcb",
+        "569d20dee942"
+      ],
+      "Story: Browse the on-chain torrent board / Public defaults route reads to the same network": [
+        "47dcf4dfe4a3",
+        "1e966529495c"
+      ],
+      "## Story: Export a torrent with an IQ web seed": [
+        "074b615ece95"
+      ],
+      "Story: Export a torrent with an IQ web seed / A web seed preserves the info dictionary and serves the verified original bytes": [
+        "7fec9aae871f",
+        "963ae2d5ee4e"
+      ],
+      "## Story: Recover the original torrent in the native test tool": [
+        "57696bf436f4"
+      ],
+      "Story: Recover the original torrent in the native test tool / A linked-list object reconstructs only from its complete, verified chunk chain": [
+        "396a3c9abafa",
+        "4ec911fc0764"
+      ],
+      "Story: Recover the original torrent in the native test tool / A storage block must match its declared length and both digests": [
+        "d9d94c5df487",
+        "ea9007a035b3"
+      ],
+      "Story: Recover the original torrent in the native test tool / Recovery of an existing torrent requires its original info dictionary": [
+        "45470ee4ae42",
+        "3225287f05b4"
+      ]
+    },
+    "spec/gateway/index.md": {
+      "@document": [
+        "2f9b5f1ef705"
+      ],
+      "## Story: Read a verified chunked file from a site": [
+        "b3413f2de57c"
+      ],
+      "Story: Read a verified chunked file from a site / A site entry commits to the file layout and every object": [
+        "8d757fed6f32",
+        "2a30822b2b1b"
+      ],
+      "Story: Read a verified chunked file from a site / HTTP serves a bounded response": [
+        "85207f77655a",
+        "05f13b92033b"
+      ],
+      "Story: Read a verified chunked file from a site / Verified objects survive a gateway restart": [
+        "5165e3eaaf9d",
+        "e434c084013c"
+      ]
+    },
+    "spec/hosting/index.md": {
+      "@document": [
+        "020b398007ad"
+      ],
+      "## Story: Use the app from a static host": [
+        "88cc5a91695f"
+      ],
+      "Story: Use the app from a static host / Static assets and Solana RPC are sufficient for runtime operations": [
+        "68da385b45ed",
+        "c73130904c10"
+      ],
+      "Story: Use the app from a static host / Connection overrides keep the site's network": [
+        "3e5be0209da5",
+        "ea41ba6ad564"
+      ],
+      "Story: Use the app from a static host / Gateways can accelerate reads without authorizing writes": [
+        "324a5056bf7f",
+        "e29f6c9508b6"
+      ],
+      "## Story: Rehearse archives from the intended HTTPS origin": [
+        "aa8270ad9be5"
+      ],
+      "Story: Rehearse archives from the intended HTTPS origin / The transport check requires both RPCs and the older samples": [
+        "aa8a2f96a45a",
+        "0ad0ad422c37"
+      ],
+      "## Story: Open the app from its inscription": [
+        "c550d90a1f12"
+      ],
+      "Story: Open the app from its inscription / Browser assets resolve within the requested manifest": [
+        "1f93d822559f",
+        "cbe3f17efc9c"
+      ],
+      "Story: Open the app from its inscription / Local staging publishes through Surfpool on loopback": [
+        "6cdbb4f7e81e",
+        "d089e5a011e4"
+      ],
+      "Story: Open the app from its inscription / Local staging reuses only identical assets": [
+        "242896ed42e7",
+        "9aab66484c99"
+      ],
+      "Story: Open the app from its inscription / Donation is a separate action": [
+        "13694d2ffd8d",
+        "2dda84993f11"
+      ]
+    },
+    "spec/index.md": {
+      "@document": [
+        "a7f8913c2a78"
+      ]
+    }
+  },
+  "contracts": {},
+  "unproved": {}
+}

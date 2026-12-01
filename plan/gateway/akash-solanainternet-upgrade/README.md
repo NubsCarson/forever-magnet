@@ -165,30 +165,22 @@ Because PR `#40` stores verified chunked objects in an isolated subdirectory (`$
 If `gateway.solanainternet.com` is degraded or you need an immediate workaround without touching Akash:
 
 1. **Normal browsing, search, and browser Downloads already work automatically:**
-   - In `.env.pages-paid-streaming`, `DEFAULT_CONNECTION_SETTINGS.gateway` is **`https://gateway.iqlabs.dev`** (not `gateway.solanainternet.com`), and all verified browser downloads fall back directly to Solana RPC (`PublicNode` + Solana public fallback).
-2. **Overriding the BitTorrent web-seed gateway in UI Settings (`forevermagnet/web/app/gateway.ts:113-120`):**
-   - Open **Settings -> Connection settings -> Primary gateway** and enter any healthy compatible gateway URL (for example a backup gateway running PR `#40`), then click **Save**. The app checks `GET <gateway>/health` before applying and immediately routes both reads and new web-seed `.torrent` exports to that gateway.
-   - **Important code-verified caveat (`gateway.ts:116-117`):**
-     ```ts
-     const selected = value ?? (gateway && gateway !== DEFAULT_CONNECTION_SETTINGS.gateway
-       ? gateway : defaultSeedGateway || gateway);
-     ```
-     In the `pages-paid-streaming` build, `DEFAULT_CONNECTION_SETTINGS.gateway` is `https://gateway.iqlabs.dev` while `VITE_FM_WEB_SEED_GATEWAY_URL` is `https://gateway.solanainternet.com`.
-     - Therefore, typing `https://gateway.iqlabs.dev` into **Primary gateway** leaves `gateway === DEFAULT_CONNECTION_SETTINGS.gateway`, so `.torrent` web seeds **still** target `https://gateway.solanainternet.com` (and `gateway.iqlabs.dev` currently does not have PR `#40` merged for >512 KiB chunked `/site` anyway).
-     - To route web seeds away from `gateway.solanainternet.com` with zero deploy:
-       - **For >512 KiB streamed web seeds:** enter a *different* PR `#40`-capable gateway URL in **Settings -> Primary gateway**.
-       - **For <=512 KiB single-object web seeds on `gateway.iqlabs.dev`:** use the pinned stock-gateway ZIP (`dc6bdf70e4a5b8323a1ad86d74a372996dbd7041`), which has `VITE_FM_WEB_SEED_GATEWAY_URL` unset and uses `https://gateway.iqlabs.dev` natively.
-       - **For wallet-free file recovery with zero gateway dependency:** clear **Primary gateway** in **Settings** (or use **Download** directly on any archive page) to read 100% via Solana RPC.
+   - In `.env.pages-paid-streaming`, `DEFAULT_CONNECTION_SETTINGS.gateway` is **`https://gateway.iqlabs.dev`** with **`https://gateway.solanainternet.com`** as secondary fallback, and all verified browser downloads fall back directly to Solana RPC (`PublicNode` + Solana public fallback).
+2. **Overriding the BitTorrent web-seed gateway in UI Settings (`forevermagnet/web/app/gateway.ts`):**
+   - Open **Settings -> Connection settings -> Primary gateway** and enter any healthy compatible gateway URL (for example a backup gateway running PR `#40`), or check **Use primary gateway for BitTorrent web seeds** to explicitly route web seeds to `https://gateway.iqlabs.dev` (for `<=512 KiB` single-object seeds), then click **Save**. You can also apply a gateway from **Upload -> Advanced**.
+   - Changing only Solana RPC settings preserves the default `https://gateway.solanainternet.com` streaming web-seed gateway.
+   - Clearing **Primary gateway** in **Settings** disables web-seed exports cleanly and reads 100% via Solana RPC without falling back to `gateway.solanainternet.com`.
+   - Clicking **Restore defaults** restores `https://gateway.iqlabs.dev` for reads and `https://gateway.solanainternet.com` for streaming web seeds.
 
 ---
 
 ## 6. Code-Verified Fee Comparison (CLI / `skill.md` vs Browser)
 
-Verified directly in `forevermagnet/web/app/upload-fee-config.ts`, `upload-fee.ts`, `publisher.ts`, and `scripts/forever-magnet.ts`:
+Verified directly in `forevermagnet/web/app/upload-fee-config.ts`, `upload-fee.ts`, `publisher.ts`, `scripts/forever-magnet.ts`, and `forevermagnet/src/iq.rs`:
 
 | Surface | Forever Magnet Service Fee | Fee Recipient | Protocol / Network Fees |
 | --- | --- | --- | --- |
-| **CLI (`scripts/forever-magnet.ts`) & `skill.md` agent guide** | **0 SOL** (`ARCHIVE_UPLOAD_FEE_ENABLED` requires `typeof window !== "undefined"` in `upload-fee-config.ts:5`; CLI calls `publishArchive` without `quote`/`session`) | None | Standard IQ Code-In fees + Solana tx/rent fees only |
+| **CLI (`scripts/forever-magnet.ts`) & `skill.md` agent guide** | **0.005 SOL / MiB** (`5,000,000` lamports / MiB, rounded up) settled atomically on finalization by default; explicit `--no-fee` or `FM_NO_FEE=1` opt-out for local dev / self-hosters | `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` (default; `None` with `--no-fee` / `FM_NO_FEE=1`) | Standard IQ Code-In fees + Solana tx/rent fees |
 | **Browser paid Pages build (`.env.pages-paid-streaming`)** | **0.005 SOL / MiB** (`5,000,000` lamports per `1,048,576` original file bytes, rounded up to nearest lamport = `5.12 SOL / GiB`) settled atomically with the final archive manifest transaction | `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` (kept as-is; also shown in donation footer) | Standard IQ Code-In fees + Solana tx/rent fees; unused spendable burner balance returned to funding wallet |
 | **Browser downloads, browsing, search, catalog reuse** | **0 SOL** | None | None (read-only) |
 

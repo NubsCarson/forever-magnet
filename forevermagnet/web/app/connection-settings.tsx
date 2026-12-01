@@ -1,7 +1,7 @@
 import type { ConnectionActions } from "./ui-types.ts";
 import { errorMessage } from "./validation.ts";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { connectionSettings, gatewayOrigin } from "./gateway.ts";
+import { connectionSettings, DEFAULT_WEB_SEED_GATEWAY, gatewayOrigin } from "./gateway.ts";
 import PendingStatus from "./pending-status.tsx";
 import "./connection-settings.css";
 
@@ -78,8 +78,21 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
           <label htmlFor={`${id}-gateway`}>Primary gateway</label>
           <input id={`${id}-gateway`} ref={gatewayField} type="url" value={values.gateway}
             placeholder="https://gateway.example.org" spellCheck={false} autoComplete="off"
-            onChange={(event) => { setValues({ ...values, gateway: event.target.value }); setFeedback(null); }} />
+            onChange={(event) => {
+              setValues({ ...values, gateway: event.target.value, customGateway: true });
+              setFeedback(null);
+            }} />
         </div>
+        {DEFAULT_WEB_SEED_GATEWAY && values.gateway.trim().replace(/\/+$/, "") !== DEFAULT_WEB_SEED_GATEWAY && (
+          <label className="connection-web-seed-toggle">
+            <input type="checkbox" checked={Boolean(values.customGateway)}
+              onChange={(event) => {
+                setValues({ ...values, customGateway: event.target.checked });
+                setFeedback(null);
+              }} />
+            <span>Use primary gateway for BitTorrent web seeds (overrides default <code>{DEFAULT_WEB_SEED_GATEWAY}</code>)</span>
+          </label>
+        )}
         {values.fallbacks.length > 0 && <ol className="connection-fallbacks" aria-label="Fallback gateways">
           {values.fallbacks.map((endpoint) => <li key={endpoint}><code>{endpoint}</code>
             <button type="button" data-icon="cross" aria-label={`Remove fallback ${endpoint}`} onClick={() => {

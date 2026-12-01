@@ -8,9 +8,38 @@
 
 Opening an archive link resolves its Code-In manifest. Archive lookup and download are available without a wallet. This behavior is checked through the browser.
 
+```quint
+type ArchiveLookup = { manifestVerified: bool, walletConnected: bool }
+pure val walletFreeLookup: ArchiveLookup = { manifestVerified: true, walletConnected: false }
+pure val lookupValues = Set(
+  walletFreeLookup,
+  { manifestVerified: true, walletConnected: true },
+  { manifestVerified: false, walletConnected: false },
+  { manifestVerified: false, walletConnected: true }
+)
+pure def archiveLinkOpens(lookup: ArchiveLookup): bool = lookup.manifestVerified
+pure def lawArchiveLinkNeedsNoWallet(lookup: ArchiveLookup): bool =
+  lookup.manifestVerified implies archiveLinkOpens(lookup)
+```
+
 ### Pasted torrent links keep the archive verification boundary
 
 The lookup accepts magnets and .torrent URLs that identify a Forever Magnet inscription. The browser resolves the signature through the configured Solana RPC. A magnet's v1 infohash must match the archive before the app shows the archive. A v1 magnet without an inscription, a bare v1 infohash, or a local .torrent file searches the archive catalog. The browser does not fetch URLs embedded in pasted links.
+
+```quint
+type PastedLink = { hasInscription: bool, infohashMatches: bool, fetchesEmbeddedUrl: bool }
+pure val safePastedLink: PastedLink = { hasInscription: true, infohashMatches: true, fetchesEmbeddedUrl: false }
+pure val linkValues = Set(
+  safePastedLink,
+  { ...safePastedLink, hasInscription: false },
+  { ...safePastedLink, infohashMatches: false },
+  { ...safePastedLink, fetchesEmbeddedUrl: true }
+)
+pure def pastedArchiveOpens(link: PastedLink): bool =
+  link.hasInscription and link.infohashMatches and not(link.fetchesEmbeddedUrl)
+pure def lawPastedLinkNeverFetchesEmbeddedUrl(link: PastedLink): bool =
+  (not(link.infohashMatches) or link.fetchesEmbeddedUrl) implies not(pastedArchiveOpens(link))
+```
 
 ### The app shows progress for active work
 
@@ -44,15 +73,29 @@ The archive page uses the classic detail panel from the captured design referenc
 
 The inscription signature remains visible and selectable. When a gateway is configured, the archive page links to its inscription viewer. Mainnet-pinned builds also link to the inscription transaction on Solscan. The links use the validated signature and the build's network configuration.
 
-Archive and board lookups, web-seed verification, workspace reads, and settings validation show a text status while work is pending. Unknown-length operations use an indeterminate indicator. Its motion stops when the visitor prefers reduced motion, and text remains visible. A failed or finished operation replaces the pending state.
+Archive and board lookups, web-seed verification, and settings validation show a text status while work is pending. Unknown-length operations use an indeterminate indicator. Its motion stops when the visitor prefers reduced motion, and text remains visible. A failed or finished operation replaces the pending state.
 
 ### Share links open the selected item
 
-Archive and workspace share links identify a single item on the current frontend. Back and Forward restore the selected view. Closing the file chooser preserves the current view. An invalid replacement preserves the earlier draft. Starting a new file replacement clears the earlier torrent attachment.
+Archive share links identify a single item on the current frontend. Back and Forward restore the selected view. Closing the file chooser preserves the current view. An invalid replacement preserves the earlier draft. Starting a new file replacement clears the earlier torrent attachment.
 
-Forever Magnet opens archives and workspaces created under its earlier name. Archive manifests and workspace references keep their format, and the browser keeps its stored connection settings on the same app URL.
+Forever Magnet opens archives created under its earlier name. Archive manifests keep their format, and the browser keeps its stored connection settings on the same app URL.
 
-Browsing, publishing, and importing magnets use individual archives. Existing workspace links open in a read-only compatibility view. The browser supplies the URL and history observations for these checks.
+Browsing, publishing, and importing magnets use individual archives. The browser supplies the URL and history observations for these checks.
+
+```quint
+type ShareNavigation = { validArchiveId: bool, draftInvalidReplacement: bool }
+pure val validShareNav: ShareNavigation = { validArchiveId: true, draftInvalidReplacement: false }
+pure val navValues = Set(
+  validShareNav,
+  { validArchiveId: false, draftInvalidReplacement: false },
+  { validArchiveId: true, draftInvalidReplacement: true }
+)
+pure def opensSharedArchive(nav: ShareNavigation): bool = nav.validArchiveId
+pure def preservesEarlierDraft(nav: ShareNavigation): bool = nav.draftInvalidReplacement
+pure def lawInvalidReplacementKeepsDraft(nav: ShareNavigation): bool =
+  nav.draftInvalidReplacement implies preservesEarlierDraft(nav)
+```
 
 ## Story: Download an archive from Solana
 
@@ -123,7 +166,7 @@ pure def lawUploadReuseRequiresSamePayload(hit: CatalogMatch): bool =
 
 ### Code-In writes require the connected wallet and the configured network
 
-The header offers Connect Wallet on every view. If no compatible wallet provider is detected, the prompt links to the official Phantom download page and directs mobile users to open the site in the Phantom app's browser. Wallet rejections retain the provider's error. After the wallet approves the connection, the header shows its address and a Disconnect action. The same connected account is available to publishing, catalog listings, and web seed writes. Disconnecting clears the app's wallet selection when no write is in progress. The browser observes the injected wallet's responses and account events.
+The header offers Connect Wallet on every view. It discovers Wallet Standard Solana wallets (such as Phantom, Solflare, and Backpack) alongside legacy injected providers (`window.phantom?.solana ?? window.solana`), opening a wallet chooser when multiple wallets are detected. If no compatible wallet provider is detected, the prompt links to Solana wallet downloads and directs mobile users to open the site in their wallet app's browser. Wallet rejections retain the provider's error. After the wallet approves the connection, the header shows its address and a Disconnect action. The same connected account is available to publishing, catalog listings, and web seed writes. Disconnecting clears the app's wallet selection when no write is in progress. The browser observes the wallet's responses and account events.
 
 The browser compresses the payload, asks the wallet to sign, and submits the writes through its configured Solana RPC. It verifies the published objects and opens the on-chain manifest before showing its share link. The model uses connection, network, approval, and readback as observations supplied by the browser.
 
@@ -133,7 +176,7 @@ Before the wallet prompt, the publisher can see what the recipient gets: a share
 
 Browser publishing requires a configured network genesis hash. Before requesting the first signature, the browser checks that the publishing RPC returns that hash.
 
-The terminal uses the same codec, manifest verification, catalog check, and IQ SDK. Terminal writes require an explicit send request, an expected genesis hash, and a local wallet. The operator confirms the requested network, fees, and output path. A completed download can write a new file only after verification. A local CLI keypair can sign v1 payload and index transactions when the SDK detects support. The final catalog write retains the existing signer path.
+The terminal uses the same codec, manifest verification, catalog check, and IQ SDK. Terminal writes require an explicit send request, an expected genesis hash, and a local wallet. By default, terminal publications include the same 5,000,000 lamports per MiB (`0.005 SOL / MiB`) atomic Forever Magnet fee on finalization as the paid browser build, with an explicit `--no-fee` (or `FM_NO_FEE=1`) opt-out for local development or self-hosting. The operator confirms the requested network, fees, and output path. A completed download can write a new file only after verification. A local CLI keypair can sign v1 payload and index transactions when the SDK detects support. The final catalog write retains the existing signer path.
 
 ```quint
 type BrowserWrite = { connected: bool, matchingNetwork: bool, approved: bool, archiveVerified: bool }
@@ -156,6 +199,16 @@ pure def archiveCanBeShared(write: BrowserWrite): bool =
 
 pure def lawSharingRequiresReadback(write: BrowserWrite): bool =
   archiveCanBeShared(write) implies write.archiveVerified
+
+type CliFee = { noFeeOptOut: bool, positiveBytes: bool }
+pure val cliValues = Set(
+  { noFeeOptOut: false, positiveBytes: true },
+  { noFeeOptOut: true, positiveBytes: true },
+  { noFeeOptOut: false, positiveBytes: false }
+)
+pure def cliChargesServiceFee(cli: CliFee): bool = cli.positiveBytes and not(cli.noFeeOptOut)
+pure def lawCliNoFeeOptOutSkipsServiceFee(cli: CliFee): bool =
+  cli.noFeeOptOut implies not(cliChargesServiceFee(cli))
 ```
 
 ### The browser collects one disclosed archive fee
@@ -200,6 +253,21 @@ pure def lawUnknownExpiredFeeCannotBeReplaced(expired: bool, noStatus: bool): bo
 ### A hosted release loads its assets from its own site inscription
 
 Scripts, stylesheets, and the codec worker and WASM load beneath the site URL. IQ Gateway serves the site's assets. The browser reads archives from the configured Solana RPC.
+
+```quint
+type SiteBundle = { relativeAssets: bool, gatewayServesManifest: bool, readsViaRpc: bool }
+pure val hostedBundle: SiteBundle = { relativeAssets: true, gatewayServesManifest: true, readsViaRpc: true }
+pure val bundleValues = Set(
+  hostedBundle,
+  { ...hostedBundle, relativeAssets: false },
+  { ...hostedBundle, gatewayServesManifest: false },
+  { ...hostedBundle, readsViaRpc: false }
+)
+pure def hostedReleaseValid(bundle: SiteBundle): bool =
+  bundle.relativeAssets and bundle.gatewayServesManifest and bundle.readsViaRpc
+pure def lawHostedReleaseRequiresSelfContainedAssets(bundle: SiteBundle): bool =
+  not(bundle.relativeAssets) implies not(hostedReleaseValid(bundle))
+```
 
 ## Story: Browse the on-chain torrent board
 

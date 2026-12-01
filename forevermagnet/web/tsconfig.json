@@ -15,6 +15,7 @@
   "include": [
     "app",
     "scripts",
+    "tests",
     "main.tsx",
     "vite.config.ts"
   ],

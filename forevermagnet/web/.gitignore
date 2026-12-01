@@ -1,4 +1,5 @@
 /dist/
 /dist-mainnet-rehearsal/
+/dist-pages-paid-streaming/
 /.env.mainnet-rehearsal.local
 /public/forevermagnet-codec.wasm.gz

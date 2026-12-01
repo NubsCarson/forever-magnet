@@ -10,6 +10,7 @@ export interface ConnectionSettings {
   readonly archive: string;
   readonly gateway: string;
   readonly fallbacks: readonly string[];
+  readonly customGateway?: boolean;
 }
 
 type SolanaSignature = string & { readonly __solanaSignature: unique symbol };
@@ -33,12 +34,21 @@ export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
 export const surfpoolWalletEnabled = typeof __FM_SURFPOOL_WALLET__ !== "undefined" && __FM_SURFPOOL_WALLET__
   && typeof window !== "undefined" && window.location.origin === "http://127.0.0.1:19114";
 const mainnet = GENESIS_HASH === MAINNET_GENESIS;
+export const DEFAULT_MAINNET_GATEWAY = "https://gateway.iqlabs.dev";
+export const DEFAULT_MAINNET_FALLBACK_GATEWAY = "https://gateway.solanainternet.com";
+export const DEFAULT_WEB_SEED_GATEWAY = (appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
+const defaultGateway = (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? DEFAULT_MAINNET_GATEWAY : "")).trim().replace(/\/+$/, "");
 export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
   rpc: appEnvironment.VITE_FM_RPC_URL?.trim() || (mainnet ? PUBLIC_LIVE_RPC : ""),
   websocket: (appEnvironment.VITE_FM_RPC_WS_URL || "").trim(),
   archive: (appEnvironment.VITE_FM_HISTORY_RPC_URL || "").trim(),
-  gateway: (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? "https://gateway.iqlabs.dev" : "")).trim().replace(/\/+$/, ""),
-  fallbacks: Object.freeze([]),
+  gateway: defaultGateway,
+  fallbacks: Object.freeze(
+    mainnet && defaultGateway !== DEFAULT_MAINNET_FALLBACK_GATEWAY
+      ? [DEFAULT_MAINNET_FALLBACK_GATEWAY]
+      : [],
+  ),
+  customGateway: false,
 });
 const basePath = typeof document === "undefined" ? "" : new URL(".", document.baseURI).pathname;
 const SETTINGS_KEY = `forever-seed:connections:v1:${GENESIS_HASH || "read-only"}:${basePath}`;
@@ -80,12 +90,16 @@ function normalizeConnectionSettings(settings: unknown): ConnectionSettings {
     if (typeof url !== "string") throw new Error("Invalid fallback gateway URL.");
     return gatewayOrigin(url);
   }).filter((url) => url !== primary);
+  const customGateway = typeof input.customGateway === "boolean"
+    ? input.customGateway
+    : primary !== DEFAULT_CONNECTION_SETTINGS.gateway;
   return Object.freeze({
     rpc: checkedEndpoint(rpc),
     websocket: websocket ? checkedEndpoint(websocket, "Solana WebSocket", true) : "",
     archive: archive ? checkedEndpoint(archive, "Archive RPC") : "",
     gateway: primary,
     fallbacks: Object.freeze([...new Set(fallbacks)]),
+    customGateway,
   });
 }
 
@@ -111,12 +125,39 @@ export function inscriptionLinks(signature: string) {
 }
 
 export function webSeedGateway(value?: string) {
-  const { gateway } = connectionSettings;
-  const defaultSeedGateway = appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL?.trim();
-  const selected = value ?? (gateway && gateway !== DEFAULT_CONNECTION_SETTINGS.gateway
-    ? gateway : defaultSeedGateway || gateway);
+  if (value !== undefined) {
+    if (!value.trim()) throw new Error("Set an IQ Gateway in Settings to use a web seed.");
+    return gatewayOrigin(value.trim());
+  }
+  const { gateway, customGateway } = connectionSettings;
+  const defaultSeedGateway = (appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL ?? "").trim();
+  const selected = customGateway ? gateway : (defaultSeedGateway || gateway);
   if (!selected.trim()) throw new Error("Set an IQ Gateway in Settings to use a web seed.");
   return gatewayOrigin(selected.trim());
+}
+
+export async function notifyGatewayTable(tablePda: string, txSignature: string, signer?: string, signal?: AbortSignal) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(tablePda) || !validSignature(txSignature)) return;
+  const gateways = [...new Set([connectionSettings.gateway, ...connectionSettings.fallbacks].filter(Boolean))];
+  if (!gateways.length) return;
+  const body = JSON.stringify({ txSignature, ...(signer ? { signer } : {}) });
+  await Promise.allSettled(gateways.map(async (gateway) => {
+    let origin: string;
+    try { origin = gatewayOrigin(gateway); }
+    catch { return; }
+    try {
+      const timeout = AbortSignal.timeout(4_000);
+      const response = await fetch(`${origin}/table/${encodeURIComponent(tablePda)}/notify`, {
+        method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      await response.body?.cancel().catch(() => {});
+    } catch { /* Best-effort cache notification must never fail a confirmed write. */ }
+  }));
 }
 
 export async function readGateway<T>(path: string, byteLimit: number, signal: AbortSignal,

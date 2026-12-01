@@ -17,13 +17,15 @@ npm run preview
 
 **Download** opens a Code-In archive through `VITE_FM_RPC_URL`, reconstructs and checks it in the browser, and saves the selected file. The RPC must allow browser requests from the app origin and retain the inscription transactions and any linked history. No wallet is needed. The example builds a viewer. Set the expected genesis hash to enable wallet writes to a known network.
 
-Use **Connect Wallet** in the header to connect a compatible browser wallet. It shows the selected address and a **Disconnect** action. By default the wallet signs the IQ Code-In browser uploads directly.
+Use **Connect Wallet** in the header to connect a Wallet Standard Solana wallet (such as Phantom, Solflare, or Backpack) or a compatible legacy browser wallet. When multiple wallets are detected, the header opens a wallet chooser. It shows the selected address and a **Disconnect** action. By default the wallet signs the IQ Code-In browser uploads directly.
 
-### Browser upload fees
+### Upload fees (browser & CLI)
 
-Set `VITE_FM_SERVICE_FEE_RECIPIENT` to a funded Solana wallet on the build's pinned network to enable a Forever Magnet fee of 0.005 SOL per MiB of original file data, rounded up to a lamport. The browser shows the fee, maximum burner funding, and any first-time IQ account rent before authorizing a deposit. A resumed funding session keeps its saved quote. IQ account rent stays in the IQ accounts. The browser returns the burner's spendable remainder to the same funding wallet, less the return transaction fee. **Return unused funds** is available on the Publish page for an interrupted upload.
+Set `VITE_FM_SERVICE_FEE_RECIPIENT` to a funded Solana wallet on the build's pinned network to enable a Forever Magnet fee of 0.005 SOL per MiB (`5,000,000` lamports/MiB) of original file data, rounded up to a lamport. The browser shows the fee, maximum burner funding, and any first-time IQ account rent before authorizing a deposit. A resumed funding session keeps its saved quote. IQ account rent stays in the IQ accounts. The browser returns the burner's spendable remainder to the same funding wallet, less the return transaction fee. **Return unused funds** is available on the Publish page for an interrupted upload.
 
-The wallet signs a message to unlock its reusable, site- and network-specific burner and a transaction to fund it. For hosted paid uploads, set `VITE_FM_UPLOAD_FEE_ORIGIN` to the app's dedicated HTTPS origin, using scheme and hostname with no trailing slash. Verify that the hostname serves only the approved app and its assets. A vanity hostname may still expose the gateway's shared `/site` routes and let other sites use the same browser storage. Loopback development works without this setting. Keep using the same origin and browser profile to resume an interrupted upload. A paid upload collects the service fee atomically with its final Code-In manifest. The fee applies to this browser publish flow. An existing archive can be reused without creating an on-chain write.
+The CLI (`scripts/forever-magnet.ts`) and `/skill.md` agent guide default to the same `0.005 SOL / MiB` (`5,000,000` lamports/MiB) atomic fee paid to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` on archive finalization. Local dev and self-hosters can opt out explicitly with `--no-fee` or `FM_NO_FEE=1`.
+
+The wallet signs a message to unlock its reusable, site- and network-specific burner and a transaction to fund it. For hosted paid uploads, set `VITE_FM_UPLOAD_FEE_ORIGIN` to the app's dedicated HTTPS origin, using scheme and hostname with no trailing slash. Verify that the hostname serves only the approved app and its assets. A vanity hostname on shared IQ Wide Web (`*.sol.site`) MUST block direct `/site/*` (and `/table/*`, `/api/*`) routes so arbitrary on-chain `/site/<txId>` trees cannot execute same-origin JS and access browser storage. Loopback development works without this setting. Keep using the same origin and browser profile to resume an interrupted upload. A paid upload collects the service fee atomically with its final Code-In manifest. An existing archive can be reused without creating an on-chain write.
 
 ## Archive links and magnet lookups
 
@@ -55,20 +57,17 @@ A new paid browser upload uses the IQ SDK's v1 profile for payload and index obj
 
 The export includes root `iqpages.json` with `index.html` as its entry. The contents of `dist/` are the IQ Git site tree. The local `--git-tree` proof exercises the IQ Git tree structure and blob encoding through stock IQ Gateway. [IQ Git Pages format](https://github.com/IQCoreTeam/iq-git-cli#pages)
 
-## `forevermagnet.sol`
+## `forevermagnet.sol` and `forevermagnet.sol.site`
 
-Use the SNS name as the entry point to a reviewed release. The local Surfpool manifest rehearses the same static site format. Launch requires a Mainnet manifest and the domain owner's approval to change the SNS record.
+Use the SNS name as the entry point to a reviewed IQ Git Pages release. The local Surfpool manifest rehearses the same static site format. Launch requires a Mainnet IQ Git Pages deployment (`iqgit -n mainnet pages deploy`) and the domain owner's approval to configure the SNS records.
 
-1. Prepare the Mainnet browser build for the actual HTTPS origin. For a shared IQ Gateway site URL, use `FM_REHEARSAL_ORIGIN=https://gateway.iqlabs.dev` for the RPC CORS checks. Test the dedicated HTTPS origin separately before enabling the browser upload fee. Stage the build locally and finish the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
-2. After the release is authorized, publish the reviewed static build as a Mainnet IQ site. Check the exact entry and assets on the gateway. Use the confirmed Mainnet site manifest signature in the SNS **URL** record on `forevermagnet.sol`.
-
-   ```text
-   https://gateway.iqlabs.dev/site/<MAINNET_SITE_MANIFEST_SIGNATURE>/index.html
-   ```
-
-3. Open `forevermagnet.sol` in an SNS-enabled browser and check the DNS-compatible IQ Gateway resolver. Confirm that both reach the reviewed entry. Copy an archive link from the app, open it in a wallet-free browser, and verify the downloaded bytes. The app creates links on the HTTPS URL that serves it. [IQ Gateway resolver](https://gateway.iqlabs.dev/sns/forevermagnet.sol/record) · [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
-
-`forevermagnet.sol.site` is an optional follow-up for a branded HTTPS origin. IQ Gateway documents a CNAME to `sns.iqlabs.dev`. Its public API also describes a TLS gate that requires an SNS host-routing pointer. Confirm the appropriate pointer and TLS setup with the gateway operator before changing those records. If enabled, repeat the RPC CORS, asset, and share-link checks on that HTTPS origin. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
+1. Prepare the Mainnet browser build for the actual HTTPS origin (`https://forevermagnet.sol.site` for the paid `pages-paid-streaming` build). Test RPC CORS against that origin and complete the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
+2. **Origin-isolation prerequisite (`iq-wide-web` `/site/*`):** Live `iq-wide-web` (`browser.iqlabs.dev`) currently excludes `/site/*` (as well as `/table/*` and `/api/*`) from its `*.sol.site` host-routing middleware matcher (`src/proxy.ts`). Until `iq-wide-web` blocks direct `/site/*` requests on `*.sol.site` hosts (or the paid origin is hosted on a dedicated isolated vhost/CDN), arbitrary on-chain `/site/<txId>` trees could run on the same origin and share `localStorage` with the paid upload burner. Do **not** open paid uploads on `https://forevermagnet.sol.site` until `GET https://forevermagnet.sol.site/site/<anyTxId>` is confirmed blocked (`404`).
+3. Configure `forevermagnet.sol` for live IQ Pages (`*.sol.site`) routing using the repo's commit-table PDA `commitTablePda(owner, "forever-magnet")` (`git_commits:<owner>:forever-magnet`, printed by `iqgit -n mainnet pages status`):
+   - **DNS / Sol.site CNAME** (via sns.id *Configure Sol.site*): `CNAME` → `sns.iqlabs.dev`
+   - **SNS pointer record** (**required for `/sns/tls-check` and `iq-wide-web` host routing**): set `Record.SOL` (preferred) or `Record.TXT` (fallback) to `commitTablePda(owner, "forever-magnet")`.
+   - **Do NOT rely on `Record.Url` for `.sol.site`:** Setting `Record.Url` to `https://gateway.iqlabs.dev/site/<sig>/index.html` **fails** IQ Gateway's `/sns/tls-check` (`403 Forbidden`) and `iq-wide-web`'s `*.sol.site` host router, and pins one static tree instead of following `iqgit push`. `Record.Url` is legacy / Brave native `.sol` resolution only.
+4. Verify `GET https://gateway.iqlabs.dev/sns/forevermagnet.sol/record` returns the expected commit-table `pointer` and `GET https://gateway.iqlabs.dev/sns/tls-check?domain=forevermagnet.sol.site` returns `200`, then open `https://forevermagnet.sol.site/`, verify `GET https://forevermagnet.sol.site/site/invalid` is blocked (`404`), copy an archive link, open it in a wallet-free browser, and verify the downloaded bytes. [IQ Gateway resolver](https://gateway.iqlabs.dev/sns/forevermagnet.sol/record) · [SNS web resolution](https://guide.sns.id/domain-name/web-resolution.html) · [IQ Gateway integration](https://github.com/IQCoreTeam/iq-gateway#sns--solsite-integration)
 
 ## Direct RPC configuration
 
@@ -87,7 +86,7 @@ Serve the static export from any HTTPS origin with these build settings.
 
 The live RPC in **Settings** submits all wallet and burner inscriptions. The archive RPC serves historical reads. The IQ Gateway settings select the read cache and optional web-seed host. Changing those gateway settings does not change where transactions are sent.
 
-Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to the stock public IQ Gateway. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification. Visitors can clear the gateway list to read through RPC alone.
+Set `VITE_FM_GATEWAY_URL` for the default read gateway. A Mainnet build defaults to `https://gateway.iqlabs.dev` with `https://gateway.solanainternet.com` as a secondary read fallback. Use the loopback gateway for a Surfpool build. Visitors can set a primary URL and order alternatives in **Settings**, and can explicitly route BitTorrent web seeds through their primary gateway (or clear the primary gateway to disable web seeds and read through RPC alone) without disturbing default `https://gateway.solanainternet.com` streaming web seeds when only RPC settings change. Confirmed catalog and web-seed writes send best-effort `POST <gateway>/table/<tablePda>/notify` notifications to configured gateways so cached indexes refresh promptly. The app uses gateway data for verified archive blocks and catalog index hints, and uses RPC for signed transaction verification.
 
 The optional IQ Gateway is a read cache for archive blocks. The app gets the signed archive manifest from Solana RPC and checks each block against it. If the cache is unavailable or returns different bytes, the app reads the block through RPC. [IQ Gateway API](https://gateway.iqlabs.dev/docs)
 
@@ -101,9 +100,9 @@ Use the search box with a magnet or v1 infohash to open a matching archive. Olde
 
 ### PublicNode and Old Faithful
 
-A Mainnet-pinned Pages build defaults to PublicNode for live Solana RPC and IQ Gateway for reads that the browser can verify against confirmed archive data. The app uses Solana's public Mainnet RPC as a best-effort fallback. Wallet transactions still go to the configured live RPC. Older archives and existing workspace links may need a visitor-provided archive RPC with matching genesis and indexed history. Verify the browser can reach the public defaults from the final HTTPS origin. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
+A Mainnet-pinned Pages build defaults to PublicNode for live Solana RPC and IQ Gateway (`gateway.iqlabs.dev`, falling back to `gateway.solanainternet.com`) for reads that the browser can verify against confirmed archive data. The app uses Solana's public Mainnet RPC as a best-effort fallback. Wallet transactions still go to the configured live RPC. Older archives may need a visitor-provided archive RPC with matching genesis and indexed history. Verify the browser can reach the public defaults from the final HTTPS origin. [PublicNode's Solana endpoints](https://solana.publicnode.com/) · [Old Faithful RPC methods](https://docs.old-faithful.net/references/rpc-methods)
 
-Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Session-based Code-In objects and existing workspace links also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. For a workspace link, the app requires overlap with the live page or enough archival coverage to reach the table's latest update if the live page is empty. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
+Old Faithful can serve missing transactions once the necessary epochs and `getGenesisHash` are available. Session-based Code-In objects also use `getSignaturesForAddress`, with account state read from the live RPC. An Old Faithful fallback for those signature lookups needs a GSFA address index spanning the relevant history and standard Solana signature records. A transaction-only node still helps linked Code-In reads. [Old Faithful's RPC setup](https://docs.old-faithful.net/usage/rpc-server)
 
 Check CORS from the app origin. The native Old Faithful server tested here did not answer browser preflights. A static IQ Pages build needs an HTTPS archive endpoint that allows requests from its origin.
 
@@ -111,7 +110,7 @@ Solana Vibe Station's public `/historical` endpoint returned standard address-hi
 
 For a managed Triton endpoint, allow the exact frontend origin and use browser access without a backend token. Treat all `VITE_` values as public. Test actual `getTransaction` calls from the app origin and at the oldest slot your releases need. Solana's anonymous shared endpoint is rate-limited. See [Triton authentication](https://docs.triton.one/security/authentication#allowed-origins-frontend) and [Solana RPC selection](https://solana.com/docs/rpc/providers).
 
-For a Pages build, test recent and old transactions and WebSocket confirmation from its HTTPS origin. Test the workspace signature index if the build serves existing workspace links. Anonymous RPCs can prune older transaction history. Code-In and Solana transaction fees apply even with free RPC access. [Solana public endpoint limits](https://solana.com/docs/references/clusters)
+For a Pages build, test recent and old transactions and WebSocket confirmation from its HTTPS origin. Anonymous RPCs can prune older transaction history. Code-In and Solana transaction fees apply even with free RPC access. [Solana public endpoint limits](https://solana.com/docs/references/clusters)
 
 The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archives) covers the HTTPS origin, archival RPC preflight, wallet approval, and wallet-free recovery.
 
@@ -120,11 +119,10 @@ The [Mainnet rehearsal checklist](../../RELEASING.md#mainnet-rehearsal-for-archi
 Copy [`.env.mainnet-rehearsal.example`](.env.mainnet-rehearsal.example) to `.env.mainnet-rehearsal.local` in `forevermagnet/web`. The file is ignored by Git. Keep the Surfpool configuration in its existing profile. The template pins Mainnet. The app selects its public RPC defaults and IQ Gateway when no endpoints are supplied. Visitors can set overrides in Settings.
 
 - Set `FM_REHEARSAL_ORIGIN` to the intended HTTPS origin. If the app lives under a path such as `/forever-magnet/`, record that URL for the rehearsal and use just its origin for RPC CORS checks.
-- To serve existing workspace links, set `VITE_FM_WORKSPACE_ROOT` to the original Mainnet IQ database root ID and `VITE_FM_WORKSPACE_OWNER` to the creator's public address. These settings are optional for archive publishing and downloads.
 - Record a disposable wallet's public address in `FM_REHEARSAL_TEST_WALLET` and the total rehearsal budget in `FM_REHEARSAL_MAX_SPEND_LAMPORTS`. The budget is an operator limit. Keep wallet credentials in the wallet.
 - For the paid rehearsal, set `VITE_FM_SERVICE_FEE_RECIPIENT` to the approved Mainnet public key and `VITE_FM_UPLOAD_FEE_ORIGIN` to the dedicated `FM_REHEARSAL_ORIGIN`.
 
-Run the profile check from `forevermagnet/web` without network requests. It validates the archive profile and derives the workspace root PDA if both workspace settings are present.
+Run the profile check from `forevermagnet/web` without network requests. It validates the archive profile offline.
 
 ```sh
 node --env-file=.env.mainnet-rehearsal.local --import tsx scripts/check-rehearsal-rpc.ts --config-only
@@ -139,18 +137,6 @@ npm run build -- --mode mainnet-rehearsal --outDir dist-mainnet-rehearsal
 Surfpool signatures exist only on the local simulated ledger. Use an archive RPC serving that same ledger for local fallback tests. Old Faithful's public archives contain Solana mainnet data.
 
 Set `VITE_FM_DONATION_ADDRESS` to show a public Solana address in the donation footer and a copy button in **About**.
-
-## Existing workspace links
-
-An existing `?workspace=<id>` URL opens a read-only collection. Configure the original root and owner for that ledger to resolve its archive links.
-
-For a disposable fixture, start the [offline demo](../../demo/surfpool/README.md) and install its Node dependencies in addition to this directory's dependencies. Run the historical workspace test with an archive signature on the Surfpool ledger.
-
-```sh
-node --import tsx scripts/test-local-workspace.ts --archive SIGNATURE --report /path/to/workspace-proof.json
-```
-
-The test creates a disposable IQ root and a workspace, adds the archive reference, and reads it back through Solana RPC. Use `root.id`, `root.creator`, and `genesisHash` from the report as `VITE_FM_WORKSPACE_ROOT`, `VITE_FM_WORKSPACE_OWNER`, and `VITE_FM_GENESIS_HASH` when building the local preview. Append the workspace ID as `?workspace=<id>` and open its linked archive in a wallet-free browser.
 
 ## Optional local site inscription
 

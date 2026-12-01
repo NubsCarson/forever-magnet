@@ -21,7 +21,10 @@
 
 .connection-settings-field { display: grid; gap: 4px; }
 .connection-settings-fields small { color: var(--muted); margin-inline-start: 8px; }
-.connection-settings-fields input { width: 100%; padding: 4px 6px; font-family: var(--mono); }
+.connection-settings-fields input:not([type="checkbox"]) { width: 100%; padding: 4px 6px; font-family: var(--mono); }
+.connection-web-seed-toggle { display: flex; align-items: start; gap: 6px; color: var(--ink); }
+.connection-web-seed-toggle input { margin-top: 2px; }
+.connection-web-seed-toggle code { overflow-wrap: anywhere; }
 .connection-settings-note { color: var(--muted); }
 .connection-fallbacks { display: grid; gap: 4px; margin: 0; padding-inline-start: 25px; }
 .connection-fallbacks li { padding-inline-start: 3px; }

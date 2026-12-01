@@ -76,3 +76,14 @@
 .commandbar-donation button { flex: none; }
 .commandbar-dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .commandbar-dialog-actions button { flex: none; }
+.wallet-picker-list { display: grid; gap: 6px; }
+.wallet-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+.wallet-picker-option img { flex: none; object-fit: contain; }
+.wallet-picker-option strong { margin-inline-end: auto; }
+.wallet-picker-option span { color: var(--muted); font-size: 11px; }

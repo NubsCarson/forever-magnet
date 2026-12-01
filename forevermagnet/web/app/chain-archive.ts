@@ -17,8 +17,6 @@ interface DecodedInstruction {
   data: Record<string, unknown>;
   writer: string | undefined;
   account: PublicKey | undefined;
-  keyAt(position: number): PublicKey | undefined;
-  signsAt(position: number): boolean;
 }
 
 type CodeInReference = { error: string } | { kind: "inline"; data: unknown }
@@ -147,14 +145,6 @@ export async function openCodeInReader(connection: Connection, signal: AbortSign
         data: decoded.data,
         writer: writer !== undefined && writer < message.header.numRequiredSignatures ? keys.get(writer)?.toBase58() : undefined,
         account: account === undefined ? undefined : keys.get(account),
-        keyAt(position) {
-          const index = instruction.accountKeyIndexes[position];
-          return index === undefined ? undefined : keys.get(index);
-        },
-        signsAt(position) {
-          const index = instruction.accountKeyIndexes[position];
-          return index !== undefined && index < message.header.numRequiredSignatures;
-        },
       });
     }
     return results;
@@ -264,47 +254,8 @@ export async function openCodeInReader(connection: Connection, signal: AbortSign
     return linked ? readLinked(path, count, writer) : readSession(path, count, writer, signature);
   }
 
-  const workspaceInstructions = new Map<string, readonly [number, number, number]>(
-    ([["db_code_in", "user"], ["create_table", "signer"]] as const)
-    .map(([instruction, signer]) => {
-      const definition = IQ_IDL.instructions.find(({ name }) => name === instruction);
-      function index(account: string) {
-        return definition?.accounts.findIndex(({ name }) => name === account) ?? -1;
-      }
-      return [instruction, [index("db_root"), index("table"), index(signer)]];
-    }));
-
-  async function readWorkspaceRows(signature: string, root: PublicKey, table: PublicKey) {
-    requireValid(isSignature(signature), "Invalid workspace transaction signature.");
-    const rows = [];
-    let created = false;
-    for (const record of instructions(await transaction(signature), (name) => workspaceInstructions.has(name))) {
-      const indexes = workspaceInstructions.get(record.name);
-      if (!indexes) continue;
-      const [rootIndex, tableIndex, signerIndex] = indexes;
-      requireValid(rootIndex >= 0 && tableIndex >= 0 && signerIndex >= 0,
-        "The installed IQ SDK cannot verify workspace transaction accounts.");
-      if (!record.keyAt(rootIndex)?.equals(root) || !record.keyAt(tableIndex)?.equals(table) || !record.signsAt(signerIndex)) {
-        continue;
-      }
-      if (record.name === "create_table") {
-        created = true;
-        continue;
-      }
-      const reference = describe({ data: record.data, writer: record.keyAt(signerIndex)?.toBase58() });
-      if ("error" in reference) continue;
-      let row = await contents(reference, signature);
-      if (typeof row === "string") {
-        try { row = JSON.parse(row); }
-        catch { continue; }
-      }
-      if (isRecord(row) && isSignature(row.signature)) rows.push(row.signature);
-    }
-    return { rows, created };
-  }
-
   return {
-    isSignature, historyConnection, signaturePage, readWorkspaceRows,
+    isSignature, historyConnection, signaturePage,
     async read(signature: string, indexedAddress?: PublicKey) {
       requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
       const tx = await transaction(signature);

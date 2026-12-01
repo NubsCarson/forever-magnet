@@ -7,7 +7,7 @@ import type { ArchiveCodec } from "./archive-codec.ts";
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
 import { ARCHIVE_CODE_IN_FINALIZERS, openCodeInReader, readArchiveListing, readArchiveManifest } from "./chain-archive.ts";
-import { connectArchiveRead, readGateway, validSignature } from "./gateway.ts";
+import { connectArchiveRead, notifyGatewayTable, readGateway, validSignature } from "./gateway.ts";
 
 export interface BoardCursor { signature: string; archival: boolean }
 export type BoardEntry = ReturnType<typeof readArchiveListing> & { at: number | null };
@@ -35,6 +35,16 @@ export async function indexReference(name: string) {
 }
 
 function boardReference() { return indexReference("forever-magnet:board:v1"); }
+
+export async function notifyCatalogWrite(infoHash: string, txSignature: string, signer?: string, signal?: AbortSignal) {
+  try {
+    const [catalogRef, boardRef] = await Promise.all([catalogReference(infoHash), boardReference()]);
+    await Promise.allSettled([
+      notifyGatewayTable(boardRef.toBase58(), txSignature, signer, signal),
+      notifyGatewayTable(catalogRef.toBase58(), txSignature, signer, signal),
+    ]);
+  } catch { /* Best-effort cache notification must never fail a confirmed write. */ }
+}
 
 export async function catalogSigner(signer: WalletSigner, infoHash: string,
   signFinal?: (transaction: Transaction) => Promise<void>): Promise<WalletSigner> {

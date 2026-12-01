@@ -45,3 +45,17 @@ pure def lawCompletedRangeReleasesBudget(delivery: RangeDelivery): bool =
 ### Verified objects survive a gateway restart
 
 Verified chunks and index objects are retained within a configurable cache budget. The gateway verifies objects from the shared data cache against the same SHA-256 commitments used for reads from Solana. A cache mismatch falls back to the original chain read.
+
+```quint
+type CachedObject = { inDiskCache: bool, sha256Matches: bool, chainReadMatches: bool }
+pure val objValues = Set(
+  { inDiskCache: true, sha256Matches: true, chainReadMatches: true },
+  { inDiskCache: true, sha256Matches: false, chainReadMatches: true },
+  { inDiskCache: true, sha256Matches: false, chainReadMatches: false },
+  { inDiskCache: false, sha256Matches: false, chainReadMatches: true }
+)
+pure def servesFromCache(obj: CachedObject): bool = obj.inDiskCache and obj.sha256Matches
+pure def resolvesVerifiedObject(obj: CachedObject): bool = servesFromCache(obj) or obj.chainReadMatches
+pure def lawCacheMismatchFallsBackToChain(obj: CachedObject): bool =
+  (obj.inDiskCache and not(obj.sha256Matches)) implies (not(servesFromCache(obj)) and (resolvesVerifiedObject(obj) == obj.chainReadMatches))
+```

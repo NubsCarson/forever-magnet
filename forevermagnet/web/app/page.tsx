@@ -3,14 +3,13 @@ import type { ReactNode } from "react";
 import type { CatalogResult } from "./catalog.ts";
 import type { ArchiveFile, ChainArchive, DownloadProgress } from "./chain-archive.ts";
 import type { ArchiveInput, ConnectionSettings } from "./gateway.ts";
-import type { ArchivePlan, ArchivePublishQuote, ArchivePublishSession, ConnectedWallet, PublishProgress } from "./publisher.ts";
+import type { ArchivePlan, ArchivePublishQuote, ArchivePublishSession, ConnectedWallet, PublishProgress, WalletOption } from "./publisher.ts";
 import type { BoardLocation, BoardView, FileCategory } from "./board-location.ts";
 import type { Pane } from "./ui-types.ts";
 import { errorMessage } from "./validation.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "./site-header.tsx";
 import UploadGateway from "./upload-gateway.tsx";
-import WorkspacePanel from "./workspace-panel.tsx";
 import WebSeedPanel from "./web-seed-panel.tsx";
 import ArchiveBoard from "./archive-board.tsx";
 import { boardUrl, classify, fileCategories, readBoardLocation } from "./board-location.ts";
@@ -23,10 +22,10 @@ import {
   validateConnectionSettings, WALLET_WRITES_ENABLED,
 } from "./gateway.ts";
 import { resolveSourceTorrent } from "./convert-torrent.ts";
-import { copyToClipboard, saveDownload, shareUrl } from "./navigation.ts";
+import { saveDownload, shareUrl } from "./navigation.ts";
 import {
-  ARCHIVE_UPLOAD_FEE_ENABLED, BLOCK_SIZE, completeArchiveUpload, connectWallet, hasPendingUpload, MAX_FILE_BYTES,
-  prepareArchive, publishArchive, publishCatalogPointer, quoteArchivePublish, returnUploadBalance,
+  ARCHIVE_UPLOAD_FEE_ENABLED, BLOCK_SIZE, completeArchiveUpload, connectWallet, discoverWallets, hasPendingUpload, MAX_FILE_BYTES,
+  prepareArchive, publishArchive, publishCatalogPointer, quoteArchivePublish, returnUploadBalance, subscribeWallets,
 } from "./publisher.ts";
 import { WEB_SEED_LIMIT } from "./web-seed.ts";
 
@@ -65,7 +64,6 @@ const addViews = { add: "publish", draft: "file", convert: "add-link" } as const
 
 function paneForLocation(query: URLSearchParams): Pane {
   if (query.has("id")) return "lookup";
-  if (query.has("workspace")) return "workspace";
   switch (query.get("view")) {
     case addViews.add: return "add";
     case addViews.draft: return "draft";
@@ -86,11 +84,12 @@ export default function Home() {
   const receipts = useRef<string[]>([]);
   const uploadSession = useRef<ArchivePublishSession>({});
   const [wallet, setWallet] = useState<ConnectedWallet | null>(null);
+  const [wallets, setWallets] = useState<WalletOption[]>(() => discoverWallets());
+  const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState<ReactNode>(null);
   const [webSeedBusy, setWebSeedBusy] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
-  const [workspaceSeed, setWorkspaceSeed] = useState(() => new URLSearchParams(window.location.search).get("workspace"));
   const [file, setFile] = useState<File | null>(null);
   const importedFileCleanup = useRef<(() => Promise<void>) | undefined>(undefined);
   const [metainfo, setMetainfo] = useState<File | null>(null);
@@ -106,7 +105,6 @@ export default function Home() {
   const [asset, setAsset] = useState<ChainArchive | null>(null);
   const [download, setDownload] = useState<Download | null>(null);
   const [downloadResults, setDownloadResults] = useState<Record<string, DownloadResult>>({});
-  const [copied, setCopied] = useState("");
   const [drag, setDrag] = useState(false);
   const [pane, setPane] = useState<Pane>(() => paneForLocation(new URLSearchParams(window.location.search)));
   const [boardLocation, setBoardLocation] = useState(() => readBoardLocation(new URLSearchParams(window.location.search)));
@@ -141,6 +139,11 @@ export default function Home() {
     setLookup({ busy: false, error: "" });
     setListing(null);
   }, [navigate]);
+
+  useEffect(() => {
+    setWallets(discoverWallets());
+    return subscribeWallets(() => setWallets(discoverWallets()));
+  }, []);
 
   useEffect(() => {
     const provider = wallet?.provider;
@@ -178,16 +181,28 @@ export default function Home() {
     clearPlan();
   }
 
-  async function connect() {
+  async function connect(walletId?: string) {
     if (wallet || connecting || busy || active.current || webSeedWrite.current) return;
+    if (!walletId && !surfpoolWalletEnabled) {
+      const detected = discoverWallets();
+      setWallets(detected);
+      if (detected.length > 1) {
+        setWalletError("");
+        setWalletPickerOpen(true);
+        return;
+      }
+    }
+    setWalletPickerOpen(false);
     setWalletError("");
     setConnecting(true);
     try {
-      const account = await connectWallet();
+      const account = await connectWallet(walletId);
       setWallet(account);
       if (!account) setWalletError(<>Install or enable a Solana wallet such as{" "}
-        <a href="https://phantom.com/download" target="_blank" rel="noopener noreferrer">Phantom</a> to connect.
-        On mobile, open this site in the Phantom app’s browser.</>);
+        <a href="https://phantom.com/download" target="_blank" rel="noopener noreferrer">Phantom</a>,{" "}
+        <a href="https://solflare.com/download" target="_blank" rel="noopener noreferrer">Solflare</a>, or{" "}
+        <a href="https://backpack.app/downloads" target="_blank" rel="noopener noreferrer">Backpack</a> to connect.
+        On mobile, open this site in your wallet app’s browser.</>);
     }
     catch (failure) { setWalletError(errorMessage(failure)); }
     finally { setConnecting(false); }
@@ -207,7 +222,6 @@ export default function Home() {
   async function prepare(candidate: File, metadata: Blob | null) {
     if (active.current || webSeedWrite.current || uploadSession.current.started) return;
     setError("");
-    setCopied("");
     const control = new AbortController();
     active.current = control;
     setStage({ phase: "preparing", progress: 0 });
@@ -307,7 +321,6 @@ export default function Home() {
     const control = new AbortController();
     active.current = control;
     setError("");
-    setCopied("");
     try {
       if (!metainfo && !catalog?.archive && !canRecoverUpload && !receipts.current.some(Boolean)) {
         setStage({ phase: "checking", progress: 100 });
@@ -360,7 +373,6 @@ export default function Home() {
     pendingLookup.current = control;
     setPane("lookup");
     setLookup({ busy: true, error: "" });
-    setCopied("");
     try {
       const parsed: ArchiveInput = parseArchiveInput(value);
       if (parsed.kind === "external") {
@@ -442,7 +454,7 @@ export default function Home() {
       throw new Error("Wait for the current lookup to finish before changing the gateway.");
     }
     return installConnections({
-      ...connectionSettings, gateway, fallbacks: connectionSettings.fallbacks.filter((value) => value !== gateway),
+      ...connectionSettings, gateway, customGateway: true, fallbacks: connectionSettings.fallbacks.filter((value) => value !== gateway),
     });
   }
 
@@ -455,15 +467,12 @@ export default function Home() {
       displayedUrl.current = window.location.href;
       pendingLookup.current?.abort();
       setLookup({ busy: false, error: "" });
-      setCopied("");
       const query = new URLSearchParams(window.location.search);
       setBoardLocation(readBoardLocation(query));
       const id = query.get("id");
       if (query.has("id")) {
-        if (query.has("workspace")) setWorkspaceSeed(query.get("workspace"));
         void openArchive(id ?? "");
       } else {
-        if (query.has("workspace")) setWorkspaceSeed(query.get("workspace"));
         setPane(paneForLocation(query));
       }
     }
@@ -492,7 +501,6 @@ export default function Home() {
     const control = new AbortController();
     active.current = control;
     const signature = asset.signature;
-    setCopied("");
     setDownload({ signature, done: 0, total: Math.ceil(asset.bytes / BLOCK_SIZE), status: "downloading" });
     let result: DownloadResult | undefined;
     try {
@@ -511,10 +519,6 @@ export default function Home() {
       const completed = result;
       if (completed) setDownloadResults((current) => ({ ...current, [signature]: completed }));
     }
-  }
-
-  async function copyWorkspaceLink(value: string) {
-    setCopied(await copyToClipboard(value) ? "workspace" : "failure");
   }
 
   const percent = stage?.phase === "publishing"
@@ -592,7 +596,9 @@ export default function Home() {
 
   return (
     <div className="client-window">
-      <SiteHeader busy={busy} uploadPending={uploadPending} walletAddress={wallet?.address ?? null} connecting={connecting}
+      <SiteHeader busy={busy} uploadPending={uploadPending} walletAddress={wallet?.address ?? null}
+        walletName={wallet?.name ?? null} wallets={wallets} walletPickerOpen={walletPickerOpen}
+        onCloseWalletPicker={() => setWalletPickerOpen(false)} connecting={connecting}
         walletError={walletError} connect={connect} disconnect={disconnect} goHome={() => openBoard()}
         boardView={boardLocation.view} openBrowse={() => openBoard("categories")} openRecent={() => openBoard("recent")}
         openPublish={() => openAddStep("add")} pane={pane}
@@ -615,9 +621,6 @@ export default function Home() {
           onCategoriesChange={updateBoardCategories}
           openCategory={(category, format) => openBoard("browse", { categories: category ? [category] : [], format })}
           finishLucky={() => setBoardLocation(current => ({ ...current, lucky: false }))} />
-          : pane === "workspace" && workspaceSeed !== null ? <WorkspacePanel openArchive={openArchive} copy={copyWorkspaceLink} copied={copied}
-          routeSeed={workspaceSeed}
-          connectionRevision={connectionRevision} />
           : <div className="main-pane">
           <section className="inspector" aria-label={activeArchive ? "Archive details" : "Add torrent"}>
             <div className="pane-body">
@@ -726,7 +729,7 @@ export default function Home() {
                       {catalog?.archive && <button type="button" className="default-button" data-icon="folder_go" disabled={draftLocked}
                         onClick={() => { if (catalog.archive) showArchive(catalog.archive); }}>Open existing archive</button>}
                       {!wallet && <button type="button" data-icon="key" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
-                        onClick={connect}>{connecting ? "Connecting…" : surfpoolWalletEnabled ? "Connect test wallet" : "Connect wallet"}</button>}
+                        onClick={() => void connect()}>{connecting ? "Connecting…" : surfpoolWalletEnabled ? "Connect test wallet" : "Connect wallet"}</button>}
                       {ARCHIVE_UPLOAD_FEE_ENABLED && !uploadQuote
                         ? <button type="button" data-icon="coins" className={catalog?.archive ? undefined : "default-button"}
                           disabled={!wallet || busy || !WALLET_WRITES_ENABLED || uploadWalletMismatch} onClick={reviewUploadFee}>Review upload fee</button>
@@ -800,7 +803,7 @@ export default function Home() {
                   {activeArchive.singleFile &&
                     <WebSeedPanel key={`${activeArchive.signature}:${connectionRevision}`}
                       archive={activeArchive} publish={archiveSection === "Publish seed"}
-                      showExport={archiveSection === "Links" || archiveSection === "Publish seed"} wallet={wallet} connect={connect}
+                      showExport={archiveSection === "Links" || archiveSection === "Publish seed"} wallet={wallet} connect={() => connect()}
                       connecting={connecting} busy={busy} onWriteBusy={onWebSeedWriteBusy} />}
                   <button type="button" className="classic-link" data-icon="arrow_down" disabled={busy}
                     onClick={() => void downloadFromSolana(activeArchive.singleFile ? activeArchive.files[0] : null)}>Download</button>
@@ -852,7 +855,7 @@ export default function Home() {
                       <p className="muted">List this archive in Browse Torrents. Listing pays IQ and Solana fees.</p>
                       <div className="dialog-actions">
                         <button type="button" data-icon={wallet ? "link_add" : "key"} disabled={busy || connecting}
-                          onClick={wallet ? listArchive : connect}>{listing?.busy ? "Checking catalog…"
+                          onClick={wallet ? listArchive : () => void connect()}>{listing?.busy ? "Checking catalog…"
                             : wallet ? "List on board" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
                       </div>
                     </>}
@@ -870,9 +873,7 @@ export default function Home() {
         </div>}
       </main>
       <footer className="statusbar">
-        <span aria-live="polite">{copied === "workspace" ? "Workspace link copied"
-            : copied === "failure" ? "Clipboard unavailable. Select the text to copy it."
-              : download ? `Solana download · ${downloadPercent}%` : null}</span>
+        <span aria-live="polite">{download ? `Solana download · ${downloadPercent}%` : null}</span>
         <p>Donations welcome{DONATION_ADDRESS && <> · Solana <code>{DONATION_ADDRESS}</code></>}</p>
       </footer>
     </div>

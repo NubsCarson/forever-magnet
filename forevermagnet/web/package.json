@@ -9,6 +9,7 @@
     "prebuild": "node --import tsx scripts/build-codec.ts",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
+    "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --project tsconfig.json && tsc --project tsconfig.worker.json"
   },
   "dependencies": {

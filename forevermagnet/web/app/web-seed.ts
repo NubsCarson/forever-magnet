@@ -6,7 +6,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archive.ts";
-import { connectArchiveRead, readGateway, webSeedGateway } from "./gateway.ts";
+import { connectArchiveRead, notifyGatewayTable, readGateway, webSeedGateway } from "./gateway.ts";
 import { indexReference, referenceSigner } from "./catalog.ts";
 import { isRecord } from "./validation.ts";
 import { directInfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
@@ -57,6 +57,7 @@ export async function findWebSeed(digest: string, signal: AbortSignal) {
 
 async function writeSeedObjects({ archive, wallet, receipt, onReceipt }: WebSeedRequest, signal: AbortSignal) {
   if (!wallet) throw new Error("Connect a wallet to publish the web seed.");
+  const signerAddress = wallet.address;
   const [{ connection, signer }, { codeIn }] = await Promise.all([
     connectSdk(wallet, signal), import("@iqlabs-official/solana-sdk/writer"),
   ]);
@@ -72,6 +73,9 @@ async function writeSeedObjects({ archive, wallet, receipt, onReceipt }: WebSeed
     saved[key] = signature;
     onReceipt({ ...saved });
     if (!(await reader.read(signature))?.equals(bytes)) throw new Error(`Could not verify the published ${key} object.`);
+    if (key === "manifest") {
+      await notifyGatewayTable((await seedReference(archive.sha256)).toBase58(), signature, signerAddress, signal);
+    }
     return signature;
   }
   return store;
