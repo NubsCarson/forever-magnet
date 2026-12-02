@@ -172,7 +172,7 @@ function pendingTransaction(signed: Transaction, block: TrackedBlockhash): Pendi
 async function submitPending(connection: Connection, pending: PendingTransaction, signal: AbortSignal, resend = true) {
   const readStatus = async () => (await connection.getSignatureStatuses([pending.signature], { searchTransactionHistory: true })).value[0];
   const finalizedResult = async () => {
-    const transaction = await connection.getTransaction(pending.signature, { commitment: "finalized", maxSupportedTransactionVersion: 0 });
+    const transaction = await connection.getTransaction(pending.signature, { commitment: "finalized", maxSupportedTransactionVersion: 1 });
     return transaction?.meta ? !transaction.meta.err : undefined;
   };
   const status = await readStatus();

@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IQ_IDL, PROGRAM_ID } from "@iqlabs-official/solana-sdk/contract";
 import type { WalletSigner } from "@iqlabs-official/solana-sdk/utils";
-import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { sha256 } from "@noble/hashes/sha256";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import { catalogReference, catalogSigner, indexReference } from "../app/catalog.ts";
-import { directFeeFinalizer } from "../app/publisher.ts";
+import { directFeeFinalizer, type ConnectedWallet } from "../app/publisher.ts";
+import { recoverUpload } from "../app/upload-fee.ts";
 import {
   calculateUploadFeeLamports,
   DEFAULT_SERVICE_FEE_RECIPIENT,
+  paidUploadKey,
   resolveCliUploadFee,
 } from "../app/upload-fee-config.ts";
 
@@ -140,4 +145,103 @@ test("CLI --help documents --no-fee and omits removed workspace commands", () =>
   assert.match(output, /FM_NO_FEE=1/);
   assert.match(output, /USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7/);
   assert.doesNotMatch(output, /\bworkspace\b/i);
+});
+
+test("recoverUpload requests maxSupportedTransactionVersion: 1 for finalized transaction lookup", async () => {
+  const owner = Keypair.generate();
+  const unlockSignature = new Uint8Array(64).fill(7);
+  const burner = Keypair.fromSeed(sha256(unlockSignature));
+  const wallet: ConnectedWallet = {
+    name: "Test Wallet",
+    address: owner.publicKey.toBase58(),
+    provider: {
+      publicKey: owner.publicKey,
+      signTransaction: async (tx) => tx,
+      signMessage: async () => ({ signature: unlockSignature }),
+    },
+  };
+
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  };
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const prevLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "location", {
+    value: { hostname: "127.0.0.1", origin: "http://127.0.0.1:4173", protocol: "http:" },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    value: { locks: { request: async (_name: string, _opts: unknown, cb: () => Promise<unknown>) => cb() } },
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    const seen: Array<{ sig: string; opts: unknown }> = [];
+    const runRecovery = async (sig: string, reply: { meta: { err: unknown } | null } | null) => {
+      const key = paidUploadKey(wallet);
+      store.set(key, JSON.stringify({
+        appFeeLamports: 5_000_000,
+        fundingLamports: 0,
+        retainedRentLamports: 0,
+        recipient: DEFAULT_SERVICE_FEE_RECIPIENT,
+        archive: "test-archive",
+        burner: burner.publicKey.toBase58(),
+        funded: true,
+        final: {
+          signature: sig,
+          raw: "",
+          blockhash: Keypair.generate().publicKey.toBase58(),
+          lastValidBlockHeight: 10,
+        },
+        receipts: [],
+      }));
+      const connection = {
+        getSignatureStatuses: async () => ({ value: [null] }),
+        getBlockHeight: async () => 11,
+        getTransaction: async (signature: string, opts?: unknown) => {
+          seen.push({ sig: signature, opts });
+          return reply;
+        },
+        getBalance: async () => 0,
+        getLatestBlockhashAndContext: async () => ({
+          context: { slot: 100 },
+          value: { blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 200 },
+        }),
+        getFeeForMessage: async () => ({ value: 5_000 }),
+      } as unknown as Connection;
+      return recoverUpload(connection, wallet, { started: true }, new AbortController().signal);
+    };
+
+    assert.equal(await runRecovery("sig-txv1-ok", { meta: { err: null } }), "sig-txv1-ok");
+    assert.equal(await runRecovery("sig-txv1-err", { meta: { err: { InstructionError: [0, "Custom"] } } }), undefined);
+    assert.deepEqual(seen, [
+      { sig: "sig-txv1-ok", opts: { commitment: "finalized", maxSupportedTransactionVersion: 1 } },
+      { sig: "sig-txv1-err", opts: { commitment: "finalized", maxSupportedTransactionVersion: 1 } },
+    ]);
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+    if (prevLocation) Object.defineProperty(globalThis, "location", prevLocation);
+    else delete (globalThis as Record<string, unknown>).location;
+    if (prevNavigator) Object.defineProperty(globalThis, "navigator", prevNavigator);
+    else delete (globalThis as Record<string, unknown>).navigator;
+  }
+});
+
+test("no web app source files hardcode maxSupportedTransactionVersion: 0", async () => {
+  const appDir = fileURLToPath(new URL("../app", import.meta.url));
+  const entries = await readdir(appDir);
+  const tsFiles = entries.filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"));
+  assert.ok(tsFiles.length > 0);
+  for (const file of tsFiles) {
+    const text = await readFile(path.join(appDir, file), "utf8");
+    assert.doesNotMatch(text, /maxSupportedTransactionVersion\s*:\s*0\b/, `Found txv0 hardcode in ${file}`);
+  }
 });
