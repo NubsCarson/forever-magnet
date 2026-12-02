@@ -1,0 +1,27 @@
+{
+  "name": "forever-magnet",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.12.3",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "check": "spec check",
+    "accept": "spec accept",
+    "gen": "spec gen",
+    "doctor": "vibestack doctor",
+    "studio": "spec studio",
+    "new": "spec new",
+    "postinstall": "vibestack link"
+  },
+  "devDependencies": {
+    "vibestack": "file:vendor/vibestack/vibestack-0.3.0.tgz",
+    "vibestack-studio": "file:vendor/vibestack/vibestack-studio-0.3.0.tgz"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "vibestack@0.3.0": "vendor/vibestack/simulator-windows-cwd.patch"
+    }
+  }
+}

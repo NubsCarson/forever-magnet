@@ -3,3 +3,29 @@
 /gen/
 /node_modules/
 /target/
+
+# vibestack:start
+gen/
+.spec-cache/
+.studio/
+dist/
+.vibe/
+.cache/
+.turbo/
+.alchemy/
+.wrangler/
+.worktrees/
+test/__traces__/
+/.claude/
+/CLAUDE.md
+/.codex/skills
+/.cursor/skills
+/.droid/skills
+/.factory/skills
+/.gemini/skills
+/.grok/skills
+/.grokbot/skills
+/.muse/skills
+/.t3/skills
+/.worktrees.json*
+# vibestack:end

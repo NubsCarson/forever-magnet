@@ -1,0 +1,24 @@
+diff --git a/dist/simulator.js b/dist/simulator.js
+--- a/dist/simulator.js
++++ b/dist/simulator.js
+@@ -92,16 +92,20 @@
+         process.exit();
+     });
+     const quint = await loadQuint();
++    const initialCwd = process.cwd();
+     process.on("message", async ({ cwd, args }) => {
+         let status;
+         try {
+             process.chdir(cwd);
+             status = await answer(quint, args);
+         }
+         catch (error) {
+             console.error(error instanceof Error ? error.stack : String(error));
+             status = 1;
+         }
++        finally {
++            process.chdir(initialCwd);
++        }
+         say({ status });
+     });
+     say({ ready: true });

@@ -1,0 +1,3 @@
+*.patch text eol=lf
+.agents/** text eol=lf
+SPEC.md text eol=lf
