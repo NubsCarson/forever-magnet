@@ -20,7 +20,7 @@ const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{80,88}$/;
 const requiredFiles = [siteIndex, "compression-worker.js", "forevermagnet-codec.wasm.gz", "skill.md"];
 const contentTypes: Readonly<Record<string, string>> = {
   ".html": "text/html", ".css": "text/css", ".js": "application/javascript",
-  ".gz": "application/octet-stream", ".png": "image/png", ".svg": "image/svg+xml",
+  ".gz": "application/octet-stream", ".ico": "image/x-icon", ".png": "image/png", ".svg": "image/svg+xml",
   ".webp": "image/webp", ".woff2": "font/woff2", ".json": "application/json", ".md": "application/octet-stream",
   ".txt": "text/plain",
 };
@@ -81,7 +81,8 @@ function checkExport(files: readonly SiteAsset[], gitTree: boolean) {
   const index = files.find((file) => file.path === siteIndex);
   assert(index, "Missing site index");
   const html = index.bytes.toString("utf8");
-  const assets = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].flatMap((match) => match[1] === undefined ? [] : [match[1]]);
+  const localHtml = html.replace(/<link\b[^>]*\brel="canonical"[^>]*>/gi, "");
+  const assets = [...localHtml.matchAll(/\b(?:src|href)="([^"]+)"/g)].flatMap((match) => match[1] === undefined ? [] : [match[1]]);
   assert(assets.some((path) => path.startsWith("./") && path.endsWith(".js")), "Missing relative JavaScript entry");
   for (const path of assets) {
     assert(path.startsWith("./") && files.some((file) => file.path === path.slice(2)),
