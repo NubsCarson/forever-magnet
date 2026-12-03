@@ -16,7 +16,7 @@ Choose **Add torrent → A magnet or .torrent** to convert a public single-file 
 
 ## Host public torrents
 
-The [IQ Git Pages setup](forevermagnet/web/HOSTING.md#pages-packaging) serves the static site from stock IQ Gateway. For supported public single-file v1 archives, use **Links → Save .torrent** to share metainfo with an IQ Gateway HTTP web seed. A compatible BitTorrent client uses that `.torrent` to fetch the archived bytes over HTTP. Browser archive links also offer a verified download without a wallet.
+The [IQ Git Pages setup](forevermagnet/web/HOSTING.md#pages-packaging) launches on stock `https://gateway.iqlabs.dev` first with zero self-hosted gateway ops or server bills. For supported public single-file v1 archives, use **Links → Save .torrent** to share metainfo with an IQ Gateway HTTP web seed. Stock `gateway.iqlabs.dev` serves single-object HTTP web seeds up to 512 KiB today, while streamed HTTP web seeding above 512 KiB is already implemented in upstream [IQCoreTeam/iq-gateway#40](https://github.com/IQCoreTeam/iq-gateway/pull/40) and will unlock automatically on `gateway.iqlabs.dev` once merged (self-hosting on Akash remains documented in [HOSTING.md](forevermagnet/web/HOSTING.md#bittorrent-web-seeds) as an optional alternative). A compatible BitTorrent client uses that `.torrent` to fetch the archived bytes over HTTP. Browser archive links also offer a verified download without a wallet for any supported archive size.
 
 ## Project and contributions
 
