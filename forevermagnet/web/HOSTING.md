@@ -4,7 +4,7 @@ The browser app builds into `dist/` with relative JavaScript, stylesheet and wor
 
 The static export includes `skill.md` from the [agent guide](../../.agents/skills/forever-magnet/SKILL.md). **Help → Agent guide** opens the Markdown beneath the site path. Run the commands in the repository checkout.
 
-From this directory, use Node 20.19+ in the 20.x line or Node 22.12+ and a Rust toolchain with the `wasm32-unknown-unknown` target. The codec build accepts the Rust `llvm-tools` component or system `llvm-ar`. Set `AR_wasm32_unknown_unknown` to an explicit archiver path when needed.
+From this directory, use Node 24.x (recommended; Node 20.19+ in the 20.x line and Node 22.12+ are also supported) and a Rust toolchain with the `wasm32-unknown-unknown` target. Note that Node 24's zlib compresses `forevermagnet-codec.wasm.gz` to `627,277` bytes (~75 KB smaller than Node 26), which saves on-chain IQ Pages chunks. The codec build accepts the Rust `llvm-tools` component or system `llvm-ar`. Set `AR_wasm32_unknown_unknown` to an explicit archiver path when needed.
 
 ```sh
 npm ci
@@ -63,7 +63,7 @@ The export includes root `iqpages.json` with `index.html` as its entry. The cont
 
 Use the SNS name as the entry point to a reviewed IQ Git Pages release. The local Surfpool manifest rehearses the same static site format. Launch requires a Mainnet IQ Git Pages deployment (`iqgit -n mainnet pages deploy`) and the domain owner's approval to configure the SNS records.
 
-1. Prepare the Mainnet browser build for the actual HTTPS origin (`https://forevermagnet.sol.site` for the paid `pages-paid-streaming` build). Test RPC CORS against that origin and complete the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
+1. Prepare the Mainnet browser build for the actual HTTPS origin (leave `VITE_FM_SERVICE_FEE_RECIPIENT` and `VITE_FM_UPLOAD_FEE_ORIGIN` unset for the Day-1 stock-gateway build; set `https://forevermagnet.sol.site` only for the paid `pages-paid-streaming` build after step 2 passes). Test RPC CORS against that origin and complete the [Mainnet rehearsal](../../RELEASING.md#mainnet-rehearsal-for-archives) once approved.
 2. **Origin-isolation prerequisite (`iq-wide-web` `/site/*`):** Live `iq-wide-web` (`browser.iqlabs.dev`) currently excludes `/site/*` (as well as `/table/*` and `/api/*`) from its `*.sol.site` host-routing middleware matcher (`src/proxy.ts`). Until `iq-wide-web` blocks direct `/site/*` requests on `*.sol.site` hosts (or the paid origin is hosted on a dedicated isolated vhost/CDN), arbitrary on-chain `/site/<txId>` trees could run on the same origin and share `localStorage` with the paid upload burner. Do **not** open paid uploads on `https://forevermagnet.sol.site` until `GET https://forevermagnet.sol.site/site/<anyTxId>` is confirmed blocked (`404`).
 3. Configure `forevermagnet.sol` for live IQ Pages (`*.sol.site`) routing using the repo's commit-table PDA `commitTablePda(owner, "forever-magnet")` (`git_commits:<owner>:forever-magnet`, printed by `iqgit -n mainnet pages status`):
    - **DNS / Sol.site CNAME** (via sns.id *Configure Sol.site*): `CNAME` → `sns.iqlabs.dev`
