@@ -5,6 +5,7 @@
 /target/
 
 # vibestack:start
+node_modules/
 gen/
 .spec-cache/
 .studio/
@@ -27,5 +28,6 @@ test/__traces__/
 /.grokbot/skills
 /.muse/skills
 /.t3/skills
+/.muse/worktrees/
 /.worktrees.json*
 # vibestack:end
