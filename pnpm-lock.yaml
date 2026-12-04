@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   vibestack@0.3.4:
-    hash: 7togav3pet5zhai3xtzsd5i2mm
+    hash: 970141f852f40291fa32ff6c00499e064c052ffbb94a265816ef152b60c60dd0
     path: vendor/vibestack/simulator-windows-cwd.patch
 
 importers:
@@ -14,11 +14,11 @@ importers:
   .:
     devDependencies:
       vibestack:
-        specifier: file:vendor/vibestack/vibestack-0.3.4.tgz
-        version: file:vendor/vibestack/vibestack-0.3.4.tgz(patch_hash=7togav3pet5zhai3xtzsd5i2mm)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-0.3.4.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-0.3.4.tgz(patch_hash=970141f852f40291fa32ff6c00499e064c052ffbb94a265816ef152b60c60dd0)
       vibestack-studio:
-        specifier: file:vendor/vibestack/vibestack-studio-0.3.4.tgz
-        version: file:vendor/vibestack/vibestack-studio-0.3.4.tgz
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-studio-0.3.4.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-studio-0.3.4.tgz
 
 packages:
 
@@ -792,14 +792,14 @@ packages:
   universal-user-agent@6.0.1:
     resolution: {integrity: sha512-yCzhz6FN2wU1NiiQRogkTQszlQSlpWaw8SvVegAc+bDxbzHgh1vX8uIe8OYyMH6DwH+sdTJsgMl36+mSMdRJIQ==}
 
-  vibestack-studio@file:vendor/vibestack/vibestack-studio-0.3.4.tgz:
-    resolution: {integrity: sha512-qJ/RyK4Hy+EWkfLJ8IMKS4suqE+di20QrlvzmK+DN/Cb4FalFV+0T1tNEvNW8syGpJDFSfcLbJz5X5f3OKqy5Q==, tarball: file:vendor/vibestack/vibestack-studio-0.3.4.tgz}
+  vibestack-studio@https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-studio-0.3.4.tgz:
+    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-studio-0.3.4.tgz}
     version: 0.3.4
     engines: {node: '>=26'}
     hasBin: true
 
-  vibestack@file:vendor/vibestack/vibestack-0.3.4.tgz:
-    resolution: {integrity: sha512-zKWlMN9+vKYVwrW4rcgsXgD0jf/trvBj6tVNQnCiOoSvT/HnjD35wwfnxaD7a7lU+WkgoD1HRHQOGRdT53b2Dw==, tarball: file:vendor/vibestack/vibestack-0.3.4.tgz}
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-0.3.4.tgz:
+    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-0.3.4.tgz}
     version: 0.3.4
     engines: {node: '>=26'}
     hasBin: true
@@ -1868,9 +1868,9 @@ snapshots:
 
   universal-user-agent@6.0.1: {}
 
-  vibestack-studio@file:vendor/vibestack/vibestack-studio-0.3.4.tgz: {}
+  vibestack-studio@https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-studio-0.3.4.tgz: {}
 
-  vibestack@file:vendor/vibestack/vibestack-0.3.4.tgz(patch_hash=7togav3pet5zhai3xtzsd5i2mm):
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-0.3.4.tgz(patch_hash=970141f852f40291fa32ff6c00499e064c052ffbb94a265816ef152b60c60dd0):
     dependencies:
       '@antithesishq/bombadil': 0.7.10
       '@informalsystems/quint': 0.33.1

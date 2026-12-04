@@ -2,7 +2,7 @@
   "name": "forever-magnet",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@9.12.3",
+  "packageManager": "pnpm@10.24.0",
   "engines": {
     "node": ">=26"
   },
@@ -16,8 +16,8 @@
     "postinstall": "vibestack link"
   },
   "devDependencies": {
-    "vibestack": "file:vendor/vibestack/vibestack-0.3.4.tgz",
-    "vibestack-studio": "file:vendor/vibestack/vibestack-studio-0.3.4.tgz"
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-0.3.4.tgz",
+    "vibestack-studio": "https://github.com/lalalune/vibestack/releases/download/v0.3.4/vibestack-studio-0.3.4.tgz"
   },
   "pnpm": {
     "patchedDependencies": {

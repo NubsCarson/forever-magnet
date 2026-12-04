@@ -1,7 +1,8 @@
 diff --git a/dist/simulator.js b/dist/simulator.js
 --- a/dist/simulator.js
 +++ b/dist/simulator.js
-@@ -356,16 +356,20 @@
+@@ -355,17 +355,21 @@
+     process.once("disconnect", () => {
          evaluating?.kill("SIGKILL");
          process.exit();
      });
