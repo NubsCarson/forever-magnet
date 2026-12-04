@@ -8,13 +8,16 @@ const siteDocuments: Plugin = {
   name: "forever-magnet-site-documents",
   configureServer(server) {
     server.middlewares.use((request, response, next) => {
-      if (request.url?.split("?")[0] !== "/skill.md" || !["GET", "HEAD"].includes(request.method ?? "")) return next();
-      response.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      const pathname = request.url?.split("?")[0];
+      if ((pathname !== "/skill.md" && pathname !== "/skill.txt") || !["GET", "HEAD"].includes(request.method ?? "")) return next();
+      response.setHeader("Content-Type", pathname === "/skill.txt" ? "text/plain; charset=utf-8" : "text/markdown; charset=utf-8");
       response.end(request.method === "HEAD" ? undefined : readFileSync(guide));
     });
   },
   generateBundle() {
-    this.emitFile({ type: "asset", fileName: "skill.md", source: readFileSync(guide) });
+    const guideBytes = readFileSync(guide);
+    this.emitFile({ type: "asset", fileName: "skill.md", source: guideBytes });
+    this.emitFile({ type: "asset", fileName: "skill.txt", source: guideBytes });
     for (const name of ["LICENSE", "NOTICE"]) {
       this.emitFile({ type: "asset", fileName: `${name}.txt`, source: readFileSync(new URL(`../../${name}`, import.meta.url)) });
     }
