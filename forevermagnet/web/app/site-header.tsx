@@ -178,7 +178,7 @@ export default function SiteHeader({
               const item = items[next];
               if (item instanceof HTMLElement) item.focus();
             }}>
-            <a href="./skill.txt" role="menuitem" data-icon="book_open" tabIndex={-1} target="_blank" rel="noreferrer" onClick={closeMenu}>Agent guide</a>
+            <a href="./skill.md" role="menuitem" data-icon="book_open" tabIndex={-1} target="_blank" rel="noreferrer" onClick={closeMenu}>Agent guide</a>
             <button type="button" role="menuitem" data-icon="information" tabIndex={-1} onClick={() => {
               closeMenu();
               showAbout();

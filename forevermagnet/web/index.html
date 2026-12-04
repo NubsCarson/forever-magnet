@@ -29,6 +29,15 @@
   </head>
   <body>
     <div id="root"><p class="boot-status" role="status">Starting Forever Magnet…</p></div>
+    <script>
+      document.addEventListener("click", (event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const link = event.target instanceof Element ? event.target.closest('a[href="./skill.md"]') : null;
+        if (!link) return;
+        event.preventDefault();
+        window.open("./skill.txt", "_blank", "noopener,noreferrer");
+      });
+    </script>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>
