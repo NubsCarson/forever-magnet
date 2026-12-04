@@ -34,7 +34,7 @@ Forever Magnet is an open-source static browser client and CLI for storing files
 
 ## Formal Verification & Test Suite
 
-Forever Magnet uses vendored [VibeStack](https://github.com/lalalune/vibestack/tree/v0.3.0) (`v0.3.0`, `specs-only` mode in `vibestack.json`) to model and prove archive recovery, gateway chunk verification, and static hosting invariants alongside Rust and TypeScript test suites.
+Forever Magnet uses vendored [VibeStack](https://github.com/lalalune/vibestack/tree/v0.3.4) (`v0.3.4`, `specs-only` mode in `vibestack.json`) to model and prove archive recovery, gateway chunk verification, and static hosting invariants alongside Rust and TypeScript test suites.
 
 | Gate | Command | Verified Baseline |
 | --- | --- | --- |

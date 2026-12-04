@@ -16,12 +16,12 @@
     "postinstall": "vibestack link"
   },
   "devDependencies": {
-    "vibestack": "file:vendor/vibestack/vibestack-0.3.0.tgz",
-    "vibestack-studio": "file:vendor/vibestack/vibestack-studio-0.3.0.tgz"
+    "vibestack": "file:vendor/vibestack/vibestack-0.3.4.tgz",
+    "vibestack-studio": "file:vendor/vibestack/vibestack-studio-0.3.4.tgz"
   },
   "pnpm": {
     "patchedDependencies": {
-      "vibestack@0.3.0": "vendor/vibestack/simulator-windows-cwd.patch"
+      "vibestack@0.3.4": "vendor/vibestack/simulator-windows-cwd.patch"
     }
   }
 }
