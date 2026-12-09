@@ -95,7 +95,7 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
         )}
         {values.fallbacks.length > 0 && <ol className="connection-fallbacks" aria-label="Fallback gateways">
           {values.fallbacks.map((endpoint) => <li key={endpoint}><code>{endpoint}</code>
-            <button type="button" data-icon="cross" aria-label={`Remove fallback ${endpoint}`} onClick={() => {
+            <button type="button" aria-label={`Remove fallback ${endpoint}`} onClick={() => {
               setValues({ ...values, fallbacks: values.fallbacks.filter((value) => value !== endpoint) });
             }}>Remove</button></li>)}
         </ol>}
@@ -104,7 +104,7 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
           <input id={`${id}-fallback`} type="text" value={fallback} placeholder="https://gateway.example.org"
             spellCheck={false} autoComplete="off" onChange={(event) => setFallback(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addFallback(); } }} />
-          <button type="button" data-icon="add" disabled={!fallback.trim()} onClick={addFallback}>Add fallback</button>
+          <button type="button" disabled={!fallback.trim()} onClick={addFallback}>Add fallback</button>
         </div>
         <p className="connection-settings-note">The primary gateway hosts new web seeds. Reads try the gateways in order, then use Solana RPC when needed.</p>
       </fieldset>
@@ -127,9 +127,9 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
       {pending && <PendingStatus>Applying connections…</PendingStatus>}
       {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
       <div className="connection-settings-actions">
-        <button type="button" data-icon="arrow_refresh" disabled={busy || pending} onClick={() => void apply(true)}>Restore defaults</button>
-        <button type="button" data-icon="cross" onClick={onClose}>Close</button>
-        <button type="submit" data-icon="disk" disabled={busy || pending}>Save</button>
+        <button type="button" disabled={busy || pending} onClick={() => void apply(true)}>Restore defaults</button>
+        <button type="button" onClick={onClose}>Close</button>
+        <button type="submit" disabled={busy || pending}>Save</button>
       </div>
     </form>
   </section>;

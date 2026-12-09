@@ -41,7 +41,7 @@ type Download = DownloadProgress & { signature: string; status: "downloading" };
 type DownloadResult = { status: "completed"; name: string; bytes: number }
   | { status: "errored"; error: string } | { status: "stopped" };
 
-const archiveSections = { Files: "page_white_text", Blocks: "database", Links: "link" };
+const archiveSections = ["Files", "Blocks", "Links"] as const;
 const codecs = ["Raw", "DEFLATE", "Zstandard", "Brotli"];
 const solAmount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
 
@@ -108,7 +108,7 @@ export default function Home() {
   const [drag, setDrag] = useState(false);
   const [pane, setPane] = useState<Pane>(() => paneForLocation(new URLSearchParams(window.location.search)));
   const [boardLocation, setBoardLocation] = useState(() => readBoardLocation(new URLSearchParams(window.location.search)));
-  const [archiveSection, setArchiveSection] = useState<keyof typeof archiveSections | "Publish seed" | null>(null);
+  const [archiveSection, setArchiveSection] = useState<(typeof archiveSections)[number] | "Publish seed" | null>(null);
   const writing = stage?.phase === "preparing" || stage?.phase === "publishing";
   const busy = writing || stage?.phase === "checking" || stage?.phase === "quoting" || stage?.phase === "returning"
     || Boolean(download) || webSeedBusy || Boolean(listing?.busy);
@@ -612,7 +612,7 @@ export default function Home() {
           if (typeof query === "string") searchBoard(query, (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "lucky");
         }}>
           <input type="search" name="q" aria-label="Search the torrent board" placeholder="Search torrents" disabled={busy || uploadPending} />
-          <button type="submit" data-icon="magnifier" disabled={busy || uploadPending}>Search</button>
+          <button type="submit" disabled={busy || uploadPending}>Search</button>
           <button type="submit" value="lucky" disabled={busy || uploadPending}>I'm Feeling Lucky</button>
         </form>}
         {pane === "board" ? <ArchiveBoard key={`${connectionRevision}:${boardLocation.view}`} location={boardLocation}
@@ -627,10 +627,10 @@ export default function Home() {
               {pane === "add" && <section className="source-chooser" aria-labelledby="source-question">
                 <h2 id="source-question">What are you starting with?</h2>
                 <div className="source-options">
-                  <div><button type="button" data-icon="folder" onClick={() => openAddStep("draft")}>A file on my device</button>
+                  <div><button type="button" onClick={() => openAddStep("draft")}>A file on my device</button>
                     <p>Publish your file on Solana and get a shareable Forever Magnet page.</p></div>
                   <span className="source-or">or</span>
-                  <div><button type="button" data-icon="link_add" onClick={() => openAddStep("convert")}>A magnet or .torrent</button>
+                  <div><button type="button" onClick={() => openAddStep("convert")}>A magnet or .torrent</button>
                     <p>Convert an existing torrent into a new Forever Magnet. Review the fee before you publish.</p></div>
                 </div>
               </section>}
@@ -659,7 +659,7 @@ export default function Home() {
                     <strong>{file ? file.name : "Drop a file here"}</strong>
                     <span>{file ? size(file.size) : "or choose a file from this device"}</span>
                   </div>
-                  <button type="button" autoFocus data-icon="folder" disabled={draftLocked} onClick={addFile}>{file ? "Replace…" : "Browse…"}</button>
+                  <button type="button" autoFocus disabled={draftLocked} onClick={addFile}>{file ? "Replace…" : "Browse…"}</button>
                 </div>
                 </>}
                 <UploadGateway gateway={connectionSettings.gateway} disabled={draftLocked || Boolean(lookup.busy)} onApply={saveUploadGateway} />
@@ -719,21 +719,21 @@ export default function Home() {
                   <Meter value={draftPercent} label="Preparation or publication progress" />
                 </div>}
                 <div className="dialog-actions">
-                  {recoveredReceipt && <button type="button" data-icon="folder_go" disabled={draftLocked}
+                  {recoveredReceipt && <button type="button" disabled={draftLocked}
                     onClick={() => void openArchive(recoveredReceipt)}>Open archive</button>}
-                  {(canRecoverUpload || uploadWalletMismatch) && <button type="button" data-icon="coins"
+                  {(canRecoverUpload || uploadWalletMismatch) && <button type="button"
                     disabled={busy || uploadWalletMismatch || !WALLET_WRITES_ENABLED} onClick={reclaimUploadBalance}>
                     Return unused funds</button>}
-                  {!plan ? <button type="submit" className="default-button" data-icon="package" disabled={!file || busy}>Prepare file</button>
+                  {!plan ? <button type="submit" className="default-button" disabled={!file || busy}>Prepare file</button>
                     : <>
-                      {catalog?.archive && <button type="button" className="default-button" data-icon="folder_go" disabled={draftLocked}
+                      {catalog?.archive && <button type="button" className="default-button" disabled={draftLocked}
                         onClick={() => { if (catalog.archive) showArchive(catalog.archive); }}>Open existing archive</button>}
-                      {!wallet && <button type="button" data-icon="key" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
+                      {!wallet && <button type="button" disabled={!WALLET_WRITES_ENABLED || busy || connecting}
                         onClick={() => void connect()}>{connecting ? "Connecting…" : surfpoolWalletEnabled ? "Connect test wallet" : "Connect wallet"}</button>}
                       {ARCHIVE_UPLOAD_FEE_ENABLED && !uploadQuote
-                        ? <button type="button" data-icon="coins" className={catalog?.archive ? undefined : "default-button"}
+                        ? <button type="button" className={catalog?.archive ? undefined : "default-button"}
                           disabled={!wallet || busy || !WALLET_WRITES_ENABLED || uploadWalletMismatch} onClick={reviewUploadFee}>Review upload fee</button>
-                        : <button type="button" data-icon="page_white_put" className={catalog?.archive ? undefined : "default-button"}
+                        : <button type="button" className={catalog?.archive ? undefined : "default-button"}
                           disabled={!wallet || busy || !WALLET_WRITES_ENABLED || stage?.phase === "ready"} onClick={publish}>
                           {canRecoverUpload ? "Resume upload" : uploadQuote ? "Fund burner and publish"
                             : catalog?.archive ? "Publish another copy" : "Publish with wallet"}
@@ -765,7 +765,7 @@ export default function Home() {
                     <label htmlFor="source-payload">Use your copy as the source</label>
                     <input id="source-payload" type="file" onChange={event => setSourcePayload(event.target.files?.[0] ?? null)} />
                   </details></>}
-                  <div className="dialog-actions"><button type="submit" className="default-button" data-icon="package"
+                  <div className="dialog-actions"><button type="submit" className="default-button"
                     disabled={!sourceTorrent && !sourceMagnet.trim()}>Prepare conversion</button></div>
                 </fieldset>
                 <UploadGateway gateway={connectionSettings.gateway} disabled={draftLocked || Boolean(lookup.busy)} onApply={saveUploadGateway} />
@@ -792,7 +792,7 @@ export default function Home() {
                   <dl className="properties">
                     <dt>Source:</dt><dd>Solana Code-In
                       {explorerLinks.length > 0 && <span className="inscription-links">
-                        {explorerLinks.map(({ label, href }) => <a key={label} href={href} target="_blank" rel="noopener noreferrer" data-icon="link">{label}</a>)}
+                        {explorerLinks.map(({ label, href }) => <a key={label} href={href} target="_blank" rel="noopener noreferrer">{label}</a>)}
                       </span>}
                     </dd>
                     <dt>Blocks:</dt><dd>{activeArchive.pieces}</dd>
@@ -805,9 +805,9 @@ export default function Home() {
                       archive={activeArchive} publish={archiveSection === "Publish seed"}
                       showExport={archiveSection === "Links" || archiveSection === "Publish seed"} wallet={wallet} connect={() => connect()}
                       connecting={connecting} busy={busy} onWriteBusy={onWebSeedWriteBusy} />}
-                  <button type="button" className="classic-link" data-icon="arrow_down" disabled={busy}
+                  <button type="button" className="classic-link" disabled={busy}
                     onClick={() => void downloadFromSolana(activeArchive.singleFile ? activeArchive.files[0] : null)}>Download</button>
-                  {download && <button type="button" className="classic-link" data-icon="control_stop"
+                  {download && <button type="button" className="classic-link"
                     onClick={() => active.current?.abort()}>Stop</button>}
                 </div>
                 {download && <div className="progress-status" role="status">
@@ -815,12 +815,12 @@ export default function Home() {
                   <Meter value={downloadPercent} label="Download verification progress" />
                 </div>}
                 {!download && downloadResult?.status === "completed" &&
-                  <p className="download-verified" role="status">✓ Verified download · {downloadResult.name}</p>}
+                  <p className="download-verified" role="status">Verified download · {downloadResult.name}</p>}
                 {!download && downloadResult?.status === "stopped" && <p className="muted" role="status">Download stopped.</p>}
                 {!download && downloadResult?.status === "errored" && <p className="error" role="alert">{downloadResult.error}</p>}
                 <div className="classic-nav archive-section-links" role="group" aria-label="Archive sections">
-                  {(Object.keys(archiveSections) as (keyof typeof archiveSections)[]).map((label) => (
-                    <button key={label} type="button" className="classic-link" data-icon={archiveSections[label]}
+                  {archiveSections.map((label) => (
+                    <button key={label} type="button" className="classic-link"
                       disabled={webSeedBusy} aria-expanded={archiveSection === label} aria-controls="archive-extra"
                       onClick={() => setArchiveSection(archiveSection === label ? null : label)}>{label}</button>
                   ))}
@@ -854,7 +854,7 @@ export default function Home() {
                     {WALLET_WRITES_ENABLED && canListArchive && !listing?.message && <>
                       <p className="muted">List this archive in Browse Torrents. Listing pays IQ and Solana fees.</p>
                       <div className="dialog-actions">
-                        <button type="button" data-icon={wallet ? "link_add" : "key"} disabled={busy || connecting}
+                        <button type="button" disabled={busy || connecting}
                           onClick={wallet ? listArchive : () => void connect()}>{listing?.busy ? "Checking catalog…"
                             : wallet ? "List on board" : connecting ? "Connecting…" : "Connect wallet to list"}</button>
                       </div>
@@ -863,7 +863,7 @@ export default function Home() {
                     {listing?.message && <p role="status">{listing.message}</p>}
                     {listing?.error && <p className="error" role="alert">{listing.error}</p>}
                     {WALLET_WRITES_ENABLED && activeArchive.singleFile && (activeArchive.hasSeed || activeArchive.bytes <= WEB_SEED_LIMIT) &&
-                      <div className="dialog-actions"><button type="button" data-icon="page_white_put" disabled={busy}
+                      <div className="dialog-actions"><button type="button" disabled={busy}
                         onClick={() => setArchiveSection("Publish seed")}>Publish web seed…</button></div>}
                   </div>}
                 </div>

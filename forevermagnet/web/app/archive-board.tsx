@@ -8,6 +8,7 @@ import { loadBoardPage } from "./catalog.ts";
 import { size, webSeedGateway } from "./gateway.ts";
 import { shareUrl } from "./navigation.ts";
 import { webSeedMagnet } from "./web-seed.ts";
+import MagnetIcon from "./magnet-icon.tsx";
 import PendingStatus from "./pending-status.tsx";
 
 interface BoardProps {
@@ -133,7 +134,7 @@ export default function ArchiveBoard({
       </label>)}
     </div>}
     <div className="board-search-actions">
-      <button type="submit" data-icon="magnifier">{browsing ? "Search" : "Search Torrents"}</button>
+      <button type="submit">{browsing ? "Search" : "Search Torrents"}</button>
       <button type="submit" value="lucky">I'm Feeling Lucky</button>
     </div>
   </form>;
@@ -156,7 +157,7 @@ export default function ArchiveBoard({
             {column === "bytes" && <th scope="col" className="board-magnet"><span className="visually-hidden">Magnet link</span></th>}
             <th
             scope="col" className={`board-${column}`} aria-sort={sort?.column === column ? (sort.descending ? "descending" : "ascending") : undefined}>
-            <button type="button" data-icon={sort?.column === column ? (sort.descending ? "arrow_down" : "arrow_up") : undefined}
+            <button type="button"
               onClick={() => setSort((current) => ({ column,
               descending: current?.column === column ? !current.descending : column !== "name" }))}>
               {sortableColumns[column]}
@@ -183,7 +184,7 @@ export default function ArchiveBoard({
               }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
               <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "—"}</td>
               <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <a aria-label={"Magnet link for " + entry.name}
-                title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature)}>🧲</a>}</td>
+                title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature)}><MagnetIcon /></a>}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
               <td className="board-count">{entry.files ?? "—"}</td><td className="board-count">{entry.blocks}</td>
 
@@ -197,7 +198,7 @@ export default function ArchiveBoard({
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {incomplete && <p className="muted">Some listings could not be verified through the configured RPC.</p>}
-    {(cursor || error) && <button type="button" data-icon={error ? "arrow_refresh" : "arrow_right"} disabled={loading}
+    {(cursor || error) && <button type="button" disabled={loading}
       onClick={() => void load(cursor, controller.current)}>{loading ? "Loading…" : error ? "Retry" : "Load older listings"}</button>}
   </section>;
 }
