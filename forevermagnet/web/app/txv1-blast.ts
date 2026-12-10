@@ -64,6 +64,8 @@ export interface CodeInTxV1Options {
   readonly signal?: AbortSignal | undefined;
   readonly computeUnitLimit?: number | undefined;
   readonly finalSigner?: WalletSigner | undefined;
+  readonly extraFinalizeKeys?: readonly PublicKey[] | undefined;
+  readonly extraFinalizeInstructions?: readonly TransactionInstruction[] | undefined;
 }
 
 function u32le(value: number) {
@@ -171,7 +173,7 @@ export async function postTpuBlast(
   }
   signal?.throwIfAborted();
   const payload = JSON.stringify({
-    transactions: rawTransactions.map((tx) => Buffer.from(tx).toString("base64")),
+    txs: rawTransactions.map((tx) => Buffer.from(tx).toString("base64")),
   });
   try {
     const timeout = AbortSignal.timeout(10_000);
@@ -201,6 +203,21 @@ export async function postTpuBlast(
     }
     if (parsed.ok === false || parsed.error) {
       return { ok: false, error: typeof parsed.error === "string" ? parsed.error : "TPU relay rejected batch." };
+    }
+    if (parsed.mode === "mainnet-dry-run" || parsed.mode === "local-mock") {
+      return { ok: false, error: `TPU relay is in ${parsed.mode} mode; falling back to RPC.` };
+    }
+    if (typeof parsed.txs_blasted === "number") {
+      if (parsed.txs_blasted === 0) {
+        return { ok: false, error: "TPU relay dispatched 0 transactions; falling back to RPC." };
+      }
+      if (typeof parsed.streams_ok === "number" && parsed.streams_ok === 0) {
+        return { ok: false, error: "TPU relay delivered 0 QUIC streams; falling back to RPC." };
+      }
+      const deduped = typeof parsed.txs_deduped === "number" ? parsed.txs_deduped : 0;
+      if (parsed.txs_blasted + deduped < rawTransactions.length) {
+        return { ok: false, error: "TPU relay blasted fewer transactions than submitted." };
+      }
     }
     const rejectedCount = typeof parsed.rejected === "number" ? parsed.rejected
       : typeof parsed.failed === "number" ? parsed.failed : 0;
@@ -441,10 +458,80 @@ export async function codeInTxV1(
   options: CodeInTxV1Options = {},
 ): Promise<string> {
   const { connection, signer } = input;
-  const { onProgress, speed, tpuRelayUrl = "", signal, computeUnitLimit = POST_CHUNK_COMPUTE_UNIT_LIMIT, finalSigner } = options;
+  const {
+    onProgress,
+    speed,
+    tpuRelayUrl = "",
+    signal,
+    computeUnitLimit = POST_CHUNK_COMPUTE_UNIT_LIMIT,
+    finalSigner,
+    extraFinalizeKeys,
+    extraFinalizeInstructions,
+  } = options;
   const profile = await resolveTxProfile(connection, signer);
   const chunks = splitUtf8Chunks(data, profile.chunkSize);
   if (chunks.length === 0) throw new Error("Code-In payload is empty.");
+
+  const inlineMetadata = chunks.length === 1
+    ? JSON.stringify({
+      filetype: filetype || "application/octet-stream",
+      method,
+      filename,
+      total_chunks: 1,
+      data: chunks[0],
+    })
+    : "";
+  const useV1Inline = profile.version === "v1"
+    && canSignV1(signer)
+    && !finalSigner
+    && inlineMetadata.length > 0
+    && Buffer.byteLength(inlineMetadata, "utf8") <= profile.inlineMaxBytes;
+
+  if (useV1Inline) {
+    const keypair = signer as Keypair;
+    const builder = createInstructionBuilder(IQ_IDL, PROGRAM_ID);
+    const user = keypair.publicKey;
+    const userState = getUserPda(user, PROGRAM_ID);
+    const codeAccount = getCodeAccountPda(user, PROGRAM_ID);
+    const userInventory = getUserInventoryPda(user, PROGRAM_ID);
+
+    await ensureUserAccountsV1(connection, keypair, builder, {
+      user,
+      code_account: codeAccount,
+      user_state: userState,
+      user_inventory: userInventory,
+      system_program: SystemProgram.programId,
+    }, tpuRelayUrl, signal);
+
+    const finalizeIx = userInventoryCodeInInstruction(builder, {
+      user,
+      user_inventory: userInventory,
+      system_program: SystemProgram.programId,
+      receiver: new PublicKey(DEFAULT_WRITE_FEE_RECEIVER),
+    }, {
+      on_chain_path: "",
+      metadata: inlineMetadata,
+      session: null,
+    });
+    if (extraFinalizeKeys?.length) {
+      for (const tag of extraFinalizeKeys) {
+        if (!finalizeIx.keys.some(({ pubkey }) => pubkey.equals(tag))) {
+          finalizeIx.keys.push({ pubkey: tag, isSigner: false, isWritable: false });
+        }
+      }
+    }
+    const instructions = [finalizeIx, ...(extraFinalizeInstructions ?? [])];
+    const sig = await sendV1AndConfirm(
+      connection,
+      keypair,
+      instructions,
+      DEFAULT_TXV1_COMPUTE_UNIT_LIMIT,
+      tpuRelayUrl,
+      signal,
+    );
+    onProgress?.(100);
+    return sig;
+  }
 
   const useV1Session = profile.version === "v1"
     && canSignV1(signer)

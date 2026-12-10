@@ -9,7 +9,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { INDEX_REFERENCE_BYTES, MAX_BLOCKS, OBJECT_LIMIT, PAGES_PER_GROUP, PIECES_PER_PAGE, encodeV7Manifest, openCodeInReader } from "./chain-archive.ts";
 import type { V7ManifestInput, V7TorrentMetadata } from "./chain-archive.ts";
-import { CATALOG_REFERENCE_PREFIX, catalogSigner, notifyCatalogWrite } from "./catalog.ts";
+import { boardReference, CATALOG_REFERENCE_PREFIX, catalogReference, catalogSigner, notifyCatalogWrite } from "./catalog.ts";
 import { connectArchiveRpc, connectionSettings, GENESIS_HASH, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled } from "./gateway.ts";
 import { BLOCK_SIZE, chooseCompactPieceLength, directInfo, directInfoHash, matchTorrent, MAX_METAINFO_BYTES, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { siteChunkIndexSizes, writeSiteChunkIndex } from "./site-chunks.ts";
@@ -641,26 +641,86 @@ export async function publishV7Manifest(
     import("./txv1-blast.ts"),
   ]);
   const tpuRelayUrl = connectionSettings.tpuRelayUrl ?? "";
-  let directSignFinal: ((transaction: Transaction) => Promise<void>) | undefined;
-  if (directFee) {
-    directSignFinal = await directFeeFinalizer(signer, directFee);
-  }
-  const writer = await catalogSigner(signer, prepared.infoHash, directSignFinal);
   const manifestBuffer = Buffer.from(prepared.manifestBytes);
-  const signature = await codeInTxV1(
-    { connection, signer: writer },
-    manifestBuffer.toString("base64"),
-    MANIFEST_OBJECT.filename,
-    0,
-    MANIFEST_OBJECT.filetype,
-    { tpuRelayUrl, signal },
-  );
+  let signature: string;
+  if (wallet.localKeypair) {
+    if (!wallet.localKeypair.publicKey.equals(signer.publicKey)) {
+      throw new Error("The local keypair does not match the publishing wallet.");
+    }
+    const [catalogRef, boardRef] = await Promise.all([catalogReference(prepared.infoHash), boardReference()]);
+    const extraFinalizeInstructions = [];
+    if (directFee) {
+      // Reuse directFeeFinalizer validation rules before building the transfer instruction.
+      await directFeeFinalizer(signer, directFee);
+      const { PublicKey, SystemProgram } = await import("@solana/web3.js");
+      extraFinalizeInstructions.push(SystemProgram.transfer({
+        fromPubkey: wallet.localKeypair.publicKey,
+        toPubkey: new PublicKey(directFee.recipient),
+        lamports: directFee.lamports,
+      }));
+    }
+    signature = await codeInTxV1(
+      { connection, signer: wallet.localKeypair },
+      manifestBuffer.toString("base64"),
+      MANIFEST_OBJECT.filename,
+      0,
+      MANIFEST_OBJECT.filetype,
+      {
+        tpuRelayUrl,
+        signal,
+        extraFinalizeKeys: [catalogRef, boardRef],
+        ...(extraFinalizeInstructions.length ? { extraFinalizeInstructions } : {}),
+      },
+    );
+  } else {
+    let directSignFinal: ((transaction: Transaction) => Promise<void>) | undefined;
+    if (directFee) {
+      directSignFinal = await directFeeFinalizer(signer, directFee);
+    }
+    const writer = await catalogSigner(signer, prepared.infoHash, directSignFinal);
+    signature = await codeInTxV1(
+      { connection, signer: writer },
+      manifestBuffer.toString("base64"),
+      MANIFEST_OBJECT.filename,
+      0,
+      MANIFEST_OBJECT.filetype,
+      { tpuRelayUrl, signal },
+    );
+  }
   const reader = await openCodeInReader(connection, signal);
   if (!(await reader.read(signature))?.equals(manifestBuffer)) {
     throw new Error("The published v7 catalog manifest could not be verified.");
   }
   await notifyCatalogWrite(prepared.infoHash, signature, wallet.address, signal);
   return signature;
+}
+
+const PASSIVE_MEDIA_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/flac",
+  "video/mp4",
+  "video/webm",
+  "video/ogg",
+  "application/vnd.apple.mpegurl",
+  "video/mp2t",
+  "application/octet-stream",
+]);
+
+export function encodeSingleSessionDataUrl(rawBytes: Uint8Array, name: string, mime?: string): string {
+  const normalized = safeMime(mime ?? "application/octet-stream").toLowerCase();
+  const mediaMime = PASSIVE_MEDIA_MIMES.has(normalized) ? normalized : "application/octet-stream";
+  return `data:${mediaMime};name=${encodeURIComponent(safeName(name))};base64,${Buffer.from(rawBytes).toString("base64")}`;
 }
 
 export async function publishSingleSessionArchive(
@@ -689,9 +749,10 @@ export async function publishSingleSessionArchive(
   const rawBytes = Buffer.from(await payload.arrayBuffer());
   const name = safeName(options.name);
   const mime = safeMime(options.mime ?? (payload.type || "application/octet-stream"));
+  const encodedPayload = encodeSingleSessionDataUrl(rawBytes, name, mime);
   const sourceSig = await codeInTxV1(
     { connection, signer: writer },
-    rawBytes.toString("base64"),
+    encodedPayload,
     name,
     0,
     mime,

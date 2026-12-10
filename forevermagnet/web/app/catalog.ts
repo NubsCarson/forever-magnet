@@ -34,7 +34,7 @@ export async function indexReference(name: string) {
   return new PublicKey(sha256(new TextEncoder().encode(name)));
 }
 
-function boardReference() { return indexReference("forever-magnet:board:v1"); }
+export function boardReference() { return indexReference("forever-magnet:board:v1"); }
 
 export async function notifyCatalogWrite(infoHash: string, txSignature: string, signer?: string, signal?: AbortSignal) {
   try {

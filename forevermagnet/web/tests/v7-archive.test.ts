@@ -42,6 +42,14 @@ test("v7 manifest encode/decode preserves metadata, piece hashes, and BEP-19 inf
   assert.equal(prepared.input.sha256, bytesToHex(sha256(payloadBytes)));
   assert.equal(prepared.input.sourceSig, SOURCE_SIG);
   assert.ok(prepared.manifestBytes.byteLength < 600, "v7 manifest should fit in a single inline Code-In tx");
+  assert.equal(
+    publisher.encodeSingleSessionDataUrl(payloadBytes, "TempleOS ISO.iso", "application/x-iso9660-image"),
+    `data:application/octet-stream;name=TempleOS%20ISO.iso;base64,${Buffer.from(payloadBytes).toString("base64")}`,
+  );
+  assert.equal(
+    publisher.encodeSingleSessionDataUrl(payloadBytes, "clip.mp4", "video/mp4"),
+    `data:video/mp4;name=clip.mp4;base64,${Buffer.from(payloadBytes).toString("base64")}`,
+  );
 
   const listing = chainArchive.readArchiveListing(mockReader, MANIFEST_SIG, prepared.manifestBytes);
   assert.equal(listing.name, "TempleOS.ISO");
