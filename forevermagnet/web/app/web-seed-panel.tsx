@@ -115,7 +115,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     : !gateway ? "Set an IQ Gateway in Settings to download a .torrent."
     : manifest ? "" : discovery === "checking" ? "Checking for a published web seed…"
     : discovery === "failed" ? "Web seed lookup failed." : "No indexed web seed found. Use Download for the file.";
-  const magnet = gateway && manifest && webSeedMagnet(archive.info_hash, archive.name, gateway, manifest, torrentUrl);
+  const magnet = gateway && manifest && webSeedMagnet(archive.info_hash, archive.name, gateway, manifest, torrentUrl, archive.singleSession?.sourceSig);
   return <>
     {magnet && <div className="archive-magnet-box">
       <button type="button" className="classic-link magnet-copy" aria-label="Copy magnet link" onClick={async () => {

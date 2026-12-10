@@ -7,10 +7,11 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { INDEX_REFERENCE_BYTES, MAX_BLOCKS, OBJECT_LIMIT, PAGES_PER_GROUP, PIECES_PER_PAGE, openCodeInReader } from "./chain-archive.ts";
+import { INDEX_REFERENCE_BYTES, MAX_BLOCKS, OBJECT_LIMIT, PAGES_PER_GROUP, PIECES_PER_PAGE, encodeV7Manifest, openCodeInReader } from "./chain-archive.ts";
+import type { V7ManifestInput, V7TorrentMetadata } from "./chain-archive.ts";
 import { CATALOG_REFERENCE_PREFIX, catalogSigner, notifyCatalogWrite } from "./catalog.ts";
-import { connectArchiveRpc, GENESIS_HASH, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled } from "./gateway.ts";
-import { BLOCK_SIZE, directInfo, directInfoHash, matchTorrent, MAX_METAINFO_BYTES, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { connectArchiveRpc, connectionSettings, GENESIS_HASH, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled } from "./gateway.ts";
+import { BLOCK_SIZE, chooseCompactPieceLength, directInfo, directInfoHash, matchTorrent, MAX_METAINFO_BYTES, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { siteChunkIndexSizes, writeSiteChunkIndex } from "./site-chunks.ts";
 import type { SiteChunkReference } from "./site-chunks.ts";
 import { ARCHIVE_UPLOAD_FEE_ENABLED } from "./upload-fee-config.ts";
@@ -352,10 +353,11 @@ export async function directFeeFinalizer(signer: WalletSigner, fee: DirectUpload
 export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet, receipts: string[], signal: AbortSignal,
   onProgress: (progress: PublishProgress) => void, quote?: ArchivePublishQuote | null, session?: ArchivePublishSession,
   directFee?: DirectUploadFee | null) {
-  const [{ connection, signer }, { codeIn }] = await Promise.all([
+  const [{ connection, signer }, { codeInTxV1, POST_CHUNK_COMPUTE_UNIT_LIMIT }] = await Promise.all([
     connectSdk(wallet, signal),
-    import("@iqlabs-official/solana-sdk/writer"),
+    import("./txv1-blast.ts"),
   ]);
+  const tpuRelayUrl = connectionSettings.tpuRelayUrl ?? "";
   const localKeypair = wallet.localKeypair;
   if (localKeypair && !localKeypair.publicKey.equals(signer.publicKey)) throw new Error("The local keypair does not match the publishing wallet.");
   if (ARCHIVE_UPLOAD_FEE_ENABLED) {
@@ -401,17 +403,21 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
         const speed = surfpoolWalletEnabled && filename === INDEX_OBJECT.filename ? "medium" : undefined;
         if (upload) {
           receipt = final
-            ? await upload.writeFinal(async (rpc, payer, signFinal) => codeIn(
+            ? await upload.writeFinal(async (rpc, payer, signFinal) => codeInTxV1(
               { connection: rpc, signer: await catalogSigner(payer, plan.infoHash, signFinal) },
-              data, filename, 0, filetype, track, speed,
+              data, filename, 0, filetype, { onProgress: track, speed, tpuRelayUrl, signal },
             ))
-            : await upload.writeObject((rpc, payer) => codeIn(
-              { connection: rpc, signer: payer }, data, filename, 0, filetype, track, speed,
+            : await upload.writeObject((rpc, payer) => codeInTxV1(
+              { connection: rpc, signer: payer }, data, filename, 0, filetype,
+              { onProgress: track, speed, tpuRelayUrl, signal, computeUnitLimit: POST_CHUNK_COMPUTE_UNIT_LIMIT },
             ));
           if (!final) upload.recordBlock(index, receipt);
         } else {
           const writer = final ? await catalogSigner(signer, plan.infoHash, directSignFinal) : localKeypair ?? signer;
-          receipt = await codeIn({ connection, signer: writer }, data, filename, 0, filetype, track, speed);
+          receipt = await codeInTxV1(
+            { connection, signer: writer }, data, filename, 0, filetype,
+            { onProgress: track, speed, tpuRelayUrl, signal, computeUnitLimit: POST_CHUNK_COMPUTE_UNIT_LIMIT },
+          );
           completed[index] = receipt;
         }
       }
@@ -520,17 +526,194 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
 }
 
 export async function publishCatalogPointer(archive: ChainArchive, wallet: ConnectedWallet, signal: AbortSignal) {
-  const [{ connection, signer }, { codeIn }] = await Promise.all([
-    connectSdk(wallet, signal), import("@iqlabs-official/solana-sdk/writer"),
+  const [{ connection, signer }, { codeInTxV1 }] = await Promise.all([
+    connectSdk(wallet, signal),
+    import("./txv1-blast.ts"),
   ]);
   const writer = await catalogSigner(signer, archive.info_hash);
   const pointer = Buffer.from(CATALOG_REFERENCE_PREFIX + archive.signature);
   signal.throwIfAborted();
-  const receipt = await codeIn({ connection, signer: writer }, pointer.toString("base64"),
-    "forever-magnet-catalog.txt", 0, "text/plain");
+  const receipt = await codeInTxV1(
+    { connection, signer: writer }, pointer.toString("base64"),
+    "forever-magnet-catalog.txt", 0, "text/plain",
+    { tpuRelayUrl: connectionSettings.tpuRelayUrl ?? "", signal },
+  );
   const reader = await openCodeInReader(connection, signal);
   if (!(await reader.read(receipt))?.equals(pointer)) {
     throw new Error("The catalog reference could not be verified. Search the catalog before retrying.");
   }
   await notifyCatalogWrite(archive.info_hash, receipt, wallet.address, signal);
+}
+
+export interface V7PreparedManifest {
+  readonly input: V7ManifestInput;
+  readonly manifestBytes: Uint8Array<ArrayBuffer>;
+  readonly infoHash: string;
+  readonly pieceLength: number;
+  readonly pieceCount: number;
+}
+
+export async function prepareV7MetadataFromBlob(
+  payload: Blob,
+  options: {
+    name: string;
+    mime?: string;
+    sourceSig: string;
+    category?: string;
+    summary?: string;
+    url?: string;
+    soltube?: string;
+    encoding?: string;
+    metainfo?: Blob;
+    signal: AbortSignal;
+  },
+): Promise<V7PreparedManifest> {
+  if (!payload.size) throw new Error("Choose a nonempty file.");
+  const { signal } = options;
+  const matched = options.metainfo ? await matchTorrent(options.metainfo, payload, signal) : undefined;
+  const name = safeName(matched?.name ?? options.name);
+  const mime = safeMime(options.mime ?? (payload.type || "application/octet-stream"));
+  const pieceLength = chooseCompactPieceLength(payload.size);
+  const fullSha256 = sha256.create();
+  const pieceDigests: Buffer[] = [];
+  let pieceDigest = sha1.create();
+  let pieceBytes = 0;
+
+  for (let offset = 0; offset < payload.size; offset += BLOCK_SIZE) {
+    signal.throwIfAborted();
+    const end = Math.min(offset + BLOCK_SIZE, payload.size);
+    const chunk = new Uint8Array(await payload.slice(offset, end).arrayBuffer());
+    fullSha256.update(chunk);
+    for (let cursor = 0; cursor < chunk.length;) {
+      const take = Math.min(chunk.length - cursor, pieceLength - pieceBytes);
+      pieceDigest.update(chunk.subarray(cursor, cursor + take));
+      cursor += take;
+      pieceBytes += take;
+      if (pieceBytes === pieceLength || offset + cursor === payload.size) {
+        pieceDigests.push(Buffer.from(pieceDigest.digest()));
+        pieceDigest = sha1.create();
+        pieceBytes = 0;
+      }
+    }
+  }
+  signal.throwIfAborted();
+
+  const digestHex = bytesToHex(fullSha256.digest());
+  const piecesConcat = Buffer.concat(pieceDigests);
+  const pieceSha1List = pieceDigests.map((buf) => ({ sha1: buf.toString("hex") }));
+  const computedInfoBytes = directInfo(name, payload.size, pieceSha1List, pieceLength);
+  const computedInfoHash = bytesToHex(sha1(computedInfoBytes));
+  const torrent: V7TorrentMetadata = matched
+    ? { info_hash: matched.torrent.info_hash }
+    : { info_hash: computedInfoHash, piece_length: pieceLength, pieces: piecesConcat.toString("base64") };
+
+  const input: V7ManifestInput = {
+    name,
+    bytes: payload.size,
+    mime,
+    sha256: digestHex,
+    sourceSig: options.sourceSig,
+    ...(options.category ? { category: options.category } : {}),
+    ...(options.summary ? { summary: options.summary } : {}),
+    ...(options.url ? { url: options.url } : {}),
+    ...(options.soltube ? { soltube: options.soltube } : {}),
+    ...(options.encoding ? { encoding: options.encoding } : {}),
+    torrent,
+  };
+  const manifestBytes = encodeV7Manifest(input);
+  return {
+    input,
+    manifestBytes,
+    infoHash: torrent.info_hash,
+    pieceLength,
+    pieceCount: pieceDigests.length,
+  };
+}
+
+export async function publishV7Manifest(
+  prepared: V7PreparedManifest,
+  wallet: ConnectedWallet,
+  signal: AbortSignal,
+  directFee?: DirectUploadFee | null,
+): Promise<string> {
+  const [{ connection, signer }, { codeInTxV1 }] = await Promise.all([
+    connectSdk(wallet, signal),
+    import("./txv1-blast.ts"),
+  ]);
+  const tpuRelayUrl = connectionSettings.tpuRelayUrl ?? "";
+  let directSignFinal: ((transaction: Transaction) => Promise<void>) | undefined;
+  if (directFee) {
+    directSignFinal = await directFeeFinalizer(signer, directFee);
+  }
+  const writer = await catalogSigner(signer, prepared.infoHash, directSignFinal);
+  const manifestBuffer = Buffer.from(prepared.manifestBytes);
+  const signature = await codeInTxV1(
+    { connection, signer: writer },
+    manifestBuffer.toString("base64"),
+    MANIFEST_OBJECT.filename,
+    0,
+    MANIFEST_OBJECT.filetype,
+    { tpuRelayUrl, signal },
+  );
+  const reader = await openCodeInReader(connection, signal);
+  if (!(await reader.read(signature))?.equals(manifestBuffer)) {
+    throw new Error("The published v7 catalog manifest could not be verified.");
+  }
+  await notifyCatalogWrite(prepared.infoHash, signature, wallet.address, signal);
+  return signature;
+}
+
+export async function publishSingleSessionArchive(
+  payload: Blob,
+  options: {
+    name: string;
+    mime?: string;
+    category?: string;
+    summary?: string;
+    url?: string;
+    soltube?: string;
+    encoding?: string;
+    metainfo?: Blob;
+    wallet: ConnectedWallet;
+    signal: AbortSignal;
+    onProgress?: (percent: number) => void;
+    directFee?: DirectUploadFee | null;
+  },
+): Promise<{ manifestSig: string; sourceSig: string; prepared: V7PreparedManifest }> {
+  const [{ connection, signer }, { codeInTxV1, POST_CHUNK_COMPUTE_UNIT_LIMIT }] = await Promise.all([
+    connectSdk(options.wallet, options.signal),
+    import("./txv1-blast.ts"),
+  ]);
+  const tpuRelayUrl = connectionSettings.tpuRelayUrl ?? "";
+  const writer = options.wallet.localKeypair ?? signer;
+  const rawBytes = Buffer.from(await payload.arrayBuffer());
+  const name = safeName(options.name);
+  const mime = safeMime(options.mime ?? (payload.type || "application/octet-stream"));
+  const sourceSig = await codeInTxV1(
+    { connection, signer: writer },
+    rawBytes.toString("base64"),
+    name,
+    0,
+    mime,
+    {
+      onProgress: options.onProgress,
+      tpuRelayUrl,
+      signal: options.signal,
+      computeUnitLimit: POST_CHUNK_COMPUTE_UNIT_LIMIT,
+    },
+  );
+  const prepared = await prepareV7MetadataFromBlob(payload, {
+    name,
+    mime,
+    sourceSig,
+    ...(options.category ? { category: options.category } : {}),
+    ...(options.summary ? { summary: options.summary } : {}),
+    ...(options.url ? { url: options.url } : {}),
+    ...(options.soltube ? { soltube: options.soltube } : {}),
+    ...(options.encoding ? { encoding: options.encoding } : {}),
+    ...(options.metainfo ? { metainfo: options.metainfo } : {}),
+    signal: options.signal,
+  });
+  const manifestSig = await publishV7Manifest(prepared, options.wallet, options.signal, options.directFee);
+  return { manifestSig, sourceSig, prepared };
 }

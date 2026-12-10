@@ -40,7 +40,7 @@ export default function UploadGateway({ gateway, disabled, onApply }: UploadGate
     <label htmlFor={id}>Primary IQ Gateway</label>
     <div className="upload-gateway-field">
       <input id={id} type="text" inputMode="url" value={value} disabled={disabled || pending}
-        placeholder="https://gateway.iqlabs.dev" spellCheck={false} autoCapitalize="none" autoComplete="off"
+        placeholder="https://gateway.solanainternet.com" spellCheck={false} autoCapitalize="none" autoComplete="off"
         onChange={(event) => { setValue(event.target.value); setFeedback(null); }}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void apply(); } }} />
       <button type="button" disabled={disabled || pending || !value.trim()} onClick={() => void apply()}>

@@ -834,7 +834,14 @@ export default function Home() {
                       <span>{size(entry.bytes)}</span>
                     </li>)}</ul>
                   </section>}
-                  {archiveSection === "Blocks" && (activeArchive.payload ? <dl className="properties">
+                  {archiveSection === "Blocks" && (activeArchive.singleSession ? <dl className="properties">
+                    <dt>Storage mode</dt><dd>Single-session IQ Code-In reference (v7)</dd>
+                    <dt>Source inscription</dt><dd className="digest">{activeArchive.singleSession.sourceSig}</dd>
+                    {activeArchive.singleSession.category && <><dt>Category</dt><dd>{activeArchive.singleSession.category}</dd></>}
+                    {activeArchive.singleSession.summary && <><dt>Summary</dt><dd>{activeArchive.singleSession.summary}</dd></>}
+                    {activeArchive.singleSession.encoding && <><dt>Encoding</dt><dd>{activeArchive.singleSession.encoding}</dd></>}
+                    {activeArchive.singleSession.url && <><dt>Reference URL</dt><dd><a href={activeArchive.singleSession.url} target="_blank" rel="noopener noreferrer">{activeArchive.singleSession.url}</a></dd></>}
+                  </dl> : activeArchive.payload ? <dl className="properties">
                     <dt>Storage blocks</dt><dd>{activeArchive.pieces}</dd>
                     <dt>Chunk size</dt><dd>{size(activeArchive.payload.chunkBytes)}</dd>
                     <dt>Index inscription</dt><dd className="digest">{activeArchive.payload.index.id}</dd>

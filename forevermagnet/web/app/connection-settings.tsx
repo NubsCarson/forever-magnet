@@ -77,12 +77,23 @@ export default function ConnectionSettings({ busy, onSaveConnections, onResetCon
         <div className="connection-settings-field">
           <label htmlFor={`${id}-gateway`}>Primary gateway</label>
           <input id={`${id}-gateway`} ref={gatewayField} type="url" value={values.gateway}
-            placeholder="https://gateway.example.org" spellCheck={false} autoComplete="off"
+            placeholder="https://gateway.solanainternet.com" spellCheck={false} autoComplete="off"
             onChange={(event) => {
               setValues({ ...values, gateway: event.target.value, customGateway: true });
               setFeedback(null);
             }} />
         </div>
+        {values.gateway.trim() && (
+          <label className="connection-web-seed-toggle">
+            <input type="checkbox" checked={Boolean(values.tpuRelayUrl)}
+              onChange={(event) => {
+                const base = values.gateway.trim().replace(/\/+$/, "");
+                setValues({ ...values, tpuRelayUrl: event.target.checked && base ? `${base}/tpu/blast` : "" });
+                setFeedback(null);
+              }} />
+            <span>Use gateway <code>/tpu/blast</code> relay for txv1 uploads (auto-falls back to RPC)</span>
+          </label>
+        )}
         {DEFAULT_WEB_SEED_GATEWAY && values.gateway.trim().replace(/\/+$/, "") !== DEFAULT_WEB_SEED_GATEWAY && (
           <label className="connection-web-seed-toggle">
             <input type="checkbox" checked={Boolean(values.customGateway)}

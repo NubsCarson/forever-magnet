@@ -1,18 +1,16 @@
 # Forever Magnet Release Readiness Report
 
-**Status:** Ready for human sign-off (0 Mainnet SOL spent, 0 writes, 0 pushes, repo remains private)
-**Repository:** `NubsCarson/forever-magnet` (`main` @ `1bb5f70`, local branch `release/stock-gateway-readiness` @ `a0a66c5`)
-**Launch Strategy:** Stock `https://gateway.iqlabs.dev` Day-1 launch (zero self-hosted gateway ops or server bills). Single-object HTTP web seeds (`<=512 KiB`) and walletless browser downloads of larger archives work out of the box; `>512 KiB` streamed HTTP web seeding is already implemented in upstream `IQCoreTeam/iq-gateway#40` (`OPEN`) and will unlock automatically on `gateway.iqlabs.dev` once merged (optional self-hosted Akash path remains documented in `plan/gateway/akash-solanainternet-upgrade/README.md`).
+**Status:** Ready for human sign-off (0 Mainnet SOL spent, 0 IQ Pages writes)
+**Repository:** `NubsCarson/forever-magnet` (`main`)
+**Launch Strategy:** Primary gateway `https://gateway.solanainternet.com` with `https://gateway.iqlabs.dev` as secondary fallback. Single-object HTTP web seeds (`<=512 KiB`), `v7` single-session `/media/<sourceSig>` HTTP `206` web seeds, streamed chunked web seeds (`>512 KiB`, upstream `IQCoreTeam/iq-gateway#40`), `15,000 CU` `txv1` `post_chunk` publishing, and opt-in `/tpu/blast` (auto-falling back to RPC) are wired in. Paid browser uploads remain off for the Day-1 build until the `*.sol.site` `/site/*` origin-isolation gate is confirmed blocked (`404`).
 
 ## 1. Dry-Run Safety Attestation
 
 - **Mainnet transactions signed:** `0` (`signed: 0`)
 - **Mainnet transactions submitted:** `0` (`submitted: 0`)
 - **Mainnet SOL spent:** `0`
-- **Git pushes performed:** `0`
-- **GitHub repository visibility changes:** `0` (remains private)
 - **Private keys read or logged:** `0`
-- **Local git commit author/committer:** `NubsCarson <nubs@nubs.site>` on `c365b83` and `a0a66c5` (`README.md`, `forevermagnet/web/HOSTING.md`)
+- **Git commit author/committer:** `NubsCarson <nubs@nubs.site>`
 
 ## 2. Full Verification Suite Scorecard
 
@@ -129,10 +127,8 @@ The table below compares publishing the exact stock-gateway Mainnet export (`for
 | `index.html` | `652` | `1` (inline / `1`) | `2` (linked / `3`) | `3a9db4ba9292` |
 | `iqpages.json` | `161` | `1` (inline / `1`) | `1` (inline / `1`) | `ba1e8b5a7e02` |
 
-## 5. Remaining Human Sign-Off Items (Before Mainnet Launch / Public Repo)
+## 5. Remaining Human Sign-Off Items (Before Mainnet Launch)
 
-1. **Git branch merge:** Review local branch `release/stock-gateway-readiness` (`a0a66c5`, 2-file doc polish in `README.md` and `forevermagnet/web/HOSTING.md`), merge into `main`, and push when ready.
-2. **Mainnet IQ Git Pages spend approval:** Approve funding (~`0.50 SOL` budget covering `0.371 SOL` `txv1` or `0.402 SOL` legacy `iq-git-cli@0.1.12`) and run `iqgit -n mainnet` (`init`, `create forever-magnet --public`, `add .`, `commit`, `push`, `pages deploy`, `pages status`) from a clean directory containing only the reviewed `forevermagnet/web/dist/` export.
-3. **SNS configuration (`forevermagnet.sol`):** Using owner wallet `Axo6KLwdT9ecCMMT3DMQTh67xxoiGdpusJwZdVoGJGLW`, set `CNAME -> sns.iqlabs.dev` and `Record.SOL` (or `Record.TXT`) -> `commitTablePda(owner, "forever-magnet")` (do NOT use `Record.Url`), then confirm `GET https://gateway.iqlabs.dev/sns/tls-check?domain=forevermagnet.sol.site` returns HTTP `200`.
-4. **Origin-isolation gate (only if enabling paid browser uploads later):** After `forevermagnet.sol.site` resolves via `iq-wide-web`, confirm `GET https://forevermagnet.sol.site/site/invalid` still returns HTTP `404` before switching from the Day-1 stock-gateway build to a paid build with `VITE_FM_SERVICE_FEE_RECIPIENT` + `VITE_FM_UPLOAD_FEE_ORIGIN`.
-5. **Public GitHub visibility scrub:** Complete the remote branch cleanup (`origin/pr/fix-upload-fee-txv1` merged, `origin/qa/macbook-launch` binary ZIP staging branch, review `origin/codex/forever-magnet-slot-hints` and `origin/archive/direct-rpc-seed-demo`), review internal Akash DSEQ notes in `plan/gateway/akash-solanainternet-upgrade/` and GitHub issues/PRs/Actions logs per `plan/iq-pages-launch.md`, and approve flipping `NubsCarson/forever-magnet` public only after manual Mainnet smoke testing passes.
+1. **Mainnet IQ Git Pages spend approval:** Approve funding (~`0.50 SOL` budget covering `0.371 SOL` `txv1` or `0.402 SOL` legacy `iq-git-cli@0.1.12`) and run `iqgit -n mainnet` (`init`, `create forever-magnet --public`, `add .`, `commit`, `push`, `pages deploy`, `pages status`) from a clean directory containing only the reviewed `forevermagnet/web/dist/` export.
+2. **SNS configuration (`forevermagnet.sol`):** Using owner wallet `Axo6KLwdT9ecCMMT3DMQTh67xxoiGdpusJwZdVoGJGLW`, set `CNAME -> sns.iqlabs.dev` and `Record.SOL` (or `Record.TXT`) -> `commitTablePda(owner, "forever-magnet")` (do NOT use `Record.Url`), then confirm `GET https://gateway.solanainternet.com/sns/tls-check?domain=forevermagnet.sol.site` (or `gateway.iqlabs.dev`) returns HTTP `200`.
+3. **Origin-isolation gate (only if enabling paid browser uploads later):** After `forevermagnet.sol.site` resolves via `iq-wide-web`, confirm `GET https://forevermagnet.sol.site/site/invalid` still returns HTTP `404` before switching from the Day-1 build to a paid build with `VITE_FM_SERVICE_FEE_RECIPIENT` + `VITE_FM_UPLOAD_FEE_ORIGIN`.

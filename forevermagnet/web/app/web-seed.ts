@@ -6,7 +6,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archive.ts";
-import { connectArchiveRead, notifyGatewayTable, readGateway, webSeedGateway } from "./gateway.ts";
+import { connectArchiveRead, connectionSettings, gatewayOrigin, notifyGatewayTable, readGateway, webSeedGateway } from "./gateway.ts";
 import { indexReference, referenceSigner } from "./catalog.ts";
 import { isRecord } from "./validation.ts";
 import { directInfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
@@ -28,8 +28,26 @@ export function webSeedFileUrl(gateway: string, manifest: string) {
   return gateway + "/site/" + manifest + "/" + WEB_SEED_PAYLOAD;
 }
 
-export function webSeedMagnet(hash: string, name: string, gateway: string, manifest: string, torrentUrl?: string) {
-  const params = new URLSearchParams({ dn: name, ws: webSeedFileUrl(gateway, manifest) });
+export function singleSessionMediaUrl(gateway: string, sourceSig: string) {
+  return gateway + "/media/" + sourceSig;
+}
+
+export function singleSessionWebSeedUrls(primaryGateway: string, sourceSig: string) {
+  const urls = [singleSessionMediaUrl(primaryGateway, sourceSig)];
+  for (const fallback of connectionSettings.fallbacks) {
+    if (!fallback) continue;
+    try {
+      const origin = gatewayOrigin(fallback);
+      const candidate = singleSessionMediaUrl(origin, sourceSig);
+      if (!urls.includes(candidate)) urls.push(candidate);
+    } catch { /* Skip invalid fallback URLs. */ }
+  }
+  return urls;
+}
+
+export function webSeedMagnet(hash: string, name: string, gateway: string, manifest: string, torrentUrl?: string, sourceSig?: string) {
+  const ws = sourceSig ? singleSessionMediaUrl(gateway, sourceSig) : webSeedFileUrl(gateway, manifest);
+  const params = new URLSearchParams({ dn: name, ws });
   if (torrentUrl) params.set("xs", torrentUrl);
   return "magnet:?xt=urn:btih:" + hash + "&" + params.toString();
 }
@@ -110,6 +128,30 @@ async function readSiteFile(url: string, bytes: number, signal: AbortSignal, ran
 
 export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVerify, gateway: endpoint }: WebSeedRequest, signal: AbortSignal) {
   if (!archive.singleFile || archive.bytes < 1) throw new Error("Web seeds require a public single-file v1 archive.");
+  if (archive.singleSession) {
+    const info = archive.infoBytes;
+    if (!info || bytesToHex(sha1(info)) !== archive.info_hash) {
+      throw new Error("This v7 archive does not include BitTorrent v1 piece hashes.");
+    }
+    const gateway = webSeedGateway(endpoint);
+    const urls = singleSessionWebSeedUrls(gateway, archive.singleSession.sourceSig);
+    const primaryUrl = urls[0]!;
+    onVerify?.("file");
+    const digest = sha256.create();
+    const prefix = Buffer.alloc(Math.min(128, archive.bytes));
+    let sampled = 0;
+    for await (const chunk of readHttpChunks(primaryUrl, archive.bytes, signal, false)) {
+      digest.update(chunk);
+      const part = chunk.subarray(0, prefix.length - sampled);
+      prefix.set(part, sampled);
+      sampled += part.length;
+    }
+    if (bytesToHex(digest.digest()) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
+    onVerify?.("range");
+    const range = await readSiteFile(primaryUrl, prefix.length, signal, true);
+    if (!range.equals(prefix)) throw new Error("The web seed returned the wrong byte range.");
+    return torrentWithWebSeed(info, urls);
+  }
   const info = archive.infoBytes ?? directInfo(archive.name, archive.bytes, archive.blocks);
   if (bytesToHex(sha1(info)) !== archive.info_hash) throw new Error("The torrent’s infohash could not be reproduced.");
   const gateway = webSeedGateway(endpoint);

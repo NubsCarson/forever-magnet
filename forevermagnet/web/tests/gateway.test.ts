@@ -6,6 +6,7 @@ import { MAINNET_GENESIS } from "../app/mainnet-rpc.ts";
 process.env.VITE_FM_GENESIS_HASH = MAINNET_GENESIS;
 process.env.VITE_FM_WEB_SEED_GATEWAY_URL = "https://gateway.solanainternet.com";
 delete process.env.VITE_FM_GATEWAY_URL;
+delete process.env.VITE_FM_TPU_RELAY_URL;
 delete process.env.VITE_FM_RPC_URL;
 
 const gateway = await import("../app/gateway.ts");
@@ -14,9 +15,12 @@ const catalog = await import("../app/catalog.ts");
 const SAMPLE_SIGNATURE = "5".repeat(88);
 const SAMPLE_PUBKEY = "USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7";
 
-test("Mainnet defaults include gateway.solanainternet.com as secondary fallback", () => {
-  assert.equal(gateway.DEFAULT_CONNECTION_SETTINGS.gateway, "https://gateway.iqlabs.dev");
-  assert.deepEqual(gateway.DEFAULT_CONNECTION_SETTINGS.fallbacks, ["https://gateway.solanainternet.com"]);
+test("Mainnet defaults use gateway.solanainternet.com primary, gateway.iqlabs.dev fallback, and default /tpu/blast", () => {
+  assert.equal(gateway.DEFAULT_MAINNET_GATEWAY, "https://gateway.solanainternet.com");
+  assert.equal(gateway.DEFAULT_MAINNET_FALLBACK_GATEWAY, "https://gateway.iqlabs.dev");
+  assert.equal(gateway.DEFAULT_CONNECTION_SETTINGS.gateway, "https://gateway.solanainternet.com");
+  assert.deepEqual(gateway.DEFAULT_CONNECTION_SETTINGS.fallbacks, ["https://gateway.iqlabs.dev"]);
+  assert.equal(gateway.DEFAULT_CONNECTION_SETTINGS.tpuRelayUrl, "https://gateway.solanainternet.com/tpu/blast");
   assert.equal(gateway.DEFAULT_CONNECTION_SETTINGS.customGateway, false);
 });
 

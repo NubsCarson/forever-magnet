@@ -14,8 +14,6 @@ The home page, inner-page header, About dialog, and browser tab use the same shi
 
 The logo, main navigation and site controls use the same header layout across every view. Search and category forms are part of the page below the header. The browser checks that navigating between views preserves the header and control positions at each viewport width.
 
-Action buttons show a small pixel icon alongside their text. The icons are decorative and the existing text or accessible label identifies each control. The static export includes the icons when served at a root or subpath.
-
 The archive detail links to its IQ-backed .torrent export. Each button keeps its accessible name.
 
 The static export includes plain-text copies of the project's MIT license and attribution notice. A packaging check compares the files served by the local preview with the repository documents.
@@ -39,7 +37,7 @@ pure def lawNoForeverMagnetServerRequired(deps: RuntimeDeps): bool =
 
 ### Connection overrides keep the site's network
 
-A Mainnet-pinned build defaults to the public Live RPC on PublicNode, `https://gateway.iqlabs.dev` as primary read gateway, and `https://gateway.solanainternet.com` as secondary fallback gateway. The Solana Foundation public endpoint is a best-effort historical fallback. No custom RPC is required in the build profile. Visitors can override endpoints in Settings. A public endpoint may reject or lack an older transaction. The app uses a confirmed Solana manifest to authorize archive bytes, checks index nodes and payload blocks against that manifest, and tries IQ Gateway for both. A payload whose verified blocks are entirely available at the gateway does not open a new Solana connection for its download.
+A Mainnet-pinned build defaults to the public Live RPC on PublicNode, `https://gateway.solanainternet.com` as primary read gateway, and `https://gateway.iqlabs.dev` as secondary fallback gateway. The Solana Foundation public endpoint is a best-effort historical fallback. No custom RPC is required in the build profile. Visitors can override endpoints in Settings. A public endpoint may reject or lack an older transaction. The app uses a confirmed Solana manifest to authorize archive bytes, checks index nodes and payload blocks against that manifest, and tries IQ Gateway for both. A payload whose verified blocks are entirely available at the gateway does not open a new Solana connection for its download.
 
 The settings panel stores per-browser endpoint overrides at the app path. Before applying an override, the browser checks HTTP access to the live RPC and compares its genesis hash when the build pins a network. A build without a pin allows reads and disables wallet writes. A configured archive RPC must report the live RPC's genesis hash. When gateways are configured, at least one must answer its health check. The user can restore build defaults. The model observes endpoint verification results from those HTTP requests. An absent optional endpoint satisfies its check.
 
@@ -69,7 +67,7 @@ The settings panel shows the primary gateway, an ordered list of alternatives, a
 
 Both upload forms provide an Advanced gateway setting for the same primary gateway shown in Settings. Applying an override checks the chosen gateway directly before saving the browser preference. Canceling or failing validation leaves the existing connection in use. The RPC continues to supply the pinned ledger for publication. The gateway health endpoint confirms reachability from the browser. Serving an archive also requires access to the ledger where it was published.
 
-A build can set a separate default gateway for BitTorrent web seeds while keeping its primary gateway for reads. Explicitly selecting or confirming a primary gateway in Settings (or Upload → Advanced) overrides both defaults—even when the chosen URL matches the default read gateway—and clearing the primary gateway disables web seeds instead of silently falling back to the build default. A per-call seed endpoint takes precedence when supplied. Changing only an RPC setting preserves the configured seed gateway, and restoring defaults restores both defaults.
+A build can set a separate default gateway for BitTorrent web seeds while keeping its primary gateway for reads. Explicitly selecting or confirming a primary gateway in Settings (or Upload -> Advanced) overrides both defaults, even when the chosen URL matches the default read gateway, and clearing the primary gateway disables web seeds instead of silently falling back to the build default. A per-call seed endpoint takes precedence when supplied. Changing only an RPC setting preserves the configured seed gateway, and restoring defaults restores both defaults.
 
 Board pages and exact infohash searches try a bounded live RPC signature page first. A usable page or verified match skips the gateway's full signature index. The browser can ask for a gateway index hint when the live RPC cannot supply the result. File downloads continue to try the gateway's verified block cache.
 

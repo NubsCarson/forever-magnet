@@ -4,6 +4,19 @@ import type { Connection } from "@solana/web3.js";
 import { isRecord, isUnknownArray } from "./validation.ts";
 import { Buffer } from "buffer";
 
+export function resolveDefaultTpuRelayUrl(gateway: string, explicit?: string): string {
+  if (explicit !== undefined) {
+    const trimmed = explicit.trim();
+    if (!trimmed || /^(?:off|none|false|0)$/i.test(trimmed)) return "";
+    return trimmed.replace(/\/+$/, "");
+  }
+  const normalized = gateway.trim().replace(/\/+$/, "");
+  if (normalized === DEFAULT_MAINNET_GATEWAY) {
+    return `${DEFAULT_MAINNET_GATEWAY}/tpu/blast`;
+  }
+  return "";
+}
+
 export interface ConnectionSettings {
   readonly rpc: string;
   readonly websocket: string;
@@ -11,6 +24,7 @@ export interface ConnectionSettings {
   readonly gateway: string;
   readonly fallbacks: readonly string[];
   readonly customGateway?: boolean;
+  readonly tpuRelayUrl?: string;
 }
 
 type SolanaSignature = string & { readonly __solanaSignature: unique symbol };
@@ -34,10 +48,11 @@ export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
 export const surfpoolWalletEnabled = typeof __FM_SURFPOOL_WALLET__ !== "undefined" && __FM_SURFPOOL_WALLET__
   && typeof window !== "undefined" && window.location.origin === "http://127.0.0.1:19114";
 const mainnet = GENESIS_HASH === MAINNET_GENESIS;
-export const DEFAULT_MAINNET_GATEWAY = "https://gateway.iqlabs.dev";
-export const DEFAULT_MAINNET_FALLBACK_GATEWAY = "https://gateway.solanainternet.com";
+export const DEFAULT_MAINNET_GATEWAY = "https://gateway.solanainternet.com";
+export const DEFAULT_MAINNET_FALLBACK_GATEWAY = "https://gateway.iqlabs.dev";
 export const DEFAULT_WEB_SEED_GATEWAY = (appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
 const defaultGateway = (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? DEFAULT_MAINNET_GATEWAY : "")).trim().replace(/\/+$/, "");
+const defaultTpuRelayUrl = resolveDefaultTpuRelayUrl(defaultGateway, appEnvironment.VITE_FM_TPU_RELAY_URL);
 export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
   rpc: appEnvironment.VITE_FM_RPC_URL?.trim() || (mainnet ? PUBLIC_LIVE_RPC : ""),
   websocket: (appEnvironment.VITE_FM_RPC_WS_URL || "").trim(),
@@ -49,6 +64,7 @@ export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
       : [],
   ),
   customGateway: false,
+  tpuRelayUrl: defaultTpuRelayUrl,
 });
 const basePath = typeof document === "undefined" ? "" : new URL(".", document.baseURI).pathname;
 const SETTINGS_KEY = `forever-seed:connections:v1:${GENESIS_HASH || "read-only"}:${basePath}`;
@@ -93,6 +109,10 @@ function normalizeConnectionSettings(settings: unknown): ConnectionSettings {
   const customGateway = typeof input.customGateway === "boolean"
     ? input.customGateway
     : primary !== DEFAULT_CONNECTION_SETTINGS.gateway;
+  const rawTpuRelay = Object.hasOwn(input, "tpuRelayUrl")
+    ? (typeof input.tpuRelayUrl === "string" ? input.tpuRelayUrl.trim() : "")
+    : resolveDefaultTpuRelayUrl(primary);
+  const tpuRelayUrl = rawTpuRelay ? checkedEndpoint(rawTpuRelay, "TPU Relay").replace(/\/+$/, "") : "";
   return Object.freeze({
     rpc: checkedEndpoint(rpc),
     websocket: websocket ? checkedEndpoint(websocket, "Solana WebSocket", true) : "",
@@ -100,6 +120,7 @@ function normalizeConnectionSettings(settings: unknown): ConnectionSettings {
     gateway: primary,
     fallbacks: Object.freeze([...new Set(fallbacks)]),
     customGateway,
+    tpuRelayUrl,
   });
 }
 

@@ -32,10 +32,23 @@ export function directInfoHash(name: string, bytes: number, blocks: readonly Pie
   return bytesToHex(sha1(directInfo(name, bytes, blocks)));
 }
 
-export function torrentWithWebSeed(infoBytes: Uint8Array, webSeedUrl: string) {
-  const url = Buffer.from(webSeedUrl);
+export function chooseCompactPieceLength(bytes: number, maxPieces = 16) {
+  let pieceLength = BLOCK_SIZE;
+  const maxPieceLength = 64 * 1024 * 1024;
+  while (pieceLength < maxPieceLength && Math.ceil(bytes / pieceLength) > maxPieces) {
+    pieceLength *= 2;
+  }
+  return pieceLength;
+}
+
+export function torrentWithWebSeed(infoBytes: Uint8Array, webSeedUrls: string | readonly string[]) {
+  const list = (typeof webSeedUrls === "string" ? [webSeedUrls] : webSeedUrls).filter(Boolean);
+  const encodedUrls = list.map((entry) => {
+    const url = Buffer.from(entry);
+    return Buffer.concat([Buffer.from(`${url.length}:`), url]);
+  });
   return Buffer.concat([Buffer.from("d4:info"), infoBytes,
-    Buffer.from(`8:url-listl${url.length}:`), url, Buffer.from("ee")]);
+    Buffer.from("8:url-listl"), ...encodedUrls, Buffer.from("ee")]);
 }
 
 function pathComponent(value: Bencode | undefined) {

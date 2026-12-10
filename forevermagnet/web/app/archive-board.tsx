@@ -184,7 +184,7 @@ export default function ArchiveBoard({
               }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
               <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "—"}</td>
               <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <a aria-label={"Magnet link for " + entry.name}
-                title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature)}><MagnetIcon /></a>}</td>
+                title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature, undefined, entry.sourceSig)}><MagnetIcon /></a>}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
               <td className="board-count">{entry.files ?? "—"}</td><td className="board-count">{entry.blocks}</td>
 

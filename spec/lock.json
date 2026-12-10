@@ -112,15 +112,15 @@
         "88cc5a91695f"
       ],
       "Story: Use the app from a static host / Static assets and Solana RPC are sufficient for runtime operations": [
-        "68da385b45ed",
+        "0f5a1ed3e75a",
         "c73130904c10"
       ],
       "Story: Use the app from a static host / Connection overrides keep the site's network": [
-        "3e5be0209da5",
+        "6b6b0eeccb52",
         "ea41ba6ad564"
       ],
       "Story: Use the app from a static host / Gateways can accelerate reads without authorizing writes": [
-        "324a5056bf7f",
+        "94286e23d104",
         "e29f6c9508b6"
       ],
       "## Story: Rehearse archives from the intended HTTPS origin": [
