@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { GENESIS_HASH, size, validSignature, WALLET_WRITES_ENABLED, webSeedGateway } from "./gateway.ts";
 import { copyToClipboard, saveDownload } from "./navigation.ts";
 import { exportWebSeed, findWebSeed, publishTorrentUrl, webSeedMagnet, WEB_SEED_LIMIT } from "./web-seed.ts";
+import MagnetIcon from "./magnet-icon.tsx";
 import PendingStatus from "./pending-status.tsx";
 
 interface WebSeedProps {
@@ -129,7 +130,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
       </label>}
     </div>}
     {magnet ? <a className="classic-link archive-torrent" href={magnet} title="Open the magnet in your torrent client">
-      <span aria-hidden="true">🧲</span>{" "}Get this torrent
+      <MagnetIcon />Get this torrent
     </a> : <span aria-disabled="true" aria-describedby="torrent-unavailable">Torrent unavailable</span>}
     {magnet && showExport && <div className="archive-action-note">
       <button type="button" className="classic-link" disabled={busy || Boolean(working)} onClick={() => void run("download")}>
@@ -150,7 +151,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     {gateway && !result && <>
       {!manifest && <p className="muted">This writes a web seed to Solana. IQ and Solana fees apply.</p>}
       {(manifest || (canPublish && archive.bytes <= WEB_SEED_LIMIT)) && <div className="dialog-actions">
-        <button type="button" data-icon={manifest ? "tick" : wallet ? "page_white_put" : "key"}
+        <button type="button"
           disabled={busy || connecting || Boolean(working) || (!manifest && discovery !== "done")}
           onClick={wallet || manifest ? () => void run("seed") : connect}>
           {manifest ? "Verify .torrent" : wallet
@@ -163,7 +164,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
       <p className="muted" role="status">Web seed verified. Share the .torrent with a BitTorrent client.</p>
       <div className="dialog-actions">
         {!torrentUrl && (receipt.site || canPublish) && <button type="button"
-          data-icon={receipt.site ? "tick" : wallet ? "page_white_put" : "key"} disabled={busy || connecting || Boolean(working) || (!manifest && discovery !== "done")}
+          disabled={busy || connecting || Boolean(working) || (!manifest && discovery !== "done")}
           onClick={wallet || receipt.site ? () => void run("link") : connect}>
           {receipt.site ? "Verify .torrent URL" : wallet ? "Publish .torrent URL" : "Connect wallet to publish URL"}
         </button>}
@@ -175,7 +176,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
         <label htmlFor="hosted-torrent-url">Public .torrent URL</label>
         <input id="hosted-torrent-url" value={torrentUrl} readOnly onFocus={(event) => event.target.select()} />
         <div className="dialog-actions">
-          <button type="button" data-icon="page_white_copy" onClick={async () => {
+          <button type="button" onClick={async () => {
             setLinkStatus(await copyToClipboard(torrentUrl) ? "Link copied" : "Select the URL to copy it.");
           }}>Copy .torrent URL</button>
         </div>

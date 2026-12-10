@@ -136,4 +136,4 @@ See [forevermagnet/web/HOSTING.md](forevermagnet/web/HOSTING.md#forevermagnetsol
 
 Forever Magnet is developed in the open under the [MIT License](LICENSE). Contributions, issue reports, and archive/RPC compatibility improvements are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-This project incorporates and modifies the original ForeverMagnet code with permission from its author. See [NOTICE](NOTICE) for full provenance and third-party attributions (including the classic theme rules and Mark James's FamFamFam Silk icons under CC-BY 2.5).
+This project incorporates and modifies the original ForeverMagnet code with permission from its author. See [NOTICE](NOTICE) for full provenance and third-party attributions (including the classic theme rules).

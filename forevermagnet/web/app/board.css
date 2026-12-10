@@ -125,6 +125,15 @@
   text-align: inherit;
 }
 .board-table thead button:hover { text-decoration: underline; }
+.board-table thead th[aria-sort] button::after {
+  display: inline-block;
+  margin-inline-start: 4px;
+  vertical-align: 1px;
+  border-inline: 3.5px solid transparent;
+  content: "";
+}
+.board-table thead th[aria-sort="descending"] button::after { border-top: 5px solid var(--ink); }
+.board-table thead th[aria-sort="ascending"] button::after { border-bottom: 5px solid var(--ink); }
 .board-table tbody tr { background: var(--panel); }
 .board-table tbody tr:nth-child(even) { background: var(--selection); }
 .board-table tbody tr:hover { background: var(--surface); }
@@ -149,7 +158,8 @@
 .line-switch button[aria-pressed="true"] { font-weight: bold; text-decoration: none; }
 .board-count { text-align: right; font-variant-numeric: tabular-nums; }
 .board-magnet { text-align: center; min-width: 2.5em; }
-.board-magnet a { text-decoration: none; }
+.board-magnet a { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.magnet-icon { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; }
 .double-line .board-entry-meta { display: block; font-weight: normal; color: var(--muted); }
 .double-line :is(.board-at, .board-bytes) { display: none; }
 .board-entry-meta { display: none; }
@@ -193,6 +203,7 @@
 .archive-magnet-box :is(input, label, small) { display: block; margin-top: .35em; }
 .archive-magnet-box input { width: 100%; }
 .archive-actions .archive-torrent { color: #008e00; font-weight: bold; text-transform: uppercase; text-decoration-color: #80c780; }
+.archive-actions .archive-torrent .magnet-icon { width: 13px; height: 13px; vertical-align: -2px; margin-inline-end: 3px; }
 .archive-actions, .archive-section-links { justify-content: flex-start; }
 .archive-section-links { padding-block: 4px; border-block-start: 1px solid var(--line); }
 .archive-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }

@@ -123,16 +123,16 @@ export default function SiteHeader({
         </a>
       </div>
         <nav className="classic-nav masthead-navigation" aria-label="Torrent index">
-          <button className="classic-link" data-icon="house" type="button"
+          <button className="classic-link" type="button"
             aria-current={pane === "board" && boardView === "home" ? "page" : undefined}
             disabled={navigationDisabled} onClick={goHome}>Search Torrents</button>
-          <button className="classic-link" data-icon="folder_explore" type="button"
+          <button className="classic-link" type="button"
             aria-current={pane === "board" && (boardView === "categories" || boardView === "browse") ? "page" : undefined}
             disabled={navigationDisabled} onClick={openBrowse}>Browse Torrents</button>
-          <button className="classic-link" data-icon="arrow_down" type="button"
+          <button className="classic-link" type="button"
             aria-current={pane === "board" && boardView === "recent" ? "page" : undefined}
             disabled={navigationDisabled} onClick={openRecent}>Recent Torrents</button>
-          <button className="classic-link" data-icon="page_white_put" type="button"
+          <button className="classic-link" type="button"
             aria-current={pane === "add" || pane === "draft" || pane === "convert" ? "page" : undefined}
             disabled={navigationDisabled} onClick={openPublish}>Add torrent</button>
         </nav>
@@ -141,17 +141,17 @@ export default function SiteHeader({
           <span title={walletName ? `${walletName} · ${walletAddress}` : walletAddress}>
             {surfpoolWalletEnabled && "Test wallet · "}{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}
           </span>
-          <button type="button" className="classic-link wallet-disconnect" data-icon="disconnect" disabled={busy || connecting}
+          <button type="button" className="classic-link wallet-disconnect" disabled={busy || connecting}
             onClick={() => void disconnect()}>Disconnect</button>
-        </div> : <button type="button" className="classic-link" data-icon="key" aria-label={surfpoolWalletEnabled ? "Connect test wallet" : "Connect Wallet"} disabled={busy || connecting}
+        </div> : <button type="button" className="classic-link" aria-label={surfpoolWalletEnabled ? "Connect test wallet" : "Connect Wallet"} disabled={busy || connecting}
           onClick={() => void connect()}>{connecting ? "[Connecting…]" : surfpoolWalletEnabled ? "[Connect test wallet]" : "[Connect Wallet]"}</button>}
-        <button className="classic-link" data-icon="cog" type="button" ref={settingsTrigger} disabled={busy} aria-expanded={settingsOpen}
+        <button className="classic-link" type="button" ref={settingsTrigger} disabled={busy} aria-expanded={settingsOpen}
           aria-controls={settingsOpen ? "connection-settings" : undefined}
           onClick={() => setSettingsOpen((open) => !open)}>Settings</button>
         <div className="commandbar-menu" ref={help} onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setMenuFocus(null);
         }}>
-          <button className="classic-link" data-icon="help" type="button" ref={helpTrigger} aria-expanded={Boolean(menuFocus)} aria-haspopup="menu" aria-controls={menuId}
+          <button className="classic-link" type="button" ref={helpTrigger} aria-expanded={Boolean(menuFocus)} aria-haspopup="menu" aria-controls={menuId}
             onClick={() => menuFocus ? closeMenu() : setMenuFocus("first")}
             onKeyDown={(event) => {
               if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -178,8 +178,8 @@ export default function SiteHeader({
               const item = items[next];
               if (item instanceof HTMLElement) item.focus();
             }}>
-            <a href="./skill.md" role="menuitem" data-icon="book_open" tabIndex={-1} target="_blank" rel="noreferrer" onClick={closeMenu}>Agent guide</a>
-            <button type="button" role="menuitem" data-icon="information" tabIndex={-1} onClick={() => {
+            <a href="./skill.md" role="menuitem" tabIndex={-1} target="_blank" rel="noreferrer" onClick={closeMenu}>Agent guide</a>
+            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
               closeMenu();
               showAbout();
             }}>About Forever Magnet</button>
@@ -207,7 +207,7 @@ export default function SiteHeader({
           </div>
           <div className="commandbar-dialog-actions">
             <span />
-            <button type="button" data-icon="cross" onClick={onCloseWalletPicker}>Cancel</button>
+            <button type="button" onClick={onCloseWalletPicker}>Cancel</button>
           </div>
         </div>
       </dialog>
@@ -232,7 +232,7 @@ export default function SiteHeader({
             <div>
               <input id="donation-address" ref={donationField} readOnly value={DONATION_ADDRESS}
                 onFocus={(event) => event.currentTarget.select()} />
-              <button type="button" data-icon={donationStatus === "copied" ? "tick" : "page_white_copy"}
+              <button type="button"
                 aria-disabled={donationStatus === "pending" || undefined} onClick={copyDonation}>
                 {donationStatus === "copied" ? "Copied" : donationStatus === "pending" ? "Copying…" : "Copy address"}
               </button>
@@ -242,7 +242,7 @@ export default function SiteHeader({
           </section>}
           <form method="dialog" className="commandbar-dialog-actions">
             <p className="muted"><span lang="ko">이끌림</span> (ikkeullim) · the feeling of being drawn to something.</p>
-            <button ref={closeAbout} type="submit" data-icon="cross">Close</button>
+            <button ref={closeAbout} type="submit">Close</button>
           </form>
         </div>
       </dialog>
