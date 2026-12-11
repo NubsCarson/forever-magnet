@@ -4,7 +4,7 @@ import type { OpenArchive } from "./ui-types.ts";
 import { errorMessage } from "./validation.ts";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { boardUrl, classify, fileCategories, fileCategoryKeys, formats } from "./board-location.ts";
-import { loadBoardPage } from "./catalog.ts";
+import { loadBoardPage, mergeBoardEntry } from "./catalog.ts";
 import { size, webSeedGateway, weightsRunUrl } from "./gateway.ts";
 import { shareUrl } from "./navigation.ts";
 import { webSeedMagnet } from "./web-seed.ts";
@@ -47,7 +47,7 @@ export default function ArchiveBoard({
     setError("");
     try {
       const page = await loadBoardPage(next, control.signal, (entry) => {
-        setEntries((current) => current.some(({ signature }) => signature === entry.signature) ? current : [...current, entry]);
+        setEntries((current) => mergeBoardEntry(current, entry));
       });
       control.signal.throwIfAborted();
       setCursor(page.next);

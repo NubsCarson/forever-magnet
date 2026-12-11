@@ -481,11 +481,11 @@ function parseBlocks(pieces: unknown, count: number, isSignature: CodeInReader["
 export function readArchiveListing(reader: CodeInReader, signature: string, bytes: Uint8Array) {
   const root = parseManifestRoot(bytes, reader.isSignature);
   const { archive, count } = root;
-  const { name, mime, bytes: size, torrent, hasSeed } = archive;
+  const { name, mime, bytes: size, sha256: digest, torrent, hasSeed } = archive;
   if ("singleSession" in archive && archive.singleSession) {
     const infoHash = archive.v7Torrent?.info_hash ?? archive.sha256.slice(0, 40);
     return {
-      signature, name, mime, bytes: size, blocks: 1, files: 1, infoHash, hasSeed,
+      signature, name, mime, bytes: size, sha256: digest, blocks: 1, files: 1, infoHash, hasSeed,
       sourceSig: archive.singleSession.sourceSig,
       category: archive.singleSession.category,
       summary: archive.singleSession.summary,
@@ -494,7 +494,7 @@ export function readArchiveListing(reader: CodeInReader, signature: string, byte
   const blocks = "blocks" in root ? root.blocks : undefined;
   const payload = "payload" in root ? root.payload : undefined;
   const infoHash = torrent?.info_hash ?? (blocks ? directInfoHash(name, size, blocks) : null);
-  return { signature, name, mime, bytes: size, blocks: count, files: !torrent || payload ? 1 : null, infoHash,
+  return { signature, name, mime, bytes: size, sha256: digest, blocks: count, files: !torrent || payload ? 1 : null, infoHash,
     hasSeed: (!torrent || Boolean(payload)) && hasSeed, sourceSig: undefined, category: undefined, summary: undefined };
 }
 

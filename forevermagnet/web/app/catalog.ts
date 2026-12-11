@@ -11,6 +11,33 @@ import { connectArchiveRead, notifyGatewayTable, readGateway, validSignature } f
 
 export interface BoardCursor { signature: string; archival: boolean }
 export type BoardEntry = ReturnType<typeof readArchiveListing> & { at: number | null };
+
+function boardContentKey(entry: Pick<BoardEntry, "sha256" | "infoHash">): string | null {
+  if (entry.sha256) return `sha256:${entry.sha256}`;
+  if (entry.infoHash) return `infoHash:${entry.infoHash}`;
+  return null;
+}
+
+function isNewerBoardEntry(candidate: BoardEntry, existing: BoardEntry): boolean {
+  return candidate.at !== null && existing.at !== null && candidate.at > existing.at;
+}
+
+export function mergeBoardEntry(current: readonly BoardEntry[], entry: BoardEntry): BoardEntry[] {
+  const incomingKey = boardContentKey(entry);
+  const matchIndex = current.findIndex((existing) => {
+    if (existing.signature === entry.signature) return true;
+    if (!incomingKey) return false;
+    return boardContentKey(existing) === incomingKey;
+  });
+  if (matchIndex === -1) return [...current, entry];
+  const existing = current[matchIndex];
+  if (!existing || !isNewerBoardEntry(entry, existing)) {
+    return current as BoardEntry[];
+  }
+  const next = current.slice();
+  next[matchIndex] = entry;
+  return next;
+}
 type SignatureEntry = Pick<ConfirmedSignatureInfo, "signature" | "err" | "blockTime">;
 interface CatalogOptions {
   prepared?: Pick<ChainArchive, "bytes" | "sha256">;
