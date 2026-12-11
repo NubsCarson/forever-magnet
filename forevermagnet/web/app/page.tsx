@@ -19,7 +19,7 @@ import { loadChainArchive, downloadChainFile } from "./chain-archive.ts";
 import {
   applyConnectionSettings, checkGatewayHealth, connectionSettings, DEFAULT_CONNECTION_SETTINGS, DONATION_ADDRESS,
   gatewayOrigin, GENESIS_HASH, inscriptionLinks, parseArchiveInput, size, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled,
-  validateConnectionSettings, WALLET_WRITES_ENABLED,
+  validateConnectionSettings, WALLET_WRITES_ENABLED, WEIGHTS_URL, weightsRunUrl,
 } from "./gateway.ts";
 import { resolveSourceTorrent } from "./convert-torrent.ts";
 import { saveDownload, shareUrl } from "./navigation.ts";
@@ -593,6 +593,9 @@ export default function Home() {
   }
 
   const archiveType = activeArchive && classify(activeArchive);
+  const archiveWeightsUrl = activeArchive
+    ? weightsRunUrl(activeArchive.name, activeArchive.singleSession?.sourceSig)
+    : null;
 
   return (
     <div className="client-window">
@@ -603,6 +606,10 @@ export default function Home() {
         boardView={boardLocation.view} openBrowse={() => openBoard("categories")} openRecent={() => openBoard("recent")}
         openPublish={() => openAddStep("add")} pane={pane}
         onSaveConnections={saveConnections} onResetConnections={() => installConnections(DEFAULT_CONNECTION_SETTINGS)} />
+      {WEIGHTS_URL && <aside className="classic-notice" aria-label="Browser LLM weights notice">
+        <strong>New:</strong> Run on-chain <code>.gguf</code> open-weight LLMs directly in your browser -&gt;{" "}
+        <a href={WEIGHTS_URL} target="_blank" rel="noopener noreferrer">{WEIGHTS_URL.replace(/^https?:\/\//i, "")}</a>
+      </aside>}
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
@@ -807,6 +814,8 @@ export default function Home() {
                       connecting={connecting} busy={busy} onWriteBusy={onWebSeedWriteBusy} />}
                   <button type="button" className="classic-link" disabled={busy}
                     onClick={() => void downloadFromSolana(activeArchive.singleFile ? activeArchive.files[0] : null)}>Download</button>
+                  {archiveWeightsUrl && <a className="classic-link archive-run-weights" href={archiveWeightsUrl}
+                    target="_blank" rel="noopener noreferrer">Run in Browser</a>}
                   {download && <button type="button" className="classic-link"
                     onClick={() => active.current?.abort()}>Stop</button>}
                 </div>

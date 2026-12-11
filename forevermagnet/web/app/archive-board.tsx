@@ -5,7 +5,7 @@ import { errorMessage } from "./validation.ts";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { boardUrl, classify, fileCategories, fileCategoryKeys, formats } from "./board-location.ts";
 import { loadBoardPage } from "./catalog.ts";
-import { size, webSeedGateway } from "./gateway.ts";
+import { size, webSeedGateway, weightsRunUrl } from "./gateway.ts";
 import { shareUrl } from "./navigation.ts";
 import { webSeedMagnet } from "./web-seed.ts";
 import MagnetIcon from "./magnet-icon.tsx";
@@ -175,13 +175,15 @@ export default function ArchiveBoard({
             const timestamp = new Date((entry.at ?? Number.NaN) * 1000);
             const date = Number.isNaN(timestamp.getTime()) ? "" : timestamp.toDateString() === today
               ? "Today " + times.format(timestamp) : dates.format(timestamp);
+            const runUrl = weightsRunUrl(entry.name, entry.sourceSig);
             return <tr key={entry.signature}>
               <td className="board-category">{categoryLink(kind.category)}{kind.format && <> &gt; {categoryLink(kind.category, kind.format)}</>}</td>
               <th scope="row" className="board-name"><a href={shareUrl("id", entry.signature).href} onClick={(event) => {
                 if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
                 event.preventDefault();
                 void openArchive(entry.signature);
-              }}>{entry.name}</a><small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
+              }}>{entry.name}</a>{runUrl && <>{" "}<a className="board-run-link" href={runUrl} target="_blank" rel="noopener noreferrer"
+                title="Run this .gguf model in your browser">[Run in Browser]</a></>}<small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
               <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "—"}</td>
               <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <a aria-label={"Magnet link for " + entry.name}
                 title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature, undefined, entry.sourceSig)}><MagnetIcon /></a>}</td>

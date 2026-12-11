@@ -50,6 +50,14 @@ export const surfpoolWalletEnabled = typeof __FM_SURFPOOL_WALLET__ !== "undefine
 const mainnet = GENESIS_HASH === MAINNET_GENESIS;
 export const DEFAULT_MAINNET_GATEWAY = "https://gateway.solanainternet.com";
 export const DEFAULT_MAINNET_FALLBACK_GATEWAY = "https://gateway.iqlabs.dev";
+export const DEFAULT_WEIGHTS_URL = "https://weights.sol.site";
+export const WEIGHTS_URL = (appEnvironment.VITE_FM_WEIGHTS_URL ?? DEFAULT_WEIGHTS_URL).trim().replace(/\/+$/, "");
+
+export function weightsRunUrl(name: string, sourceSig?: string, baseUrl: string = WEIGHTS_URL): string | null {
+  const origin = baseUrl.trim().replace(/\/+$/, "");
+  if (!origin || !sourceSig || !/\.gguf$/i.test(name.trim())) return null;
+  return `${origin}/?sig=${encodeURIComponent(sourceSig)}`;
+}
 export const DEFAULT_WEB_SEED_GATEWAY = (appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
 const defaultGateway = (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? DEFAULT_MAINNET_GATEWAY : "")).trim().replace(/\/+$/, "");
 const defaultTpuRelayUrl = resolveDefaultTpuRelayUrl(defaultGateway, appEnvironment.VITE_FM_TPU_RELAY_URL);
