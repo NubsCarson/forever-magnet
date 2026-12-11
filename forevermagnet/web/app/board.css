@@ -35,17 +35,19 @@
   margin-inline: auto;
 }
 .classic-notice {
-  width: min(calc(100% - 20px), 1000px);
-  margin: 4px auto 0;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
+  width: 100%;
+  margin: 0;
+  padding: 5px 12px;
+  border-block-end: 1px solid var(--line);
   background: var(--panel);
   color: var(--label-ink);
   text-align: center;
   font-size: 11px;
+  line-height: 1.4;
 }
 .classic-notice strong { color: var(--ink); }
 .classic-notice code { font-family: var(--mono); }
+.classic-notice a { font-weight: bold; }
 .board-table .board-name a.board-run-link {
   margin-inline-start: 6px;
   color: var(--label-ink);

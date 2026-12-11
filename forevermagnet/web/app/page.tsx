@@ -599,6 +599,10 @@ export default function Home() {
 
   return (
     <div className="client-window">
+      {WEIGHTS_URL && <aside className="classic-notice" aria-label="Browser LLM weights notice">
+        <strong>New:</strong> Run on-chain <code>.gguf</code> open-weight LLMs directly in your browser -&gt;{" "}
+        <a href={WEIGHTS_URL} target="_blank" rel="noopener noreferrer">{WEIGHTS_URL.replace(/^https?:\/\//i, "")}</a>
+      </aside>}
       <SiteHeader busy={busy} uploadPending={uploadPending} walletAddress={wallet?.address ?? null}
         walletName={wallet?.name ?? null} wallets={wallets} walletPickerOpen={walletPickerOpen}
         onCloseWalletPicker={() => setWalletPickerOpen(false)} connecting={connecting}
@@ -606,10 +610,6 @@ export default function Home() {
         boardView={boardLocation.view} openBrowse={() => openBoard("categories")} openRecent={() => openBoard("recent")}
         openPublish={() => openAddStep("add")} pane={pane}
         onSaveConnections={saveConnections} onResetConnections={() => installConnections(DEFAULT_CONNECTION_SETTINGS)} />
-      {WEIGHTS_URL && <aside className="classic-notice" aria-label="Browser LLM weights notice">
-        <strong>New:</strong> Run on-chain <code>.gguf</code> open-weight LLMs directly in your browser -&gt;{" "}
-        <a href={WEIGHTS_URL} target="_blank" rel="noopener noreferrer">{WEIGHTS_URL.replace(/^https?:\/\//i, "")}</a>
-      </aside>}
       <input className="visually-hidden" type="file" ref={picker} aria-label="File to publish" tabIndex={-1}
         onChange={(event) => { select(event.target.files?.[0]); event.target.value = ""; }} />
       <main className="client-workspace">
