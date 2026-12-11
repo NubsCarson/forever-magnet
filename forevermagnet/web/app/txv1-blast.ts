@@ -639,7 +639,7 @@ export async function codeInTxV1(
         { searchTransactionHistory: true },
       );
       value.forEach((status, j) => {
-        if (status && !status.err) {
+        if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
           landed.add(batch[j]!.index);
         }
       });
