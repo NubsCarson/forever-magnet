@@ -7,7 +7,7 @@ import { boardUrl, classify, fileCategories, fileCategoryKeys, formats } from ".
 import { loadBoardPage, mergeBoardEntry } from "./catalog.ts";
 import { size, webSeedGateway, weightsRunUrl } from "./gateway.ts";
 import { shareUrl } from "./navigation.ts";
-import { webSeedMagnet } from "./web-seed.ts";
+import { torrentFileUrl, webSeedMagnet } from "./web-seed.ts";
 import MagnetIcon from "./magnet-icon.tsx";
 import PendingStatus from "./pending-status.tsx";
 
@@ -154,7 +154,7 @@ export default function ArchiveBoard({
         <thead><tr>
           <th scope="col" className="board-category">Type</th>
           {(Object.keys(sortableColumns) as (keyof typeof sortableColumns)[]).map((column) => <Fragment key={column}>
-            {column === "bytes" && <th scope="col" className="board-magnet"><span className="visually-hidden">Magnet link</span></th>}
+            {column === "bytes" && <th scope="col" className="board-magnet"><span className="visually-hidden">Magnet and .torrent links</span></th>}
             <th
             scope="col" className={`board-${column}`} aria-sort={sort?.column === column ? (sort.descending ? "descending" : "ascending") : undefined}>
             <button type="button"
@@ -184,11 +184,15 @@ export default function ArchiveBoard({
                 void openArchive(entry.signature);
               }}>{entry.name}</a>{runUrl && <>{" "}<a className="board-run-link" href={runUrl} target="_blank" rel="noopener noreferrer"
                 title="Run this .gguf model in your browser">[Run in Browser]</a></>}<small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
-              <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "—"}</td>
-              <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <a aria-label={"Magnet link for " + entry.name}
-                title="Open magnet in a torrent client" href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature, undefined, entry.sourceSig)}><MagnetIcon /></a>}</td>
+              <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "-"}</td>
+              <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <span className="board-magnet-actions">
+                <a aria-label={"Magnet link for " + entry.name} title="Open magnet in a torrent client"
+                  href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature, undefined, entry.sourceSig)}><MagnetIcon /></a>
+                <a className="board-torrent-link" href={torrentFileUrl(gateway, entry.signature)} download={`${entry.name}.torrent`}
+                  title="Download .torrent file (recommended for qBittorrent when 0 P2P seeders are online)">.torrent</a>
+              </span>}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
-              <td className="board-count">{entry.files ?? "—"}</td><td className="board-count">{entry.blocks}</td>
+              <td className="board-count">{entry.files ?? "-"}</td><td className="board-count">{entry.blocks}</td>
 
             </tr>;
           })}

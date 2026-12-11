@@ -182,8 +182,17 @@
 .line-switch { float: right; white-space: nowrap; font-weight: normal; }
 .line-switch button[aria-pressed="true"] { font-weight: bold; text-decoration: none; }
 .board-count { text-align: right; font-variant-numeric: tabular-nums; }
-.board-magnet { text-align: center; min-width: 2.5em; }
+.board-magnet { text-align: center; min-width: 2.5em; white-space: nowrap; }
+.board-magnet-actions { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .board-magnet a { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.board-magnet a.board-torrent-link {
+  color: #008e00;
+  font-size: 0.9em;
+  font-weight: bold;
+  text-decoration: underline dotted;
+  text-decoration-color: #80c780;
+}
+.board-magnet a.board-torrent-link:hover { text-decoration-style: solid; }
 .magnet-icon { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; }
 .double-line .board-entry-meta { display: block; font-weight: normal; color: var(--muted); }
 .double-line :is(.board-at, .board-bytes) { display: none; }
@@ -210,6 +219,7 @@
 .archive-actions { margin: 18px 5px; gap: 4px 14px; }
 .archive-actions > * + * { border-inline-start: 0; padding-inline-start: 0; }
 .archive-actions .archive-action-note { order: 1; flex-basis: 100%; }
+.archive-actions .archive-action-note input { display: block; width: 100%; margin-top: .35em; }
 .archive-actions .archive-magnet-box { flex: 0 0 100%; min-width: 0; margin-bottom: .65em; }
 .archive-magnet-box .magnet-copy {
   display: block;
@@ -224,10 +234,12 @@
 .magnet-copy:hover, .magnet-copy:focus-visible { border-color: var(--label-ink); }
 .magnet-caption { display: flex; justify-content: space-between; color: var(--label-ink); }
 .magnet-caption > span { font-weight: normal; }
-.magnet-copy code { display: block; margin-top: .35em; font: 600 clamp(16px, 1.45vw, 21px)/1.4 var(--mono); color: var(--accent); white-space: normal; overflow-wrap: anywhere; }
+.magnet-copy code { display: block; margin-top: .35em; font: 600 clamp(13px, 1.35vw, 18px)/1.4 var(--mono); color: var(--accent); white-space: normal; overflow-wrap: anywhere; }
 .archive-magnet-box :is(input, label, small) { display: block; margin-top: .35em; }
+.archive-magnet-box .magnet-hint { color: var(--muted); }
 .archive-magnet-box input { width: 100%; }
-.archive-actions .archive-torrent { color: #008e00; font-weight: bold; text-transform: uppercase; text-decoration-color: #80c780; }
+.archive-actions .archive-torrent, .archive-actions .archive-torrent-download { color: #008e00; font-weight: bold; text-decoration-color: #80c780; }
+.archive-actions .archive-torrent { text-transform: uppercase; }
 .archive-actions .archive-torrent .magnet-icon { width: 13px; height: 13px; vertical-align: -2px; margin-inline-end: 3px; }
 .archive-actions, .archive-section-links { justify-content: flex-start; }
 .archive-section-links { padding-block: 4px; border-block-start: 1px solid var(--line); }

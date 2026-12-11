@@ -5,7 +5,9 @@ import { errorMessage, isRecord } from "./validation.ts";
 import { useEffect, useRef, useState } from "react";
 import { GENESIS_HASH, size, validSignature, WALLET_WRITES_ENABLED, webSeedGateway } from "./gateway.ts";
 import { copyToClipboard, saveDownload } from "./navigation.ts";
-import { exportWebSeed, findWebSeed, publishTorrentUrl, webSeedMagnet, WEB_SEED_LIMIT } from "./web-seed.ts";
+import {
+  buildSingleSessionTorrent, exportWebSeed, findWebSeed, publishTorrentUrl, torrentFileUrl, webSeedMagnet, WEB_SEED_LIMIT,
+} from "./web-seed.ts";
 import MagnetIcon from "./magnet-icon.tsx";
 import PendingStatus from "./pending-status.tsx";
 
@@ -44,6 +46,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
   const [torrentUrl, setTorrentUrl] = useState("");
   const [linkStatus, setLinkStatus] = useState("");
   const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | null>(null);
+  const [torrentUrlCopyStatus, setTorrentUrlCopyStatus] = useState<"copied" | "manual" | null>(null);
   const [verification, setVerification] = useState<"file" | "range" | "downloaded" | null>(null);
   const request = useRef<AbortController>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -69,6 +72,17 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
   async function run(action: "seed" | "link" | "download") {
     if (!gateway || busy || request.current) return;
     if (action === "download" && !manifest) return;
+    if (action === "download" && archive.singleSession) {
+      setError("");
+      try {
+        const ready = buildSingleSessionTorrent(archive, gateway);
+        saveDownload(new Blob([ready], { type: "application/x-bittorrent" }), `${archive.name}.torrent`);
+        setVerification("downloaded");
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+      return;
+    }
     const writing = (action === "seed" && !manifest) || (action === "link" && !receipt.site);
     if (writing && (!canPublish || !wallet)) return;
     const control = new AbortController();
@@ -116,6 +130,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     : manifest ? "" : discovery === "checking" ? "Checking for a published web seed…"
     : discovery === "failed" ? "Web seed lookup failed." : "No indexed web seed found. Use Download for the file.";
   const magnet = gateway && manifest && webSeedMagnet(archive.info_hash, archive.name, gateway, manifest, torrentUrl, archive.singleSession?.sourceSig);
+  const directTorrentUrl = gateway && manifest && archive.singleSession ? torrentFileUrl(gateway, manifest) : "";
   return <>
     {magnet && <div className="archive-magnet-box">
       <button type="button" className="classic-link magnet-copy" aria-label="Copy magnet link" onClick={async () => {
@@ -124,6 +139,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
         <span className="magnet-caption"><strong>Magnet link</strong> <span>Click to copy</span></span>
         <code>{magnet}</code>
       </button>
+      <small className="magnet-hint">No P2P seeders online? Use Download .torrent (qBittorrent needs the .torrent file to start web-seed downloads with 0 peers).</small>
       {copyStatus === "copied" && <small role="status">Magnet link copied.</small>}
       {copyStatus === "manual" && <label>Copy the selected magnet link
         <input autoFocus readOnly value={magnet} onFocus={event => event.currentTarget.select()} />
@@ -132,11 +148,19 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     {magnet ? <a className="classic-link archive-torrent" href={magnet} title="Open the magnet in your torrent client">
       <MagnetIcon />Get this torrent
     </a> : <span aria-disabled="true" aria-describedby="torrent-unavailable">Torrent unavailable</span>}
-    {magnet && showExport && <div className="archive-action-note">
-      <button type="button" className="classic-link" disabled={busy || Boolean(working)} onClick={() => void run("download")}>
-        Save .torrent
-      </button>
-    </div>}
+    {magnet && (archive.singleSession || showExport) && <button type="button" className="classic-link archive-torrent-download"
+      disabled={busy || Boolean(working)} onClick={() => void run("download")}>
+      Download .torrent
+    </button>}
+    {directTorrentUrl && <button type="button" className="classic-link" disabled={busy || Boolean(working)} onClick={async () => {
+      setTorrentUrlCopyStatus(await copyToClipboard(directTorrentUrl) ? "copied" : "manual");
+    }}>
+      {torrentUrlCopyStatus === "copied" ? "Copied .torrent URL" : "Copy .torrent URL"}
+    </button>}
+    {torrentUrlCopyStatus === "copied" && <small className="archive-action-note" role="status">.torrent URL copied.</small>}
+    {torrentUrlCopyStatus === "manual" && directTorrentUrl && <label className="archive-action-note">Copy the selected .torrent URL
+      <input autoFocus readOnly value={directTorrentUrl} onFocus={event => event.currentTarget.select()} />
+    </label>}
     {unavailable && <small id="torrent-unavailable" className="archive-action-note">{unavailable}</small>}
     {!manifest && discovery === "failed" && <button type="button" className="classic-link" onClick={() => setAttempt(value => value + 1)}>Retry lookup</button>}
     {working === "download" && <div className="archive-action-note">
