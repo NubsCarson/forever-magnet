@@ -223,8 +223,7 @@ export default function SiteHeader({
             even when there are no peers. This requires a reachable gateway that can read the archive.</p>
           <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.</p>
           <p>
-            <a href="https://github.com/NubsCarson/forever-magnet" target="_blank" rel="noreferrer">Source on GitHub</a>
-            {" · "}<a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a>
+            <a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a>
           </p>
           {DONATION_ADDRESS && <section className="commandbar-donation">
             <h3>Support development</h3>

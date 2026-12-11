@@ -139,7 +139,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
         <span className="magnet-caption"><strong>Magnet link</strong> <span>Click to copy</span></span>
         <code>{magnet}</code>
       </button>
-      <small className="magnet-hint">No P2P seeders online? Use Download .torrent (qBittorrent needs the .torrent file to start web-seed downloads with 0 peers).</small>
+      <small className="magnet-hint">Seeded forever by Solana + IQ Gateway (0 P2P peers needed). Open the magnet link or Download .torrent in qBittorrent or any BitTorrent client.</small>
       {copyStatus === "copied" && <small role="status">Magnet link copied.</small>}
       {copyStatus === "manual" && <label>Copy the selected magnet link
         <input autoFocus readOnly value={magnet} onFocus={event => event.currentTarget.select()} />

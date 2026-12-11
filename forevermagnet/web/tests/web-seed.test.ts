@@ -47,23 +47,33 @@ test("torrentFileUrl builds gateway /torrent/<manifestSig>.torrent URL", () => {
   );
 });
 
-test("webSeedMagnet includes xs= for v7 archives and respects custom torrentUrl", () => {
+test("trackerAnnounceUrl builds gateway /announce/<manifest> URL", () => {
+  assert.equal(
+    webSeed.trackerAnnounceUrl("https://gateway.solanainternet.com", MANIFEST_SIG),
+    `https://gateway.solanainternet.com/announce/${MANIFEST_SIG}`,
+  );
+});
+
+test("webSeedMagnet includes tr= and xs= for v7 archives and respects custom torrentUrl", () => {
   const hash = "a".repeat(40);
   const gw = "https://gateway.solanainternet.com";
 
   const v7Magnet = webSeed.webSeedMagnet(hash, "TempleOS.ISO", gw, MANIFEST_SIG, undefined, SOURCE_SIG);
   const v7Params = new URLSearchParams(v7Magnet.slice(v7Magnet.indexOf("?") + 1));
   assert.equal(v7Params.get("ws"), `${gw}/media/${SOURCE_SIG}`);
+  assert.equal(v7Params.get("tr"), `${gw}/announce/${MANIFEST_SIG}`);
   assert.equal(v7Params.get("xs"), `${gw}/torrent/${MANIFEST_SIG}.torrent`);
 
   const customXs = `${gw}/site/custom/file.torrent`;
   const customMagnet = webSeed.webSeedMagnet(hash, "TempleOS.ISO", gw, MANIFEST_SIG, customXs, SOURCE_SIG);
   const customParams = new URLSearchParams(customMagnet.slice(customMagnet.indexOf("?") + 1));
+  assert.equal(customParams.get("tr"), `${gw}/announce/${MANIFEST_SIG}`);
   assert.equal(customParams.get("xs"), customXs);
 
   const legacyMagnet = webSeed.webSeedMagnet(hash, "legacy.bin", gw, MANIFEST_SIG);
   const legacyParams = new URLSearchParams(legacyMagnet.slice(legacyMagnet.indexOf("?") + 1));
   assert.equal(legacyParams.get("ws"), `${gw}/site/${MANIFEST_SIG}/payload.bin`);
+  assert.equal(legacyParams.get("tr"), null);
   assert.equal(legacyParams.get("xs"), null);
 });
 

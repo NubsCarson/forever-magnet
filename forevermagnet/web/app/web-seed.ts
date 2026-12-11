@@ -38,6 +38,10 @@ export function torrentFileUrl(gateway: string, manifestSig: string) {
   return gateway + "/torrent/" + manifestSig + ".torrent";
 }
 
+export function trackerAnnounceUrl(gateway: string, manifest: string) {
+  return gateway + "/announce/" + manifest;
+}
+
 export function singleSessionWebSeedUrls(primaryGateway: string, sourceSig: string, bytes?: number) {
   const urls = [singleSessionMediaUrl(primaryGateway, sourceSig)];
   if (bytes !== undefined && bytes > FALLBACK_WEB_SEED_MAX_BYTES) return urls;
@@ -55,6 +59,7 @@ export function singleSessionWebSeedUrls(primaryGateway: string, sourceSig: stri
 export function webSeedMagnet(hash: string, name: string, gateway: string, manifest: string, torrentUrl?: string, sourceSig?: string) {
   const ws = sourceSig ? singleSessionMediaUrl(gateway, sourceSig) : webSeedFileUrl(gateway, manifest);
   const params = new URLSearchParams({ dn: name, ws });
+  if (sourceSig) params.set("tr", trackerAnnounceUrl(gateway, manifest));
   const xs = torrentUrl || (sourceSig ? torrentFileUrl(gateway, manifest) : "");
   if (xs) params.set("xs", xs);
   return "magnet:?xt=urn:btih:" + hash + "&" + params.toString();
