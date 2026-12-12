@@ -62,15 +62,29 @@
 .commandbar-dialog-brand strong { display: block; font-size: 1.3em; }
 .commandbar-dialog-brand span { display: block; color: var(--muted); }
 
-.commandbar-dialog-body button {
+.commandbar-dialog-body code { font-family: var(--mono); font-size: .96em; }
+.commandbar-dialog-body button,
+.commandbar-source-links a {
   min-height: 28px;
   padding: 3px 8px;
   border: 1px solid var(--line);
   background: var(--bevel);
 }
-.commandbar-dialog-body button:hover { background: var(--selection); }
+.commandbar-dialog-body button:hover,
+.commandbar-source-links a:hover { background: var(--selection); }
 .commandbar-dialog-body button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.commandbar-source,
 .commandbar-donation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 8px; border: 1px solid var(--line); background: var(--surface); }
+.commandbar-source-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+.commandbar-source-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.commandbar-source-links svg { flex: none; }
 .commandbar-donation > div { display: flex; gap: 5px; }
 .commandbar-donation input { flex: 1; min-width: 0; padding: 4px 6px; font: 11px var(--mono); }
 .commandbar-donation button { flex: none; }

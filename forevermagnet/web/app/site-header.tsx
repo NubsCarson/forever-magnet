@@ -28,6 +28,20 @@ interface SiteHeaderProps extends ConnectionActions {
   openPublish(): void;
 }
 
+const IQ_GATEWAY_GUIDE_URL = "https://github.com/IQCoreTeam/iq-gateway#quick-start";
+const SOURCE_LINKS = [
+  {
+    label: "On-chain (IQLabs)",
+    href: "https://git.iqlabs.dev/Axo6KLwdT9ecCMMT3DMQTh67xxoiGdpusJwZdVoGJGLW/forever-magnet",
+    testId: "source-link-onchain",
+  },
+  {
+    label: "GitHub",
+    href: "https://github.com/NubsCarson/forevermagnet.sol",
+    testId: "source-link-github",
+  },
+] as const;
+
 function safeWalletIcon(icon?: string) {
   return icon && (/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);/i.test(icon) || /^https:\/\//i.test(icon)) ? icon : undefined;
 }
@@ -219,12 +233,26 @@ export default function SiteHeader({
           </div>
           <p>Share a file without keeping your computer online to seed it. Your upload pays to record the file on Solana
             with IQ Code-In. Its Forever Magnet page lets anyone recover and verify the file through a gateway or an RPC that retains its history.</p>
-          <p>For files with a web seed, open the .torrent in qBittorrent. IQ Gateway serves the file over HTTP,
-            even when there are no peers. This requires a reachable gateway that can read the archive.</p>
-          <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.</p>
-          <p>
-            <a href="https://github.com/IQCoreTeam/iq-gateway#quick-start" target="_blank" rel="noreferrer">Run an IQ Gateway</a>
+          <p>For seeded archives, both <code>magnet:?</code> links (via the built-in BitTorrent Forever Seeder) and <code>.torrent</code> files
+            work in qBittorrent or Transmission even with 0 other peers, backed by IQ Gateway + Solana whenever a reachable gateway can read the archive.</p>
+          <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.{" "}
+            <a href={IQ_GATEWAY_GUIDE_URL} target="_blank" rel="noopener noreferrer">Run an IQ Gateway</a>
           </p>
+          <section className="commandbar-source" aria-labelledby="about-source-title">
+            <h3 id="about-source-title">View source</h3>
+            <div className="commandbar-source-links">
+              {SOURCE_LINKS.map(({ label, href, testId }) => (
+                <a key={testId} href={href} target="_blank" rel="noopener noreferrer" data-testid={testId}>
+                  <span>{label}</span>
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.1"
+                    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M7 7h10v10" />
+                    <path d="M7 17 17 7" />
+                  </svg>
+                </a>
+              ))}
+            </div>
+          </section>
           {DONATION_ADDRESS && <section className="commandbar-donation">
             <h3>Support development</h3>
             <label htmlFor="donation-address">Optional Solana donation address</label>
