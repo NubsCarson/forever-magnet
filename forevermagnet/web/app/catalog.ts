@@ -18,10 +18,6 @@ function boardContentKey(entry: Pick<BoardEntry, "sha256" | "infoHash">): string
   return null;
 }
 
-function isNewerBoardEntry(candidate: BoardEntry, existing: BoardEntry): boolean {
-  return candidate.at !== null && existing.at !== null && candidate.at > existing.at;
-}
-
 export function mergeBoardEntry(current: readonly BoardEntry[], entry: BoardEntry): BoardEntry[] {
   const incomingKey = boardContentKey(entry);
   const matchIndex = current.findIndex((existing) => {
@@ -31,7 +27,7 @@ export function mergeBoardEntry(current: readonly BoardEntry[], entry: BoardEntr
   });
   if (matchIndex === -1) return [...current, entry];
   const existing = current[matchIndex];
-  if (!existing || !isNewerBoardEntry(entry, existing)) {
+  if (!existing || entry.at === null || existing.at === null || entry.at <= existing.at) {
     return current as BoardEntry[];
   }
   const next = current.slice();
@@ -39,11 +35,6 @@ export function mergeBoardEntry(current: readonly BoardEntry[], entry: BoardEntr
   return next;
 }
 type SignatureEntry = Pick<ConfirmedSignatureInfo, "signature" | "err" | "blockTime">;
-interface CatalogOptions {
-  prepared?: Pick<ChainArchive, "bytes" | "sha256">;
-  requireBoard?: boolean;
-  codec?: ArchiveCodec;
-}
 
 export type CatalogResult = Awaited<ReturnType<typeof findCatalogArchive>>;
 
@@ -191,7 +182,15 @@ export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSig
   return { incomplete, next: last ? { signature: last.signature, archival } : null };
 }
 
-export async function findCatalogArchive(infoHash: string, signal: AbortSignal, { prepared, requireBoard = false, codec }: CatalogOptions = {}) {
+export async function findCatalogArchive(
+  infoHash: string,
+  signal: AbortSignal,
+  { prepared, requireBoard = false, codec }: {
+    prepared?: Pick<ChainArchive, "bytes" | "sha256">;
+    requireBoard?: boolean;
+    codec?: ArchiveCodec;
+  } = {},
+) {
   const [reference, { connection }, board] = await Promise.all([
     catalogReference(infoHash), connectArchiveRead(signal), requireBoard ? boardReference() : null,
   ]);

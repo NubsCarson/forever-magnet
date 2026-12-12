@@ -4,14 +4,17 @@ import type { Connection } from "@solana/web3.js";
 import { isRecord, isUnknownArray } from "./validation.ts";
 import { Buffer } from "buffer";
 
+function trimTrailingSlash(value: string) {
+  return value.trim().replace(/\/+$/, "");
+}
+
 export function resolveDefaultTpuRelayUrl(gateway: string, explicit?: string): string {
   if (explicit !== undefined) {
-    const trimmed = explicit.trim();
+    const trimmed = trimTrailingSlash(explicit);
     if (!trimmed || /^(?:off|none|false|0)$/i.test(trimmed)) return "";
-    return trimmed.replace(/\/+$/, "");
+    return trimmed;
   }
-  const normalized = gateway.trim().replace(/\/+$/, "");
-  if (normalized === DEFAULT_MAINNET_GATEWAY) {
+  if (trimTrailingSlash(gateway) === DEFAULT_MAINNET_GATEWAY) {
     return `${DEFAULT_MAINNET_GATEWAY}/tpu/blast`;
   }
   return "";
@@ -40,8 +43,7 @@ export function installBuffer() {
   host.Buffer ??= Buffer;
 }
 
-type AppEnvironment = Pick<ImportMetaEnv, Extract<keyof ImportMetaEnv, `VITE_FM_${string}`>>;
-export const appEnvironment: AppEnvironment = import.meta.env ?? globalThis.process?.env ?? {};
+export const appEnvironment: Pick<ImportMetaEnv, Extract<keyof ImportMetaEnv, `VITE_FM_${string}`>> = import.meta.env ?? globalThis.process?.env ?? {};
 export const STREAMED_WEB_SEEDS_ENABLED = appEnvironment.VITE_FM_STREAMED_WEB_SEEDS === "1";
 export const DONATION_ADDRESS = (appEnvironment.VITE_FM_DONATION_ADDRESS ?? "").trim();
 export const GENESIS_HASH = (appEnvironment.VITE_FM_GENESIS_HASH || "").trim();
@@ -51,15 +53,14 @@ const mainnet = GENESIS_HASH === MAINNET_GENESIS;
 export const DEFAULT_MAINNET_GATEWAY = "https://gateway.solanainternet.com";
 export const DEFAULT_MAINNET_FALLBACK_GATEWAY = "https://gateway.iqlabs.dev";
 export const DEFAULT_WEIGHTS_URL = "https://weights.sol.site";
-export const WEIGHTS_URL = (appEnvironment.VITE_FM_WEIGHTS_URL ?? DEFAULT_WEIGHTS_URL).trim().replace(/\/+$/, "");
+export const WEIGHTS_URL = trimTrailingSlash(appEnvironment.VITE_FM_WEIGHTS_URL ?? DEFAULT_WEIGHTS_URL);
 
-export function weightsRunUrl(name: string, sourceSig?: string, baseUrl: string = WEIGHTS_URL): string | null {
-  const origin = baseUrl.trim().replace(/\/+$/, "");
-  if (!origin || !sourceSig || !/\.gguf$/i.test(name.trim())) return null;
-  return `${origin}/?sig=${encodeURIComponent(sourceSig)}`;
+export function weightsRunUrl(name: string, sourceSig?: string): string | null {
+  if (!WEIGHTS_URL || !sourceSig || !/\.gguf$/i.test(name.trim())) return null;
+  return `${WEIGHTS_URL}/?sig=${encodeURIComponent(sourceSig)}`;
 }
-export const DEFAULT_WEB_SEED_GATEWAY = (appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
-const defaultGateway = (appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? DEFAULT_MAINNET_GATEWAY : "")).trim().replace(/\/+$/, "");
+export const DEFAULT_WEB_SEED_GATEWAY = trimTrailingSlash(appEnvironment.VITE_FM_WEB_SEED_GATEWAY_URL ?? "");
+const defaultGateway = trimTrailingSlash(appEnvironment.VITE_FM_GATEWAY_URL ?? (mainnet ? DEFAULT_MAINNET_GATEWAY : ""));
 const defaultTpuRelayUrl = resolveDefaultTpuRelayUrl(defaultGateway, appEnvironment.VITE_FM_TPU_RELAY_URL);
 export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = Object.freeze({
   rpc: appEnvironment.VITE_FM_RPC_URL?.trim() || (mainnet ? PUBLIC_LIVE_RPC : ""),

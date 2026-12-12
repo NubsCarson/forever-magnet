@@ -95,19 +95,6 @@ test("buildSingleSessionTorrent emits valid .torrent instantly with zero network
     const torrentStr = Buffer.from(torrentBytes).toString("latin1");
     assert.ok(torrentStr.includes(`https://gateway.solanainternet.com/media/${SOURCE_SIG}`));
     assert.ok(torrentStr.includes(`https://gateway.iqlabs.dev/media/${SOURCE_SIG}`));
-
-    // exportWebSeed with verify: false also uses zero-fetch fast path.
-    const fastBytes = await webSeed.exportWebSeed(
-      {
-        archive,
-        wallet: null,
-        receipt: null,
-        onReceipt: () => {},
-        verify: false,
-      },
-      new AbortController().signal,
-    );
-    assert.deepEqual(Buffer.from(fastBytes), Buffer.from(torrentBytes));
   } finally {
     globalThis.fetch = originalFetch;
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);

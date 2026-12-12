@@ -20,7 +20,6 @@ interface WebSeedRequest {
   onReceipt(receipt: WebSeedReceipt): void;
   onVerify?(part: "file" | "range"): void;
   gateway?: string;
-  verify?: boolean;
 }
 
 export const WEB_SEED_LIMIT = OBJECT_LIMIT;
@@ -65,7 +64,7 @@ export function webSeedMagnet(hash: string, name: string, gateway: string, manif
   return "magnet:?xt=urn:btih:" + hash + "&" + params.toString();
 }
 
-export function buildSingleSessionTorrent(archive: ChainArchive, endpoint?: string) {
+function resolveSingleSessionSeed(archive: ChainArchive, endpoint?: string) {
   if (!archive.singleFile || archive.bytes < 1 || !archive.singleSession) {
     throw new Error("Instant .torrent export requires a v7 single-session archive.");
   }
@@ -75,6 +74,11 @@ export function buildSingleSessionTorrent(archive: ChainArchive, endpoint?: stri
   }
   const gateway = webSeedGateway(endpoint);
   const urls = singleSessionWebSeedUrls(gateway, archive.singleSession.sourceSig, archive.bytes);
+  return { info, urls };
+}
+
+export function buildSingleSessionTorrent(archive: ChainArchive, endpoint?: string) {
+  const { info, urls } = resolveSingleSessionSeed(archive, endpoint);
   return torrentWithWebSeed(info, urls);
 }
 
@@ -152,31 +156,34 @@ async function readSiteFile(url: string, bytes: number, signal: AbortSignal, ran
   return output;
 }
 
-export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVerify, gateway: endpoint, verify = true }: WebSeedRequest, signal: AbortSignal) {
+async function verifyWebSeed(
+  url: string,
+  bytes: number,
+  expectedSha256: string,
+  signal: AbortSignal,
+  onVerify?: (part: "file" | "range") => void,
+) {
+  onVerify?.("file");
+  const digest = sha256.create();
+  const prefix = Buffer.alloc(Math.min(128, bytes));
+  let sampled = 0;
+  for await (const chunk of readHttpChunks(url, bytes, signal, false)) {
+    digest.update(chunk);
+    const part = chunk.subarray(0, prefix.length - sampled);
+    prefix.set(part, sampled);
+    sampled += part.length;
+  }
+  if (bytesToHex(digest.digest()) !== expectedSha256) throw new Error("The web seed did not return the verified file.");
+  onVerify?.("range");
+  const range = await readSiteFile(url, prefix.length, signal, true);
+  if (!range.equals(prefix)) throw new Error("The web seed returned the wrong byte range.");
+}
+
+export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVerify, gateway: endpoint }: WebSeedRequest, signal: AbortSignal) {
   if (!archive.singleFile || archive.bytes < 1) throw new Error("Web seeds require a public single-file v1 archive.");
   if (archive.singleSession) {
-    if (!verify) return buildSingleSessionTorrent(archive, endpoint);
-    const info = archive.infoBytes;
-    if (!info || bytesToHex(sha1(info)) !== archive.info_hash) {
-      throw new Error("This v7 archive does not include BitTorrent v1 piece hashes.");
-    }
-    const gateway = webSeedGateway(endpoint);
-    const urls = singleSessionWebSeedUrls(gateway, archive.singleSession.sourceSig, archive.bytes);
-    const primaryUrl = urls[0]!;
-    onVerify?.("file");
-    const digest = sha256.create();
-    const prefix = Buffer.alloc(Math.min(128, archive.bytes));
-    let sampled = 0;
-    for await (const chunk of readHttpChunks(primaryUrl, archive.bytes, signal, false)) {
-      digest.update(chunk);
-      const part = chunk.subarray(0, prefix.length - sampled);
-      prefix.set(part, sampled);
-      sampled += part.length;
-    }
-    if (bytesToHex(digest.digest()) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
-    onVerify?.("range");
-    const range = await readSiteFile(primaryUrl, prefix.length, signal, true);
-    if (!range.equals(prefix)) throw new Error("The web seed returned the wrong byte range.");
+    const { info, urls } = resolveSingleSessionSeed(archive, endpoint);
+    await verifyWebSeed(urls[0]!, archive.bytes, archive.sha256, signal, onVerify);
     return torrentWithWebSeed(info, urls);
   }
   const info = archive.infoBytes ?? directInfo(archive.name, archive.bytes, archive.blocks);
@@ -199,20 +206,7 @@ export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVer
   }
 
   const url = webSeedFileUrl(gateway, manifest);
-  onVerify?.("file");
-  const digest = sha256.create();
-  const prefix = Buffer.alloc(Math.min(128, archive.bytes));
-  let sampled = 0;
-  for await (const chunk of readHttpChunks(url, archive.bytes, signal, false)) {
-    digest.update(chunk);
-    const part = chunk.subarray(0, prefix.length - sampled);
-    prefix.set(part, sampled);
-    sampled += part.length;
-  }
-  if (bytesToHex(digest.digest()) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
-  onVerify?.("range");
-  const range = await readSiteFile(url, prefix.length, signal, true);
-  if (!range.equals(prefix)) throw new Error("The web seed returned the wrong byte range.");
+  await verifyWebSeed(url, archive.bytes, archive.sha256, signal, onVerify);
   return torrentWithWebSeed(info, url);
 }
 

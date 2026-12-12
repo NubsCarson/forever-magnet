@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { Connection, Keypair, SystemProgram } from "@solana/web3.js";
 import { Buffer } from "buffer";
+import { resolveDefaultTpuRelayUrl } from "../app/gateway.ts";
 import {
   POST_CHUNK_COMPUTE_UNIT_LIMIT,
   blastOrRpcFallback,
@@ -10,7 +11,6 @@ import {
   codeInTxV1,
   extractRawTxSignature,
   postTpuBlast,
-  resolveDefaultTpuRelayUrl,
   withTpuRelay,
 } from "../app/txv1-blast.ts";
 

@@ -44,29 +44,6 @@ const LOADED_ACCOUNTS_DATA_SIZE_LIMIT = 32 * 1024 * 1024;
 const V1_VERSION_BYTE = 129;
 const CONFIG_MASK = (1 << 2) | (1 << 3);
 export const TPU_BLAST_BATCH_SIZE = 50;
-export const DEFAULT_TPU_RELAY_GATEWAY = "https://gateway.solanainternet.com";
-
-export interface TpuBlastResult {
-  readonly ok: boolean;
-  readonly acceptedIndices?: ReadonlySet<number>;
-  readonly error?: string;
-}
-
-export interface BlastSummary {
-  readonly tpuSent: number;
-  readonly rpcSent: number;
-}
-
-export interface CodeInTxV1Options {
-  readonly onProgress?: ((percent: number) => void) | undefined;
-  readonly speed?: SessionSpeedOption | undefined;
-  readonly tpuRelayUrl?: string | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly computeUnitLimit?: number | undefined;
-  readonly finalSigner?: WalletSigner | undefined;
-  readonly extraFinalizeKeys?: readonly PublicKey[] | undefined;
-  readonly extraFinalizeInstructions?: readonly TransactionInstruction[] | undefined;
-}
 
 function u32le(value: number) {
   const buf = Buffer.alloc(4);
@@ -74,17 +51,8 @@ function u32le(value: number) {
   return buf;
 }
 
-export function resolveDefaultTpuRelayUrl(gateway: string, explicit?: string): string {
-  if (explicit !== undefined) {
-    const trimmed = explicit.trim();
-    if (!trimmed || /^(?:off|none|false|0)$/i.test(trimmed)) return "";
-    return trimmed.replace(/\/+$/, "");
-  }
-  const normalized = gateway.trim().replace(/\/+$/, "");
-  if (normalized === DEFAULT_TPU_RELAY_GATEWAY) {
-    return `${DEFAULT_TPU_RELAY_GATEWAY}/tpu/blast`;
-  }
-  return "";
+function isConfirmedStatus(status: { err: unknown; confirmationStatus?: string | null } | null | undefined) {
+  return Boolean(status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized"));
 }
 
 /**
@@ -167,7 +135,7 @@ export async function postTpuBlast(
   tpuRelayUrl: string,
   rawTransactions: readonly Uint8Array[],
   signal?: AbortSignal,
-): Promise<TpuBlastResult> {
+): Promise<{ readonly ok: boolean; readonly acceptedIndices?: ReadonlySet<number>; readonly error?: string }> {
   if (!tpuRelayUrl || rawTransactions.length === 0) {
     return { ok: false, error: "TPU relay URL or transaction list is empty." };
   }
@@ -255,7 +223,7 @@ export async function blastOrRpcFallback(
   items: readonly { raw: Buffer | Uint8Array }[],
   signal?: AbortSignal,
   options?: { skipPreflight?: boolean; maxConcurrency?: number; onRpcError?: (error: unknown) => void },
-): Promise<BlastSummary> {
+): Promise<{ readonly tpuSent: number; readonly rpcSent: number }> {
   const skipPreflight = options?.skipPreflight ?? true;
   const maxConcurrency = options?.maxConcurrency ?? 8;
   let tpuSent = 0;
@@ -370,7 +338,7 @@ async function confirmConfirmed(
     for (const delay of [300, 500, 800, 1200, 1600, 2000, 2500, 2500]) {
       signal?.throwIfAborted();
       const status = (await connection.getSignatureStatuses([signature])).value[0];
-      if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+      if (isConfirmedStatus(status)) {
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, delay));
@@ -455,7 +423,16 @@ export async function codeInTxV1(
   filename: string,
   method = 0,
   filetype = "",
-  options: CodeInTxV1Options = {},
+  options: {
+    readonly onProgress?: ((percent: number) => void) | undefined;
+    readonly speed?: SessionSpeedOption | undefined;
+    readonly tpuRelayUrl?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+    readonly computeUnitLimit?: number | undefined;
+    readonly finalSigner?: WalletSigner | undefined;
+    readonly extraFinalizeKeys?: readonly PublicKey[] | undefined;
+    readonly extraFinalizeInstructions?: readonly TransactionInstruction[] | undefined;
+  } = {},
 ): Promise<string> {
   const { connection, signer } = input;
   const {
@@ -481,28 +458,43 @@ export async function codeInTxV1(
       data: chunks[0],
     })
     : "";
-  const useV1Inline = profile.version === "v1"
-    && canSignV1(signer)
+  const canUseV1 = profile.version === "v1" && canSignV1(signer);
+  const useV1Inline = canUseV1
     && !finalSigner
     && inlineMetadata.length > 0
     && Buffer.byteLength(inlineMetadata, "utf8") <= profile.inlineMaxBytes;
+  const useV1Session = canUseV1 && chunks.length >= profile.linkedListThreshold;
+
+  if (!useV1Inline && !useV1Session) {
+    const { codeIn } = await import("@iqlabs-official/solana-sdk/writer");
+    const relayed = withTpuRelay(connection, tpuRelayUrl, signal);
+    return codeIn(
+      { connection: relayed, signer: finalSigner ?? signer },
+      data,
+      filename,
+      method,
+      filetype,
+      onProgress,
+      speed,
+    );
+  }
+
+  const keypair = signer as Keypair;
+  const builder = createInstructionBuilder(IQ_IDL, PROGRAM_ID);
+  const user = keypair.publicKey;
+  const userState = getUserPda(user, PROGRAM_ID);
+  const codeAccount = getCodeAccountPda(user, PROGRAM_ID);
+  const userInventory = getUserInventoryPda(user, PROGRAM_ID);
+
+  await ensureUserAccountsV1(connection, keypair, builder, {
+    user,
+    code_account: codeAccount,
+    user_state: userState,
+    user_inventory: userInventory,
+    system_program: SystemProgram.programId,
+  }, tpuRelayUrl, signal);
 
   if (useV1Inline) {
-    const keypair = signer as Keypair;
-    const builder = createInstructionBuilder(IQ_IDL, PROGRAM_ID);
-    const user = keypair.publicKey;
-    const userState = getUserPda(user, PROGRAM_ID);
-    const codeAccount = getCodeAccountPda(user, PROGRAM_ID);
-    const userInventory = getUserInventoryPda(user, PROGRAM_ID);
-
-    await ensureUserAccountsV1(connection, keypair, builder, {
-      user,
-      code_account: codeAccount,
-      user_state: userState,
-      user_inventory: userInventory,
-      system_program: SystemProgram.programId,
-    }, tpuRelayUrl, signal);
-
     const finalizeIx = userInventoryCodeInInstruction(builder, {
       user,
       user_inventory: userInventory,
@@ -532,39 +524,6 @@ export async function codeInTxV1(
     onProgress?.(100);
     return sig;
   }
-
-  const useV1Session = profile.version === "v1"
-    && canSignV1(signer)
-    && chunks.length >= profile.linkedListThreshold;
-
-  if (!useV1Session) {
-    const { codeIn } = await import("@iqlabs-official/solana-sdk/writer");
-    const relayed = withTpuRelay(connection, tpuRelayUrl, signal);
-    return codeIn(
-      { connection: relayed, signer: finalSigner ?? signer },
-      data,
-      filename,
-      method,
-      filetype,
-      onProgress,
-      speed,
-    );
-  }
-
-  const keypair = signer as Keypair;
-  const builder = createInstructionBuilder(IQ_IDL, PROGRAM_ID);
-  const user = keypair.publicKey;
-  const userState = getUserPda(user, PROGRAM_ID);
-  const codeAccount = getCodeAccountPda(user, PROGRAM_ID);
-  const userInventory = getUserInventoryPda(user, PROGRAM_ID);
-
-  await ensureUserAccountsV1(connection, keypair, builder, {
-    user,
-    code_account: codeAccount,
-    user_state: userState,
-    user_inventory: userInventory,
-    system_program: SystemProgram.programId,
-  }, tpuRelayUrl, signal);
 
   let seq = 0n;
   const stateInfo = await connection.getAccountInfo(userState);
@@ -639,7 +598,7 @@ export async function codeInTxV1(
         { searchTransactionHistory: true },
       );
       value.forEach((status, j) => {
-        if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+        if (isConfirmedStatus(status)) {
           landed.add(batch[j]!.index);
         }
       });
