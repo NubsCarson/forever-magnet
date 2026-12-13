@@ -2,12 +2,14 @@ import type { WalletSigner } from "@iqlabs-official/solana-sdk/utils";
 import type { ConfirmedSignatureInfo, Connection, PublicKey, Transaction } from "@solana/web3.js";
 import type { ChainArchive, CodeInReader } from "./chain-archive.ts";
 import type { WalletTransaction } from "./publisher.ts";
-import { isRecord, isUnknownArray } from "./validation.ts";
 import type { ArchiveCodec } from "./archive-codec.ts";
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
-import { ARCHIVE_CODE_IN_FINALIZERS, openCodeInReader, readArchiveListing, readArchiveManifest } from "./chain-archive.ts";
-import { connectArchiveRead, notifyGatewayTable, readGateway, validSignature } from "./gateway.ts";
+import {
+  ARCHIVE_CODE_IN_FINALIZERS, isSolanaSignature, openCodeInReader, readArchiveListing, readArchiveManifest,
+  readGatewayData, readGatewayTable, readGatewayTableIndex,
+} from "./chain-archive.ts";
+import { connectArchiveRead, connectionSettings, notifyGatewayTable } from "./gateway.ts";
 
 export interface BoardCursor { signature: string; archival: boolean }
 export type BoardEntry = ReturnType<typeof readArchiveListing> & { at: number | null };
@@ -113,69 +115,123 @@ async function readCatalogCandidate(reader: CodeInReader, signature: string, ind
   return bytes && { id, bytes };
 }
 
-async function gatewayCandidates(address: PublicKey, limit: number, signal: AbortSignal, before?: string) {
-  const key = address.toBase58();
-  return readGateway(`/table/${key}/index`, 1024 * 1024, signal, (index) => {
-    if (!isRecord(index) || index.tablePda !== key || !isUnknownArray(index.signatures) || index.signatures.length > 10_000
-        || !index.signatures.every(validSignature)) return null;
-    const signatures: readonly string[] = index.signatures;
-    const start = before ? signatures.indexOf(before) + 1 : 0;
-    if (before && !start) return null;
-    return [...new Set(signatures.slice(start, start + limit))]
-      .map((signature) => ({ signature, err: null }));
-  });
+async function resolveGatewayCandidate(
+  entry: { signature: string; blockTime: number | null; bytes?: Buffer<ArrayBuffer> },
+  indexedAddress: PublicKey,
+  signal: AbortSignal,
+  openRpcReader: () => Promise<CodeInReader>,
+) {
+  let id = entry.signature;
+  let bytes: Uint8Array<ArrayBuffer> | null | undefined = entry.bytes;
+  let blockTime = entry.blockTime;
+  if (!bytes) {
+    const data = await readGatewayData(id, signal);
+    if (data) {
+      bytes = data.bytes;
+      blockTime ??= data.blockTime;
+    } else {
+      bytes = await (await openRpcReader()).read(id, indexedAddress);
+    }
+  }
+  if (!bytes) return null;
+  if (Buffer.from(bytes.subarray(0, CATALOG_REFERENCE_PREFIX.length)).toString("utf8") === CATALOG_REFERENCE_PREFIX) {
+    id = Buffer.from(bytes.subarray(CATALOG_REFERENCE_PREFIX.length)).toString("utf8");
+    if (!isSolanaSignature(id)) return null;
+    const target = await readGatewayData(id, signal);
+    if (target) {
+      bytes = target.bytes;
+      blockTime ??= target.blockTime;
+    } else {
+      bytes = await (await openRpcReader()).read(id);
+    }
+  }
+  return bytes ? { id, bytes, blockTime } : null;
 }
 
 export async function loadBoardPage(cursor: BoardCursor | null, signal: AbortSignal, onEntry: (entry: BoardEntry) => void) {
-  const [address, { connection, usingHistory }] = await Promise.all([boardReference(), connectArchiveRead(signal)]);
+  const address = await boardReference();
+  const gatewayPage = !cursor?.archival
+    ? await readGatewayTable(address, BOARD_PAGE_SIZE, signal, cursor?.signature)
+    : null;
+  if (gatewayPage?.entries.length) {
+    let rpcReader: Promise<CodeInReader> | undefined;
+    const openRpcReader = () => (rpcReader ??= connectArchiveRead(signal).then(({ connection }) => openCodeInReader(connection, signal, true)));
+    const seen = new Set<string>();
+    let incomplete = false;
+    for (const entry of gatewayPage.entries) {
+      signal.throwIfAborted();
+      let candidate: { id: string; bytes: Uint8Array; blockTime: number | null } | null;
+      try {
+        candidate = await resolveGatewayCandidate(entry, address, signal, openRpcReader);
+      } catch {
+        signal.throwIfAborted();
+        incomplete = true;
+        continue;
+      }
+      if (!candidate || seen.has(candidate.id)) continue;
+      try {
+        const archive = readArchiveListing({ isSignature: isSolanaSignature }, candidate.id, candidate.bytes);
+        seen.add(archive.signature);
+        onEntry({ ...archive, at: candidate.blockTime });
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+    return { incomplete, next: gatewayPage.nextCursor ? { signature: gatewayPage.nextCursor, archival: false } : null };
+  }
+  if (cursor && gatewayPage) {
+    return { incomplete: false, next: null };
+  }
+
+  const { connection, usingHistory } = await connectArchiveRead(signal);
   const reader = await openCodeInReader(connection, signal, true);
   let archival = usingHistory || Boolean(cursor?.archival);
   const source = cursor?.archival && !usingHistory ? await reader.historyConnection() : connection;
   if (!source) throw new Error("Configure an archive RPC to load older listings.");
   let page: SignatureEntry[];
   let incomplete = false;
+  const allowPublicHistory = !gatewayPage || Boolean(connectionSettings.archive);
   try { page = await reader.signaturePage(source, address, BOARD_PAGE_SIZE, cursor?.signature); }
   catch (failure) {
     signal.throwIfAborted();
-    if (archival) throw failure;
-    const hints = await gatewayCandidates(address, BOARD_PAGE_SIZE, signal, cursor?.signature);
-    if (hints?.length) page = hints;
-    else {
-      const history = await reader.historyConnection();
-      if (!history) throw failure;
-      archival = true;
-      page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
-    }
+    if (archival || !allowPublicHistory) throw failure;
+    const history = await reader.historyConnection();
+    if (!history) throw failure;
+    archival = true;
+    page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
   }
-  if (!page.length && !archival) {
-    if (!cursor) page = await gatewayCandidates(address, BOARD_PAGE_SIZE, signal) ?? page;
-    if (!page.length) {
-      try {
-        const history = await reader.historyConnection();
-        if (history) {
-          page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
-          archival = true;
-        }
-      } catch {
-        signal.throwIfAborted();
-        incomplete = true;
+  if (!page.length && !archival && allowPublicHistory) {
+    try {
+      const history = await reader.historyConnection();
+      if (history) {
+        page = await reader.signaturePage(history, address, BOARD_PAGE_SIZE, cursor?.signature);
+        archival = true;
       }
+    } catch {
+      signal.throwIfAborted();
+      incomplete = true;
     }
   }
   const seen = new Set<string>();
   for (const entry of page) {
     signal.throwIfAborted();
     if (entry.err !== null) continue;
+    let candidate: { id: string; bytes: Uint8Array } | null;
     try {
-      const candidate = await readCatalogCandidate(reader, entry.signature, address);
+      candidate = await readCatalogCandidate(reader, entry.signature, address);
+    } catch {
       signal.throwIfAborted();
-      if (!candidate || seen.has(candidate.id)) continue;
+      incomplete = true;
+      continue;
+    }
+    signal.throwIfAborted();
+    if (!candidate || seen.has(candidate.id)) continue;
+    try {
       const archive = readArchiveListing(reader, candidate.id, candidate.bytes);
       seen.add(archive.signature);
       onEntry({ ...archive, at: entry.blockTime ?? null });
     } catch {
       signal.throwIfAborted();
-      incomplete = true;
     }
   }
   const last = page.at(-1);
@@ -191,12 +247,55 @@ export async function findCatalogArchive(
     codec?: ArchiveCodec;
   } = {},
 ) {
-  const [reference, { connection }, board] = await Promise.all([
-    catalogReference(infoHash), connectArchiveRead(signal), requireBoard ? boardReference() : null,
+  const [reference, board] = await Promise.all([
+    catalogReference(infoHash), requireBoard ? boardReference() : null,
   ]);
-  const reader = await openCodeInReader(connection, signal, true);
-  const seen = new Set();
+  let rpcState: Promise<{ connection: Connection; reader: CodeInReader }> | undefined;
+  const openRpc = () => (rpcState ??= connectArchiveRead(signal).then(async ({ connection }) => ({
+    connection,
+    reader: await openCodeInReader(connection, signal, true),
+  })));
+  const lazyReader = {
+    isSignature: isSolanaSignature,
+    read: async (signature: string, indexedAddress?: PublicKey) => (await openRpc()).reader.read(signature, indexedAddress),
+  };
+  const seen = new Set<string>();
   let incomplete = false;
+
+  const gatewayPage = await readGatewayTable(reference, CANDIDATE_LIMIT, signal);
+  if (gatewayPage?.entries.length) {
+    if (gatewayPage.entries.length === CANDIDATE_LIMIT && gatewayPage.nextCursor) incomplete = true;
+    const boardIndex = board ? await readGatewayTableIndex(board, signal) : null;
+    if (!board || boardIndex) {
+      for (const entry of gatewayPage.entries) {
+        signal.throwIfAborted();
+        if (seen.has(entry.signature)) continue;
+        if (board && !boardIndex?.has(entry.signature)) continue;
+        seen.add(entry.signature);
+        try {
+          const candidate = await resolveGatewayCandidate(entry, board ?? reference, signal, async () => (await openRpc()).reader);
+          if (!candidate) continue;
+          const archive = await readArchiveManifest(lazyReader, candidate.id, candidate.bytes, signal, codec);
+          if (archive?.info_hash === infoHash &&
+              (!prepared || (archive.bytes === prepared.bytes && archive.sha256 === prepared.sha256))) {
+            return { archive, incomplete: false };
+          }
+        } catch {
+          signal.throwIfAborted();
+          incomplete = true;
+        }
+      }
+    }
+  }
+
+  let connection: Connection;
+  let reader: CodeInReader;
+  try {
+    ({ connection, reader } = await openRpc());
+  } catch {
+    signal.throwIfAborted();
+    return { archive: null, incomplete: true };
+  }
 
   async function search(page: SignatureEntry[]) {
     if (page.length === CANDIDATE_LIMIT) incomplete = true;
@@ -230,15 +329,15 @@ export async function findCatalogArchive(
 
   const live = await lookup(connection);
   if (live) return { archive: live, incomplete: false };
-  const hints = await gatewayCandidates(reference, CANDIDATE_LIMIT, signal);
-  const cached = hints && await search(hints);
-  if (cached) return { archive: cached, incomplete: false };
-  let historical;
-  try { historical = await reader.historyConnection(); }
-  catch {
-    signal.throwIfAborted();
-    incomplete = true;
+  if (!gatewayPage || connectionSettings.archive) {
+    let historical;
+    try { historical = await reader.historyConnection(); }
+    catch {
+      signal.throwIfAborted();
+      incomplete = true;
+    }
+    const archive = historical ? await lookup(historical) : null;
+    if (archive) return { archive, incomplete: false };
   }
-  const archive = historical ? await lookup(historical) : null;
-  return { archive, incomplete: !archive && incomplete };
+  return { archive: null, incomplete };
 }

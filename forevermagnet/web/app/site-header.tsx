@@ -53,7 +53,6 @@ export default function SiteHeader({
   onSaveConnections, onResetConnections,
 }: SiteHeaderProps) {
   const about = useRef<HTMLDialogElement>(null);
-  const closeAbout = useRef<HTMLButtonElement>(null);
   const walletDialog = useRef<HTMLDialogElement>(null);
   const donationField = useRef<HTMLInputElement>(null);
   const donationRequest = useRef<symbol | null>(null);
@@ -72,7 +71,8 @@ export default function SiteHeader({
     donationRequest.current = null;
     setDonationStatus("");
     about.current.showModal();
-    closeAbout.current?.focus();
+    about.current.focus({ preventScroll: true });
+    about.current.scrollTop = 0;
   }
 
   async function copyDonation() {
@@ -225,7 +225,7 @@ export default function SiteHeader({
           </div>
         </div>
       </dialog>
-      <dialog className="commandbar-dialog" ref={about} aria-labelledby="about-title">
+      <dialog className="commandbar-dialog" ref={about} aria-labelledby="about-title" tabIndex={-1}>
         <div className="commandbar-dialog-title"><h2 id="about-title">About Forever Magnet</h2></div>
         <div className="commandbar-dialog-body">
           <div className="commandbar-dialog-brand"><img className="commandbar-ship" src="./forever-magnet-engraved.webp" width="44" height="42" alt="" />
@@ -269,7 +269,7 @@ export default function SiteHeader({
           </section>}
           <form method="dialog" className="commandbar-dialog-actions">
             <p className="muted"><span lang="ko">이끌림</span> (ikkeullim) · the feeling of being drawn to something.</p>
-            <button ref={closeAbout} type="submit">Close</button>
+            <button type="submit">Close</button>
           </form>
         </div>
       </dialog>

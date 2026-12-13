@@ -311,6 +311,10 @@
   .client-window :is(button, .connection-rpc summary) { min-height: 36px; white-space: normal; }
   .board-table :is(.board-category, .board-at, .board-bytes) { display: none; }
   .board-entry-meta { display: block; color: var(--muted); font-weight: normal; }
+  .board-magnet-actions { gap: 4px; }
+  .board-magnet a { min-width: 32px; min-height: 36px; padding: 6px 5px; }
+  .board-magnet .magnet-icon { width: 15px; height: 15px; }
+  .board-table .board-name a.board-run-link { display: inline-block; padding: 6px 4px; margin-inline-start: 2px; }
   .open-row { flex-wrap: wrap; }
   .open-row input { flex: 1 1 175px; }
   .content-table { table-layout: fixed; }

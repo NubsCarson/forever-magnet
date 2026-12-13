@@ -107,6 +107,10 @@ input::placeholder { color: #677079; }
 .statusbar p { max-width: 100%; text-align: center; overflow-wrap: anywhere; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+@media (max-width: 640px), (max-height: 700px) {
+  .statusbar { position: static; }
+}
+
 @media (max-width: 550px) {
   .properties { grid-template-columns: 82px minmax(0, 1fr); }
 }

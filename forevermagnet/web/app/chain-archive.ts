@@ -73,6 +73,8 @@ export type ChainArchive = Awaited<ReturnType<typeof readArchiveManifest>>;
 export const OBJECT_LIMIT = 512 * 1024;
 const ENCODED_LIMIT = Math.ceil(OBJECT_LIMIT / 3) * 4;
 const GATEWAY_RESPONSE_LIMIT = ENCODED_LIMIT + 16 * 1024;
+const TABLE_RESPONSE_LIMIT = 4 * 1024 * 1024;
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 export const PIECES_PER_PAGE = 128;
 export const PAGES_PER_GROUP = 32;
 export const INDEX_REFERENCE_BYTES = 181;
@@ -81,9 +83,21 @@ export const MAX_BLOCKS = Math.floor((OBJECT_LIMIT - 1024) / INDEX_REFERENCE_BYT
 const MAX_CHUNKS = 1024;
 export const ARCHIVE_CODE_IN_FINALIZERS = new Set(["user_inventory_code_in", "user_inventory_code_in_for_free"]);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
+const rpcReaders = new WeakMap<Pick<CodeInReader, "isSignature" | "read">, CodeInReader["read"]>();
 
 function requireValid(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
+}
+
+export function isSolanaSignature(value: unknown): value is string {
+  if (!validSignature(value)) return false;
+  let zeros = 0;
+  while (zeros < value.length && value[zeros] === "1") zeros++;
+  let decoded = 0n;
+  for (let index = zeros; index < value.length; index++) {
+    decoded = decoded * 58n + BigInt(BASE58_ALPHABET.indexOf(value[index]!));
+  }
+  return zeros + (decoded === 0n ? 0 : Math.ceil(decoded.toString(16).length / 2)) === 64;
 }
 
 function decodeObject(encoded: unknown) {
@@ -93,8 +107,104 @@ function decodeObject(encoded: unknown) {
   return bytes;
 }
 
+function parseBlockTime(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+}
+
+function decodeGatewayPayload(object: unknown, signature: string) {
+  if (!isRecord(object) || object.signature !== signature || (object.id !== undefined && object.id !== signature)) {
+    return null;
+  }
+  return {
+    bytes: decodeObject(object.data),
+    blockTime: parseBlockTime(object.blockTime ?? object.block_time),
+  };
+}
+
+function parseGatewayRows(rows: unknown, limit: number, before?: string) {
+  if (!isUnknownArray(rows) || rows.length > 10_000) return null;
+  const seen = new Set<string>();
+  const entries: { signature: string; err: null; blockTime: number | null; bytes?: Buffer<ArrayBuffer> }[] = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const signature = row.__txSignature ?? row.signature;
+    if (!isSolanaSignature(signature) || signature === before || seen.has(signature)) continue;
+    seen.add(signature);
+    const encoded = row.body ?? row.data;
+    let bytes: Buffer<ArrayBuffer> | undefined;
+    if (typeof encoded === "string") {
+      try { bytes = decodeObject(encoded); }
+      catch { /* Fall back to /data/{sig} when row body is omitted or unencoded. */ }
+    }
+    entries.push({
+      signature,
+      err: null,
+      blockTime: parseBlockTime(row.__blockTime ?? row.blockTime ?? row.block_time),
+      ...(bytes ? { bytes } : {}),
+    });
+    if (entries.length >= limit) break;
+  }
+  return entries;
+}
+
+export async function readGatewayData(signature: string, signal: AbortSignal) {
+  requireValid(isSolanaSignature(signature), "Enter a valid IQ inscription signature.");
+  return readGateway(`/data/${encodeURIComponent(signature)}`, GATEWAY_RESPONSE_LIMIT, signal,
+    (object) => decodeGatewayPayload(object, signature));
+}
+
+export async function readGatewayTable(address: PublicKey, limit: number, signal: AbortSignal, before?: string) {
+  const key = address.toBase58();
+  const query = `?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`;
+  let gatewayResponded = false;
+  const fromRows = await readGateway(`/table/${key}/rows${query}`, TABLE_RESPONSE_LIMIT, signal, (payload) => {
+    if (!isRecord(payload) || payload.tablePda !== key) return null;
+    const entries = parseGatewayRows(payload.rows, limit, before);
+    if (!entries) return null;
+    gatewayResponded = true;
+    if (!entries.length) return null;
+    const nextCursor = isSolanaSignature(payload.nextCursor) && payload.nextCursor !== before ? payload.nextCursor : null;
+    return { entries, nextCursor };
+  });
+  if (fromRows) return fromRows;
+  const fromIndex = await readGateway(`/table/${key}/index`, TABLE_RESPONSE_LIMIT, signal, (payload) => {
+    if (!isRecord(payload) || payload.tablePda !== key || !isUnknownArray(payload.signatures) || payload.signatures.length > 10_000
+        || !payload.signatures.every(isSolanaSignature)) return null;
+    gatewayResponded = true;
+    const signatures = [...new Set(payload.signatures)];
+    const start = before ? signatures.indexOf(before) + 1 : 0;
+    if (before && !start) return null;
+    const slice = signatures.slice(start, start + limit);
+    if (!slice.length) return null;
+    const rowMap = new Map((parseGatewayRows(payload.rows, signatures.length, before) ?? []).map((row) => [row.signature, row]));
+    const nextCursor = start + limit < signatures.length ? slice.at(-1) ?? null : null;
+    return {
+      entries: slice.map((signature) => rowMap.get(signature) ?? { signature, err: null, blockTime: null }),
+      nextCursor,
+    };
+  });
+  if (fromIndex) return fromIndex;
+  return gatewayResponded ? { entries: [], nextCursor: null } : null;
+}
+
+export async function readGatewayTableIndex(address: PublicKey, signal: AbortSignal) {
+  const key = address.toBase58();
+  const fromIndex = await readGateway(`/table/${key}/index`, TABLE_RESPONSE_LIMIT, signal, (payload) => {
+    if (!isRecord(payload) || payload.tablePda !== key || !isUnknownArray(payload.signatures) || payload.signatures.length > 10_000
+        || !payload.signatures.every(isSolanaSignature) || !payload.signatures.length) return null;
+    const rowMap = new Map((parseGatewayRows(payload.rows, payload.signatures.length) ?? []).map((row) => [row.signature, row.bytes]));
+    return new Map<string, Buffer<ArrayBuffer> | undefined>(
+      payload.signatures.map((signature) => [signature, rowMap.get(signature)]),
+    );
+  });
+  if (fromIndex) return fromIndex;
+  const fromRows = await readGatewayTable(address, 100, signal);
+  if (!fromRows?.entries.length) return null;
+  return new Map<string, Buffer<ArrayBuffer> | undefined>(fromRows.entries.map((entry) => [entry.signature, entry.bytes]));
+}
+
 export async function openCodeInReader(connection: Connection, signal: AbortSignal, useHistory = false) {
-  const [{ BorshAccountsCoder, BorshInstructionCoder, utils }, { IQ_IDL, PROGRAM_ID }, { PublicKey }] =
+  const [{ BorshAccountsCoder, BorshInstructionCoder }, { IQ_IDL, PROGRAM_ID }, { PublicKey }] =
     await Promise.all([
       import("@coral-xyz/anchor"),
       import("@iqlabs-official/solana-sdk/contract"), import("@solana/web3.js"),
@@ -102,10 +212,8 @@ export async function openCodeInReader(connection: Connection, signal: AbortSign
   const instructionCoder = new BorshInstructionCoder(IQ_IDL);
   const transactionOptions = { maxSupportedTransactionVersion: 1 };
   let history: Promise<Connection | null> | undefined;
-
-  function isSignature(value: unknown): value is string {
-    return validSignature(value) && utils.bytes.bs58.decode(value).length === 64;
-  }
+  const gatewayTables = new Map<string, Promise<Map<string, Buffer<ArrayBuffer> | undefined> | null>>();
+  const isSignature = isSolanaSignature;
 
   async function historyConnection() {
     return useHistory ? (history ??= connectHistoryRpc(connection, signal)) : null;
@@ -287,24 +395,51 @@ export async function openCodeInReader(connection: Connection, signal: AbortSign
     return linked ? readLinked(path, count, writer) : readSession(path, count, writer, signature);
   }
 
-  return {
+  async function readRpc(signature: string, indexedAddress?: PublicKey) {
+    requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
+    const tx = await transaction(signature);
+    if (indexedAddress) {
+      const keys = tx.transaction.message.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses ?? null });
+      if (!Array.from({ length: keys.length }, (_, index) => keys.get(index)).some((key) => key?.equals(indexedAddress))) {
+        return null;
+      }
+    }
+    const finalize = instructions(tx, (name) => ARCHIVE_CODE_IN_FINALIZERS.has(name))[0];
+    requireValid(finalize?.writer, "The transaction is missing a signed IQ Code-In inscription.");
+    const reference = describe(finalize);
+    if ("error" in reference) throw new Error(reference.error);
+    return decodeObject(await contents(reference, signature));
+  }
+
+  const reader = {
     isSignature, historyConnection, signaturePage,
     async read(signature: string, indexedAddress?: PublicKey) {
       requireValid(isSignature(signature), "Enter a valid IQ inscription signature.");
-      const tx = await transaction(signature);
-      if (indexedAddress) {
-        const keys = tx.transaction.message.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses ?? null });
-        if (!Array.from({ length: keys.length }, (_, index) => keys.get(index)).some((key) => key?.equals(indexedAddress))) {
-          return null;
+      if (useHistory) {
+        if (indexedAddress) {
+          const key = indexedAddress.toBase58();
+          let lookup = gatewayTables.get(key);
+          if (!lookup) {
+            lookup = readGatewayTableIndex(indexedAddress, signal);
+            gatewayTables.set(key, lookup);
+          }
+          const table = await lookup;
+          if (table?.has(signature)) {
+            const inline = table.get(signature);
+            if (inline) return inline;
+            const cached = await readGatewayData(signature, signal);
+            if (cached) return cached.bytes;
+          }
+        } else {
+          const cached = await readGatewayData(signature, signal);
+          if (cached) return cached.bytes;
         }
       }
-      const finalize = instructions(tx, (name) => ARCHIVE_CODE_IN_FINALIZERS.has(name))[0];
-      requireValid(finalize?.writer, "The transaction is missing a signed IQ Code-In inscription.");
-      const reference = describe(finalize);
-      if ("error" in reference) throw new Error(reference.error);
-      return decodeObject(await contents(reference, signature));
+      return readRpc(signature, indexedAddress);
     },
   };
+  rpcReaders.set(reader, readRpc);
+  return reader;
 }
 
 function isHex(value: unknown, length: number): value is string {
@@ -478,7 +613,7 @@ function parseBlocks(pieces: unknown, count: number, isSignature: CodeInReader["
   });
 }
 
-export function readArchiveListing(reader: CodeInReader, signature: string, bytes: Uint8Array) {
+export function readArchiveListing(reader: Pick<CodeInReader, "isSignature">, signature: string, bytes: Uint8Array) {
   const root = parseManifestRoot(bytes, reader.isSignature);
   const { archive, count } = root;
   const { name, mime, bytes: size, sha256: digest, torrent, hasSeed } = archive;
@@ -498,7 +633,7 @@ export function readArchiveListing(reader: CodeInReader, signature: string, byte
     hasSeed: (!torrent || Boolean(payload)) && hasSeed, sourceSig: undefined, category: undefined, summary: undefined };
 }
 
-async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: AbortSignal) {
+async function parseManifest(bytes: Uint8Array, reader: Pick<CodeInReader, "isSignature" | "read">, signal: AbortSignal) {
   const root = parseManifestRoot(bytes, reader.isSignature);
   if ("singleSession" in root.archive && root.archive.singleSession) {
     return { ...root.archive, payload: undefined, blocks: [] as readonly StorageBlock[] };
@@ -510,10 +645,11 @@ async function parseManifest(bytes: Uint8Array, reader: CodeInReader, signal: Ab
   const index = "index" in root ? root.index : undefined;
   const blocks = "blocks" in root ? root.blocks : [];
   if (!index) return { ...archive, blocks, payload: undefined, singleSession: undefined, v7Torrent: undefined };
+  const readObject = rpcReaders.get(reader) ?? reader.read;
   async function readIndex(references: ReturnType<typeof parseIndexReferences>, entryCount: number, entriesPerObject: number) {
     const entries: unknown[] = [];
     for (const [position, { signature, sha256: expectedHash }] of references.entries()) {
-      const values = await readVerifiedObject(signature, signal, () => reader.read(signature), (raw) => {
+      const values = await readVerifiedObject(signature, signal, () => readObject(signature), (raw) => {
         requireValid(raw && bytesToHex(sha256(raw)) === expectedHash, "Archive index failed verification.");
         const decoded: unknown = JSON.parse(utf8.decode(raw));
         requireValid(isUnknownArray(decoded) && decoded.length === Math.min(entryCount - position * entriesPerObject, entriesPerObject),
@@ -536,8 +672,10 @@ async function readVerifiedObject<T>(signature: string, signal: AbortSignal,
   read: () => Promise<Uint8Array<ArrayBuffer> | null>,
   verify: (stored: Uint8Array<ArrayBuffer> | null) => T | Promise<T>): Promise<T> {
   signal.throwIfAborted();
-  const cached = await readGateway(`/data/${signature}`, GATEWAY_RESPONSE_LIMIT, signal,
-    (object) => isRecord(object) && object.signature === signature ? verify(decodeObject(object.data)) : null);
+  const cached = await readGateway(`/data/${encodeURIComponent(signature)}`, GATEWAY_RESPONSE_LIMIT, signal, (object) => {
+    const payload = decodeGatewayPayload(object, signature);
+    return payload ? verify(payload.bytes) : null;
+  });
   return cached ?? verify(await read());
 }
 
@@ -566,10 +704,35 @@ async function readBlock(readObject: CodeInReader["read"], decoder: ArchiveDecod
 }
 
 export async function loadChainArchive(signature: unknown, signal: AbortSignal, codec: ArchiveCodec = browserCodec) {
-  requireValid(validSignature(signature), "Enter a valid IQ inscription signature.");
-  const { connection } = await connectArchiveRead(signal);
-  const reader = await openCodeInReader(connection, signal, true);
-  return readArchiveManifest(reader, signature, await reader.read(signature), signal, codec);
+  requireValid(isSolanaSignature(signature), "Enter a valid IQ inscription signature.");
+  let rpcReader: Promise<CodeInReader> | undefined;
+  const openRpcReader = () => (rpcReader ??= connectArchiveRead(signal).then(({ connection }) => openCodeInReader(connection, signal, true)));
+  const readRpcObject: CodeInReader["read"] = async (id, indexedAddress) => {
+    const reader = await openRpcReader();
+    return (rpcReaders.get(reader) ?? reader.read)(id, indexedAddress);
+  };
+  const lazyReader = { isSignature: isSolanaSignature, read: readRpcObject };
+  let gatewayError: unknown;
+  const cached = await readGateway(`/data/${encodeURIComponent(signature)}`, GATEWAY_RESPONSE_LIMIT, signal, async (object) => {
+    const payload = decodeGatewayPayload(object, signature);
+    if (!payload) return null;
+    try {
+      return await readArchiveManifest(lazyReader, signature, payload.bytes, signal, codec);
+    } catch (error) {
+      signal.throwIfAborted();
+      gatewayError ??= error;
+      return null;
+    }
+  });
+  if (cached) return cached;
+  try {
+    const reader = await openRpcReader();
+    const readRpc = rpcReaders.get(reader) ?? reader.read;
+    return await readArchiveManifest(reader, signature, await readRpc(signature), signal, codec);
+  } catch (error) {
+    signal.throwIfAborted();
+    throw gatewayError ?? error;
+  }
 }
 
 function archiveTorrent(info: Buffer, expected: string, bytes: number) {
@@ -579,10 +742,11 @@ function archiveTorrent(info: Buffer, expected: string, bytes: number) {
   return { ...torrentLayout(torrentInfo, bytes), info_hash: infoHash, infoBytes: info };
 }
 
-export async function readArchiveManifest(reader: CodeInReader, signature: string, bytes: Uint8Array | null,
+export async function readArchiveManifest(reader: Pick<CodeInReader, "isSignature" | "read">, signature: string, bytes: Uint8Array | null,
   signal: AbortSignal, codec: ArchiveCodec = browserCodec) {
   requireValid(bytes, "Missing archive manifest.");
   const archive = await parseManifest(bytes, reader, signal);
+  const readObject = rpcReaders.get(reader) ?? reader.read;
   if (archive.singleSession) {
     const v7 = archive.v7Torrent;
     return {
@@ -601,7 +765,7 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
     const info = Buffer.alloc(info_bytes);
     let offset = 0;
     for await (const chunk of readSiteChunks({ version: 1, bytes: info_bytes, chunkBytes: BLOCK_SIZE, index },
-      siteObjectReader(reader.read, signal), reader.isSignature)) {
+      siteObjectReader(readObject, signal), reader.isSignature)) {
       info.set(chunk, offset);
       offset += chunk.length;
     }
@@ -620,7 +784,7 @@ export async function readArchiveManifest(reader: CodeInReader, signature: strin
     const first = Math.floor(archive.bytes / BLOCK_SIZE);
     let offset = 0;
     for (let index = first; index < archive.blocks.length; index++) {
-      const block = await readBlock(reader.read, decoder, archive, index, signal);
+      const block = await readBlock(readObject, decoder, archive, index, signal);
       const start = index === first ? archive.bytes % BLOCK_SIZE : 0;
       info.set(block.subarray(start), offset);
       offset += block.length - start;
@@ -724,7 +888,8 @@ export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
   let rpcReader: Promise<CodeInReader> | undefined;
   const readObject: CodeInReader["read"] = async (signature) => {
     rpcReader ??= connectArchiveRead(signal).then(({ connection }) => openCodeInReader(connection, signal, true));
-    return (await rpcReader).read(signature);
+    const reader = await rpcReader;
+    return (rpcReaders.get(reader) ?? reader.read)(signature);
   };
   const blocks = archive.payload
     ? readSiteChunks(archive.payload, siteObjectReader(readObject, signal), validSignature)

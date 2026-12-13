@@ -49,6 +49,7 @@
 .commandbar-dialog {
   width: min(450px, calc(100% - 24px));
   max-height: calc(100% - 24px);
+  overflow: auto;
   padding: 0;
   color: var(--ink);
   border: 1px solid var(--line);
