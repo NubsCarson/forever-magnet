@@ -1,3 +1,4 @@
+import { siteBlob } from "./site-chunks.ts";
 import { readHttpChunks } from "./http-chunks.ts";
 import type { ChainArchive } from "./chain-archive.ts";
 import type { ConnectedWallet } from "./publisher.ts";
@@ -9,7 +10,7 @@ import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archi
 import { connectArchiveRead, connectionSettings, gatewayOrigin, notifyGatewayTable, readGateway, webSeedGateway } from "./gateway.ts";
 import { indexReference, referenceSigner } from "./catalog.ts";
 import { isRecord } from "./validation.ts";
-import { directInfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { BLOCK_SIZE, directInfo, readMetainfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { connectSdk } from "./publisher.ts";
 
 export interface WebSeedReceipt { raw?: string; manifest?: string; torrent?: string; site?: string }
@@ -55,13 +56,39 @@ export function singleSessionWebSeedUrls(primaryGateway: string, sourceSig: stri
   return urls;
 }
 
-export function webSeedMagnet(hash: string, name: string, gateway: string, manifest: string, torrentUrl?: string, sourceSig?: string) {
+export function webSeedMagnet(hash: string, name: string, gateway: string, manifest: string, torrentUrl?: string, sourceSig?: string, siteTracker = false) {
   const ws = sourceSig ? singleSessionMediaUrl(gateway, sourceSig) : webSeedFileUrl(gateway, manifest);
   const params = new URLSearchParams({ dn: name, ws });
-  if (sourceSig) params.set("tr", trackerAnnounceUrl(gateway, manifest));
+  if (sourceSig || (siteTracker && torrentUrl === torrentFileUrl(gateway, manifest))) params.set("tr", trackerAnnounceUrl(gateway, manifest));
   const xs = torrentUrl || (sourceSig ? torrentFileUrl(gateway, manifest) : "");
   if (xs) params.set("xs", xs);
   return "magnet:?xt=urn:btih:" + hash + "&" + params.toString();
+}
+
+export async function siteTorrentSource(archive: ChainArchive, gateway: string, signal: AbortSignal) {
+  if (!archive.payload || !archive.infoBytes || bytesToHex(sha1(archive.infoBytes)) !== archive.info_hash) return;
+  const url = torrentFileUrl(gateway, archive.signature);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
+  const body = Buffer.alloc(archive.infoBytes.length + 4096);
+  let offset = 0;
+  try {
+    for await (const chunk of readHttpChunks(url, body.length, deadline, false, false)) {
+      body.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const { infoBytes, metadata } = readMetainfo(body.subarray(0, offset));
+    if (!infoBytes.equals(archive.infoBytes) ||
+        Object.keys(metadata).some(key => key !== "info" && key !== "announce" && key !== "url-list")) return;
+    const seeds = metadata["url-list"];
+    const seed = Array.isArray(seeds) && seeds.length === 1 ? seeds[0] : seeds;
+    if (!Buffer.isBuffer(seed) || seed.toString() !== webSeedFileUrl(gateway, archive.signature)) return;
+    const tracker = Buffer.isBuffer(metadata.announce) && metadata.announce.toString() === trackerAnnounceUrl(gateway, archive.signature);
+    if (metadata.announce !== undefined && !tracker) return;
+    return { url, tracker };
+  } catch {
+    signal.throwIfAborted();
+    return;
+  }
 }
 
 function resolveSingleSessionSeed(archive: ChainArchive, endpoint?: string) {
@@ -111,12 +138,13 @@ async function writeSeedObjects({ archive, wallet, receipt, onReceipt }: WebSeed
   ]);
   const reader = await openCodeInReader(connection, signal);
   const saved = { ...receipt };
-  async function store(key: keyof WebSeedReceipt, bytes: Buffer, filename: string, type: string, existing?: string) {
+  async function store(key: keyof WebSeedReceipt, bytes: Buffer, path: string, existing?: string) {
     signal.throwIfAborted();
     let signature = saved[key] ?? existing;
     if (!signature) {
       const writer = key === "manifest" ? await referenceSigner(signer, [await seedReference(archive.sha256)]) : signer;
-      signature = await codeIn({ connection, signer: writer }, bytes.toString("base64"), filename, 0, type);
+      const { filename, filetype } = siteBlob(path);
+      signature = await codeIn({ connection, signer: writer }, bytes.toString("base64"), filename, 0, filetype);
     }
     saved[key] = signature;
     onReceipt({ ...saved });
@@ -146,7 +174,7 @@ function siteTree(path: string, txId: string, hash: string) {
   return Buffer.from(JSON.stringify({ [path]: { txId, hash } }));
 }
 
-async function readSiteFile(url: string, bytes: number, signal: AbortSignal, range = false) {
+async function readSiteFile(url: string, bytes: number, signal: AbortSignal, range: false | { offset: number; total: number } = false) {
   const output = Buffer.alloc(bytes);
   let offset = 0;
   for await (const chunk of readHttpChunks(url, bytes, signal, range)) {
@@ -156,40 +184,56 @@ async function readSiteFile(url: string, bytes: number, signal: AbortSignal, ran
   return output;
 }
 
-async function verifyWebSeed(
-  url: string,
-  bytes: number,
-  expectedSha256: string,
-  signal: AbortSignal,
-  onVerify?: (part: "file" | "range") => void,
-) {
+async function verifyWebSeed(url: string, archive: ChainArchive, signal: AbortSignal, onVerify?: WebSeedRequest["onVerify"]) {
   onVerify?.("file");
+  const { bytes, payload } = archive;
   const digest = sha256.create();
-  const prefix = Buffer.alloc(Math.min(128, bytes));
-  let sampled = 0;
-  for await (const chunk of readHttpChunks(url, bytes, signal, false)) {
-    digest.update(chunk);
-    const part = chunk.subarray(0, prefix.length - sampled);
-    prefix.set(part, sampled);
-    sampled += part.length;
+  const windowSize = payload ? 4 * 1024 * 1024 : bytes;
+  const sample = Buffer.alloc(Math.min(128, bytes));
+  const sampleStart = payload ? bytes - sample.length : 0;
+  const pieceLength = "pieceLength" in archive && archive.pieceLength || BLOCK_SIZE;
+  const hashes = "pieceHashes" in archive ? archive.pieceHashes : undefined;
+  let piece = sha1.create();
+  let received = 0;
+  for (let offset = 0; offset < bytes; offset += windowSize) {
+    const length = Math.min(windowSize, bytes - offset);
+    const range = payload ? { offset, total: bytes } : false;
+    for await (const chunk of readHttpChunks(url, length, signal, range)) {
+      digest.update(chunk);
+      const start = Math.max(received, sampleStart);
+      const end = Math.min(received + chunk.length, sampleStart + sample.length);
+      if (start < end) sample.set(chunk.subarray(start - received, end - received), start - sampleStart);
+      for (let cursor = 0; cursor < chunk.length;) {
+        const count = Math.min(chunk.length - cursor, pieceLength - received % pieceLength);
+        piece.update(chunk.subarray(cursor, cursor + count));
+        cursor += count;
+        received += count;
+        if (received === bytes || received % pieceLength === 0) {
+          const index = Math.floor((received - 1) / pieceLength);
+          const expected = hashes ? hashes.subarray(index * 20, (index + 1) * 20).toString("hex") : archive.blocks[index]?.sha1;
+          if (bytesToHex(piece.digest()) !== expected) throw new Error(`The web seed did not match torrent piece ${index + 1}.`);
+          piece = sha1.create();
+        }
+      }
+    }
   }
-  if (bytesToHex(digest.digest()) !== expectedSha256) throw new Error("The web seed did not return the verified file.");
+  if (received !== bytes || bytesToHex(digest.digest()) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
   onVerify?.("range");
-  const range = await readSiteFile(url, prefix.length, signal, true);
-  if (!range.equals(prefix)) throw new Error("The web seed returned the wrong byte range.");
+  const check = await readSiteFile(url, sample.length, signal, { offset: sampleStart, total: bytes });
+  if (!check.equals(sample)) throw new Error("The web seed returned the wrong byte range.");
 }
 
 export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVerify, gateway: endpoint }: WebSeedRequest, signal: AbortSignal) {
   if (!archive.singleFile || archive.bytes < 1) throw new Error("Web seeds require a public single-file v1 archive.");
   if (archive.singleSession) {
     const { info, urls } = resolveSingleSessionSeed(archive, endpoint);
-    await verifyWebSeed(urls[0]!, archive.bytes, archive.sha256, signal, onVerify);
+    await verifyWebSeed(urls[0]!, archive, signal, onVerify);
     return torrentWithWebSeed(info, urls);
   }
   const info = archive.infoBytes ?? directInfo(archive.name, archive.bytes, archive.blocks);
   if (bytesToHex(sha1(info)) !== archive.info_hash) throw new Error("The torrent’s infohash could not be reproduced.");
   const gateway = webSeedGateway(endpoint);
-  let manifest = receipt?.manifest;
+  let manifest = archive.hasSeed ? archive.signature : receipt?.manifest;
   if (!manifest) {
     if (archive.bytes > OBJECT_LIMIT) throw new Error("This archive needs a published streamed payload.");
     const entry = archive.files[0];
@@ -200,13 +244,13 @@ export async function exportWebSeed({ archive, wallet, receipt, onReceipt, onVer
       receipt?.raw ? undefined : reusableBlob(archive, signal),
     ]);
     const file = Buffer.from(await original.arrayBuffer());
-    const raw = await store("raw", file, `iqgit-blob:${WEB_SEED_PAYLOAD}`, "application/octet-stream", existing);
+    const raw = await store("raw", file, WEB_SEED_PAYLOAD, existing);
     manifest = await store("manifest", siteTree(WEB_SEED_PAYLOAD, raw, archive.sha256),
-      "forever-magnet-web-seed.json", "application/json");
+      "forever-magnet-web-seed.json");
   }
 
   const url = webSeedFileUrl(gateway, manifest);
-  await verifyWebSeed(url, archive.bytes, archive.sha256, signal, onVerify);
+  await verifyWebSeed(url, archive, signal, onVerify);
   return torrentWithWebSeed(info, url);
 }
 
@@ -218,9 +262,9 @@ export async function publishTorrentUrl(request: WebSeedRequest, metainfo: Uint8
   if (!site) {
     if (bytes.length > OBJECT_LIMIT) throw new Error("This .torrent is too large to publish as an IQ object.");
     const store = await writeSeedObjects(request, signal);
-    const torrent = await store("torrent", bytes, `iqgit-blob:${filename}`, "application/octet-stream");
+    const torrent = await store("torrent", bytes, filename);
     site = await store("site", siteTree(filename, torrent, bytesToHex(sha256(bytes))),
-      "forever-magnet-torrent-site.json", "application/json");
+      "forever-magnet-torrent-site.json");
   }
   const url = `${gateway}/site/${site}/${filename}`;
   if (!(await readSiteFile(url, bytes.length, signal)).equals(bytes)) {

@@ -233,8 +233,8 @@ export default function SiteHeader({
           </div>
           <p>Share a file without keeping your computer online to seed it. Your upload pays to record the file on Solana
             with IQ Code-In. Its Forever Magnet page lets anyone recover and verify the file through a gateway or an RPC that retains its history.</p>
-          <p>For seeded archives, both <code>magnet:?</code> links (via the built-in BitTorrent Forever Seeder) and <code>.torrent</code> files
-            work in qBittorrent or Transmission even with 0 other peers, backed by IQ Gateway + Solana whenever a reachable gateway can read the archive.</p>
+          <p>A magnet link starts a torrent in your client. If it stalls while fetching metadata, download the <code>.torrent</code> file.
+            It includes the piece hashes and a web seed that can serve the file through a compatible IQ Gateway.</p>
           <p>Run your own IQ Gateway and add its URL in Settings to share the work of serving archive reads.{" "}
             <a href={IQ_GATEWAY_GUIDE_URL} target="_blank" rel="noopener noreferrer">Run an IQ Gateway</a>
           </p>

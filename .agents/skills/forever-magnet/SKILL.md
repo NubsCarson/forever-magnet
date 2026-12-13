@@ -5,12 +5,12 @@ description: Find, verify, download, and publish Forever Magnet archives on Sola
 
 # Forever Magnet
 
-Use the local checkout of [Forever Magnet](https://github.com/NubsCarson/forever-magnet). If you received this guide from `/skill.md`, get access to that checkout before running commands. The guide is static and the commands run on the user's PC.
+Use a local checkout of [Forever Magnet](https://github.com/NubsCarson/forevermagnet.sol). If you received this guide from `/skill.md`, clone the repository before running commands. The guide is static and the commands run on the user's machine.
 
 ## Pick the network
 
-- Use the user's selected Solana network and live RPC. The terminal defaults to the local Surfpool RPC at `http://127.0.0.1:19109`. Get the expected genesis hash from the trusted local demo status or the selected cluster's documentation before any write.
-- Read operations need no wallet. For an authorized write, use the path to a user-selected Solana keypair JSON already on the PC. Ask only for its path and, when needed, its public address. Keep keys and recovery phrases out of chat, logs, commands, and HTTP requests. Verify or derive the public key with `solana-keygen pubkey PATH`.
+- Use the user's selected Solana network and live RPC. The terminal defaults to the local Surfpool RPC at `http://127.0.0.1:19109`. Get the expected genesis hash from the selected cluster's documentation before any write.
+- Read operations need no wallet. For an authorized write, use the path to a user-selected Solana keypair JSON already on the machine. Ask only for its path and, when needed, its public address. Keep keys and recovery phrases out of chat, logs, commands, and HTTP requests. Verify or derive the public key with `solana-keygen pubkey PATH`.
 - A Surfpool keypair and balance are for the simulated ledger. Use the approved wallet and spend limit if the user requests Mainnet writes. Tell the user what will be public and show the applicable fee or quote before sending. For an uncertain send, check the known transaction before considering a retry.
 
 ## Upload fees
@@ -21,7 +21,7 @@ Use the local checkout of [Forever Magnet](https://github.com/NubsCarson/forever
 
 ## Terminal commands
 
-From `forevermagnet/web`, run `npm ci` and build the codec with `node --import tsx scripts/build-codec.ts` if it is missing. Use Node 20.19+ or 22.12+ and the WASM Rust toolchain described in `forevermagnet/web/HOSTING.md`. Invoke `node --import tsx scripts/forever-magnet.ts --help` for the flags. You can use `--codec PATH` for a known, locally built codec.
+Run `npm ci` from the repository root (Node 20.19+ or 22.12+). Invoke `node --import tsx scripts/forever-magnet.ts --help` for the flags. You can use `--codec PATH` to override the bundled WASM codec.
 
 | Request | Command after `node --import tsx scripts/forever-magnet.ts` |
 | --- | --- |
@@ -39,4 +39,6 @@ Report the archive signature, infohash and output path for a download, or the co
 
 ## Share with a BitTorrent client
 
-Use the original v1 infohash to look up an existing archive. For a supported public single-file archive with a web seed, open its browser archive link and choose **Links → Save .torrent**. The browser can save the `.torrent` and, with separate approval for the additional write, publish its URL. A BitTorrent client with HTTP web-seed support fetches the payload from IQ Gateway. Web seeds above 512 KiB require a gateway that supports streamed payloads. Follow `forevermagnet/web/HOSTING.md` to check the gateway and network before approving writes.
+Use the original v1 infohash to find an archive. On its page, choose **Download .torrent** to save the metadata and web seed without connecting a wallet. Choose **Get this torrent** to open the magnet. If metadata stalls, use the downloaded torrent instead. A reachable IQ Gateway can serve the file through HTTP even when ordinary seeders are offline.
+
+The production browser publishes larger files as verified chunks. The 512 KiB threshold applies to individual objects. Use `--streamed-web-seed` with the CLI for indexed archives. A compatible gateway serves v6 via `/site/<signature>/payload.bin`. Existing v7 media sessions use `/media/<sourceSig>`. Check the gateway’s actual range response and source availability before promising a download. A public single-file v1 conversion requires the complete file and preserves the original infohash.

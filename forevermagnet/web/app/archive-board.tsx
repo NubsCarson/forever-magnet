@@ -2,7 +2,7 @@ import type { BoardCursor, BoardEntry } from "./catalog.ts";
 import type { BoardLocation, FileCategory } from "./board-location.ts";
 import type { OpenArchive } from "./ui-types.ts";
 import { errorMessage } from "./validation.ts";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, type MouseEvent, useEffect, useRef, useState } from "react";
 import { boardUrl, classify, fileCategories, fileCategoryKeys, formats } from "./board-location.ts";
 import { loadBoardPage, mergeBoardEntry } from "./catalog.ts";
 import { size, webSeedGateway, weightsRunUrl } from "./gateway.ts";
@@ -176,20 +176,27 @@ export default function ArchiveBoard({
             const date = Number.isNaN(timestamp.getTime()) ? "" : timestamp.toDateString() === today
               ? "Today " + times.format(timestamp) : dates.format(timestamp);
             const runUrl = weightsRunUrl(entry.name, entry.sourceSig);
-            return <tr key={entry.signature}>
-              <td className="board-category">{categoryLink(kind.category)}{kind.format && <> &gt; {categoryLink(kind.category, kind.format)}</>}</td>
-              <th scope="row" className="board-name"><a href={shareUrl("id", entry.signature).href} onClick={(event) => {
+            const details = {
+              href: shareUrl("id", entry.signature).href,
+              onClick(event: MouseEvent<HTMLAnchorElement>) {
                 if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
                 event.preventDefault();
                 void openArchive(entry.signature);
-              }}>{entry.name}</a>{runUrl && <>{" "}<a className="board-run-link" href={runUrl} target="_blank" rel="noopener noreferrer"
+              },
+            };
+            return <tr key={entry.signature}>
+              <td className="board-category">{categoryLink(kind.category)}{kind.format && <> &gt; {categoryLink(kind.category, kind.format)}</>}</td>
+              <th scope="row" className="board-name"><a {...details}>{entry.name}</a>{runUrl && <>{" "}<a className="board-run-link" href={runUrl} target="_blank" rel="noopener noreferrer"
                 title="Run this .gguf model in your browser">[Run in Browser]</a></>}<small className="board-entry-meta">{category} · {date && `${date} · `}{size(entry.bytes)}</small></th>
               <td className="board-at">{date ? <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>{date}</time> : "-"}</td>
               <td className="board-magnet">{entry.hasSeed && entry.infoHash && gateway && <span className="board-magnet-actions">
-                <a aria-label={"Magnet link for " + entry.name} title="Open magnet in a torrent client"
-                  href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature, undefined, entry.sourceSig)}><MagnetIcon /></a>
-                <a className="board-torrent-link" href={torrentFileUrl(gateway, entry.signature)} download={`${entry.name}.torrent`}
-                  title="Download .torrent file (recommended for qBittorrent when 0 P2P seeders are online)">.torrent</a>
+                {entry.sourceSig ? <>
+                  <a aria-label={"Magnet link for " + entry.name} title="Open magnet in a torrent client"
+                    href={webSeedMagnet(entry.infoHash, entry.name, gateway, entry.signature, undefined, entry.sourceSig)}><MagnetIcon /></a>
+                  <a className="board-torrent-link" href={torrentFileUrl(gateway, entry.signature)} download={`${entry.name}.torrent`}
+                    title="Download .torrent file (recommended for qBittorrent when 0 P2P seeders are online)">.torrent</a>
+                </> : <a {...details} className="board-torrent-link" aria-label={"Open torrent options for " + entry.name}
+                  title="Open the archive to verify and download the .torrent"><span className="board-magnet-actions"><MagnetIcon />.torrent</span></a>}
               </span>}</td>
               <td className="board-bytes">{size(entry.bytes)}</td>
               <td className="board-count">{entry.files ?? "-"}</td><td className="board-count">{entry.blocks}</td>

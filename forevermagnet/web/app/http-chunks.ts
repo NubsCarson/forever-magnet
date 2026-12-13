@@ -1,4 +1,4 @@
-export async function* readHttpChunks(url: string, bytes: number, signal: AbortSignal, range = false, exact = true) {
+export async function* readHttpChunks(url: string, bytes: number, signal: AbortSignal, range: false | { offset: number; total: number } = false, exact = true) {
   const deadline = new AbortController();
   const readSignal = AbortSignal.any([signal, deadline.signal]);
   let timer = setTimeout(timeout, range ? 15_000 : 75_000);
@@ -6,15 +6,22 @@ export async function* readHttpChunks(url: string, bytes: number, signal: AbortS
   function timeout() {
     deadline.abort(new DOMException("The HTTP file source timed out.", "TimeoutError"));
   }
+  const start = range ? range.offset : 0;
+  const end = start + bytes - 1;
   try {
     const response = await fetch(url, {
       credentials: "omit", redirect: "error",
-      ...(range ? { headers: { Range: `bytes=0-${bytes - 1}` } } : {}),
+      ...(range ? { headers: { Range: `bytes=${start}-${end}` } } : {}),
       signal: readSignal,
     });
     if (!response.body || response.status !== (range ? 206 : 200)) {
       void response.body?.cancel().catch(() => {});
       throw new Error(range ? "The gateway did not serve the requested byte range." : "The gateway could not serve the site file.");
+    }
+    const actual = response.headers.get("Content-Range");
+    if (range && actual !== null && actual !== `bytes ${start}-${end}/${range.total}`) {
+      void response.body.cancel().catch(() => {});
+      throw new Error("The gateway returned a different byte range.");
     }
     reader = response.body.getReader();
     let received = 0;

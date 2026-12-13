@@ -131,3 +131,15 @@ test("notifyGatewayTable and notifyCatalogWrite POST best-effort /table/<pda>/no
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
   }
 });
+
+test('Round-trip gateway torrent URLs and keep conflicting hints untrusted (spec/archive/index.md, "Pasted torrent links keep the archive verification boundary")', () => {
+  const id = SAMPLE_SIGNATURE;
+  const url = `https://gateway.solanainternet.com/torrent/${id}.torrent`;
+  const hash = "9d".repeat(20);
+  const magnet = `magnet:?xt=urn:btih:${hash}&xs=${encodeURIComponent(url)}`;
+  assert.deepEqual(gateway.parseArchiveInput(url), { kind: "archive", id });
+  assert.deepEqual(gateway.parseArchiveInput(magnet), { kind: "archive", id, expectedHash: hash });
+  assert.deepEqual(gateway.parseArchiveInput(magnet + "&tr=https://example.org/announce/" + "4".repeat(88)),
+    { kind: "catalog", infoHash: hash });
+  assert.deepEqual(gateway.parseArchiveInput("https://example.org/torrent/unrelated.torrent"), { kind: "external" });
+});

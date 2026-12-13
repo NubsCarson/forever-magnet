@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { sha1 } from "@noble/hashes/legacy";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -54,7 +55,7 @@ test("trackerAnnounceUrl builds gateway /announce/<manifest> URL", () => {
   );
 });
 
-test("webSeedMagnet includes tr= and xs= for v7 archives and respects custom torrentUrl", () => {
+test('Export verified site torrents and preserve v7 magnet sources (spec/archive/index.md, "Story: Export a torrent with an IQ web seed")', async () => {
   const hash = "a".repeat(40);
   const gw = "https://gateway.solanainternet.com";
 
@@ -75,6 +76,127 @@ test("webSeedMagnet includes tr= and xs= for v7 archives and respects custom tor
   assert.equal(legacyParams.get("ws"), `${gw}/site/${MANIFEST_SIG}/payload.bin`);
   assert.equal(legacyParams.get("tr"), null);
   assert.equal(legacyParams.get("xs"), null);
+
+  const originalFetch = globalThis.fetch;
+  const settings = gateway.connectionSettings;
+  try {
+    gateway.applyConnectionSettings({ ...settings, gateway: gw, fallbacks: [] });
+    const signal = new AbortController().signal;
+    const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+    const payload = Buffer.alloc(4 * 1024 * 1024 + 37, "torrent source");
+    const pieces: Buffer[] = [];
+    const pieceLength = 300001;
+    for (let start = 0; start < payload.length; start += pieceLength) {
+      pieces.push(createHash("sha1").update(payload.subarray(start, start + pieceLength)).digest());
+    }
+    const info = Buffer.concat([
+      Buffer.from(`d6:lengthi${payload.length}e4:name8:file.bin12:piece lengthi${pieceLength}e6:pieces${pieces.length * 20}:`),
+      ...pieces, Buffer.from("6:source6:origine"),
+    ]);
+    const infoHash = createHash("sha1").update(info).digest("hex");
+    const infoIndex = Buffer.from(JSON.stringify([{ id: SOURCE_SIG, sha256: sha256(info) }]));
+    const index = { id: "3".repeat(88), sha256: sha256(infoIndex) };
+    const blob = (value: unknown) => Buffer.from(JSON.stringify(value));
+    const header = { name: "file.bin", mime: "application/octet-stream", bytes: payload.length, sha256: sha256(payload) };
+    const manifest = blob({
+      ...header, version: 6, torrent: { info_bytes: info.length, info_hash: infoHash, index },
+      paths: { "payload.bin": { chunked: { version: 1, bytes: payload.length, chunkBytes: metainfo.BLOCK_SIZE,
+        index: { id: "2".repeat(88), sha256: "b".repeat(64) } } } },
+    });
+    globalThis.fetch = async input => {
+      const signature = String(input).split("/").pop();
+      const data = signature === index.id ? infoIndex : signature === SOURCE_SIG ? info : null;
+      return Response.json({ signature, data: data?.toString("base64") });
+    };
+    const archive = await chainArchive.readArchiveManifest(mockReader, MANIFEST_SIG, manifest, signal);
+    const request = { archive, gateway: gw, wallet: null, receipt: { manifest: SOURCE_SIG }, onReceipt: () => assert.fail() };
+    const siteUrl = `${gw}/site/${MANIFEST_SIG}/payload.bin`;
+    const torrentUrl = `${gw}/torrent/${MANIFEST_SIG}.torrent`;
+    const tracker = `${gw}/announce/${MANIFEST_SIG}`;
+    const hosted = (announce = "", seed = siteUrl, extra = "") => Buffer.concat([
+      Buffer.from(`d${announce ? "8:announce" + announce.length + ":" + announce : ""}${extra}4:info`),
+      info, Buffer.from(`8:url-listl${seed.length}:${seed}ee`),
+    ]);
+    const probe = async (body: Buffer<ArrayBuffer>, status = 200) => {
+      globalThis.fetch = async input => {
+        assert.equal(input, torrentUrl);
+        return new Response(body, { status });
+      };
+      return webSeed.siteTorrentSource(archive, gw, signal);
+    };
+    for (const announce of ["", tracker]) {
+      const source = await probe(hosted(announce));
+      assert.deepEqual(source, { url: torrentUrl, tracker: Boolean(announce) });
+      const magnet = new URL(webSeed.webSeedMagnet(archive.info_hash, archive.name, gw, archive.signature, source.url, undefined, source.tracker));
+      assert.equal(magnet.searchParams.get("xt"), "urn:btih:" + infoHash);
+      assert.equal(magnet.searchParams.get("ws"), siteUrl);
+      assert.equal(magnet.searchParams.get("xs"), torrentUrl);
+      assert.equal(magnet.searchParams.get("tr"), announce || null);
+    }
+    const tampered = hosted();
+    tampered[tampered.indexOf("origin")] = 0x58;
+    assert.equal(await probe(tampered), undefined);
+    assert.equal(await probe(hosted(tracker + "/other")), undefined);
+    assert.equal(await probe(hosted("", siteUrl + "/other")), undefined);
+    assert.equal(await probe(hosted("", siteUrl, "13:announce-listll3:badee")), undefined);
+    assert.equal(await probe(hosted(), 206), undefined);
+    assert.equal(await probe(Buffer.from("no metadata"), 404), undefined);
+
+    const ranges: string[] = [];
+    function serveRanges(fault = "") {
+      globalThis.fetch = async (input, init) => {
+        assert.equal(input, siteUrl);
+        const range = new Headers(init?.headers).get("Range") ?? "";
+        ranges.push(range);
+        const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+        assert.ok(match);
+        const start = Number(match[1]);
+        const end = Number(match[2]);
+        const bytes = Buffer.from(payload.subarray(start, end + 1));
+        if (fault === "tail" && bytes.length === 128) bytes[0] = 0;
+        const headers = { "Content-Range": `bytes ${start}-${end}/${payload.length + Number(fault === "header")}` };
+        return new Response(fault === "short" && end === payload.length - 1 ? bytes.subarray(0, -1) : bytes, { status: fault === "status" ? 200 : 206, headers });
+      };
+    }
+    serveRanges();
+    const exported = metainfo.readMetainfo(await webSeed.exportWebSeed(request, signal));
+    assert.deepEqual(exported.infoBytes, info);
+    assert.deepEqual(exported.metadata["url-list"], [Buffer.from(siteUrl)]);
+    assert.deepEqual(ranges, ["bytes=0-4194303", `bytes=4194304-${payload.length - 1}`, `bytes=${payload.length - 128}-${payload.length - 1}`]);
+    for (const fault of ["status", "header", "short", "tail"]) {
+      serveRanges(fault);
+      await assert.rejects(webSeed.exportWebSeed(request, signal), /range|fewer bytes/);
+    }
+    serveRanges();
+    await assert.rejects(webSeed.exportWebSeed({ ...request, archive: { ...archive, sha256: "0".repeat(64) } }, signal), /verified file/);
+    payload[0] = 0;
+    await assert.rejects(webSeed.exportWebSeed(request, signal), /piece 1/);
+
+    const small = Buffer.from("small browser archive ".repeat(12));
+    const digest = sha256(small);
+    const smallManifest = blob({ ...header, bytes: small.length, sha256: digest, version: 3,
+      pieces: [{ signature: SOURCE_SIG, sha256: digest, sha1: createHash("sha1").update(small).digest("hex") }],
+      "payload.bin": { txId: SOURCE_SIG, hash: digest },
+    });
+    const smallArchive = await chainArchive.readArchiveManifest(mockReader, MANIFEST_SIG, smallManifest, signal);
+    const smallRequest = { ...request, archive: smallArchive };
+    globalThis.fetch = async (input, init) => {
+      assert.equal(input, siteUrl);
+      const range = new Headers(init?.headers).get("Range");
+      if (!range) return new Response(small);
+      assert.equal(range, "bytes=0-127");
+      return new Response(small.subarray(0, 128), { status: 206 });
+    };
+    assert.equal(await webSeed.siteTorrentSource(smallArchive, gw, signal), undefined);
+    const smallTorrent = metainfo.readMetainfo(await webSeed.exportWebSeed(smallRequest, signal));
+    assert.equal(bytesToHex(sha1(smallTorrent.infoBytes)), smallArchive.info_hash);
+    assert.deepEqual(smallTorrent.metadata["url-list"], [Buffer.from(siteUrl)]);
+    globalThis.fetch = async () => new Response(small, { status: 206 });
+    await assert.rejects(webSeed.exportWebSeed(smallRequest, signal), /site file/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    gateway.applyConnectionSettings(settings);
+  }
 });
 
 test("buildSingleSessionTorrent emits valid .torrent instantly with zero network calls", async () => {

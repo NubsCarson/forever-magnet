@@ -4,6 +4,10 @@ import { bytesToHex } from "@noble/hashes/utils";
 
 export const SITE_CHUNK_FANOUT = 128;
 
+export function siteBlob(filename: string) {
+  return { filename: "iqgit-blob:" + filename, filetype: "application/octet-stream" };
+}
+
 export interface SiteChunkReference { id: string; sha256: string }
 
 export interface SiteChunkedFile {

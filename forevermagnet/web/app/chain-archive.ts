@@ -7,7 +7,7 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { connectArchiveRead, connectHistoryRpc, connectionSettings, gatewayOrigin, readGateway, STREAMED_WEB_SEEDS_ENABLED, validSignature, webUrl } from "./gateway.ts";
+import { connectArchiveRead, connectHistoryRpc, connectionSettings, gatewayOrigin, readGateway, validSignature, webUrl } from "./gateway.ts";
 import { readHttpChunks } from "./http-chunks.ts";
 import { BLOCK_SIZE, directInfo, directInfoHash, MAX_METAINFO_BYTES, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { parseSiteChunkReference, readSiteChunks } from "./site-chunks.ts";
@@ -574,7 +574,6 @@ function parseManifestRoot(bytes: Uint8Array, isSignature: CodeInReader["isSigna
   }
   const archiveBytes = size + (manifest.version === 6 ? 0 : torrent?.info_bytes ?? 0);
   const count = Math.ceil(archiveBytes / BLOCK_SIZE);
-  requireValid(count <= MAX_BLOCKS, "The archive manifest has an invalid storage block count.");
   if (manifest.version === 6) {
     requireValid(torrent && isRecord(storedTorrent) && isRecord(manifest.paths), "Invalid chunked archive manifest.");
     const entry = manifest.paths[WEB_SEED_PAYLOAD];
@@ -583,9 +582,10 @@ function parseManifestRoot(bytes: Uint8Array, isSignature: CodeInReader["isSigna
       "Invalid chunked archive payload.");
     const payload: SiteChunkedFile = { version: 1, bytes: size, chunkBytes: BLOCK_SIZE,
       index: parseSiteChunkReference(entry.chunked.index, isSignature) };
-    return { archive: { name, bytes: size, mime, sha256: digest, archiveBytes, hasSeed: STREAMED_WEB_SEEDS_ENABLED,
+    return { archive: { name, bytes: size, mime, sha256: digest, archiveBytes, hasSeed: true,
       torrent: { ...torrent, index: parseSiteChunkReference(storedTorrent.index, isSignature) } }, count, payload };
   }
+  requireValid(count <= MAX_BLOCKS, "The archive manifest has an invalid storage block count.");
   const seed = manifest[WEB_SEED_PAYLOAD];
   const hasSeed = isRecord(seed) && seed.hash === digest && isSignature(seed.txId);
   const archive = { name, bytes: size, mime, sha256: digest, hasSeed, archiveBytes, torrent };

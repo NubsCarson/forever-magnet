@@ -7,6 +7,7 @@ import type { BlockhashWithExpiryBlockHeight, Connection } from "@solana/web3.js
 import { sha256 } from "@noble/hashes/sha256";
 import { Buffer } from "buffer";
 import { appEnvironment, isLoopback } from "./gateway.ts";
+import { isRecord, isUnknownArray } from "./validation.ts";
 import type { ConnectedWallet, WalletTransaction } from "./publisher.ts";
 import { burnerUnlockMessage, calculateUploadFeeLamports, uploadFeeRecipient, paidUploadKey } from "./upload-fee-config.ts";
 
@@ -17,7 +18,7 @@ const RECENT_STATUS_WINDOW = 256;
 const unlocks = new WeakMap<ConnectedWallet, Keypair>();
 type TrackedBlockhash = BlockhashWithExpiryBlockHeight & { observedSlot: number };
 
-export interface ArchivePublishQuote {
+interface UploadCosts {
   appFeeLamports: number;
   fundingLamports: number;
   retainedRentLamports: number;
@@ -25,7 +26,15 @@ export interface ArchivePublishQuote {
   payloadTxVersion?: "v1";
 }
 
-export interface ArchivePublishSession { started?: boolean; receipt?: string }
+export interface ArchivePublishQuote extends UploadCosts {
+  owner: string;
+  burner: string;
+  archive: string;
+  journalId?: string;
+  resume: boolean;
+}
+
+export interface ArchivePublishSession { started?: boolean; receipt?: string; review?: ArchivePublishQuote }
 
 interface PendingTransaction extends BlockhashWithExpiryBlockHeight {
   signature: string;
@@ -33,8 +42,10 @@ interface PendingTransaction extends BlockhashWithExpiryBlockHeight {
   observedSlot?: number;
 }
 
-interface UploadState extends ArchivePublishQuote {
+interface UploadState extends UploadCosts {
+  journalId?: string;
   seededManifest?: boolean;
+  siteManifest?: boolean;
   archive: string;
   burner: string;
   funded: boolean;
@@ -42,12 +53,61 @@ interface UploadState extends ArchivePublishQuote {
   final?: PendingTransaction;
   receipt?: string;
   refund?: PendingTransaction;
-  receipts: string[];
+  receipts: (string | null)[];
+}
+
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validTransaction(value: unknown): value is PendingTransaction | undefined {
+  return value === undefined || (isRecord(value) && typeof value.signature === "string" && !!value.signature
+    && typeof value.raw === "string" && typeof value.blockhash === "string" && nonnegativeInteger(value.lastValidBlockHeight)
+    && (value.observedSlot === undefined || nonnegativeInteger(value.observedSlot)));
+}
+
+function isUploadState(state: unknown): state is UploadState {
+  return isRecord(state) && typeof state.archive === "string" && !!state.archive && typeof state.burner === "string"
+    && typeof state.recipient === "string" && typeof state.funded === "boolean"
+    && nonnegativeInteger(state.appFeeLamports) && state.appFeeLamports > 0 && nonnegativeInteger(state.fundingLamports)
+    && nonnegativeInteger(state.retainedRentLamports) && (state.journalId === undefined || typeof state.journalId === "string")
+    && (state.payloadTxVersion === undefined || state.payloadTxVersion === "v1")
+    && (state.seededManifest === undefined || typeof state.seededManifest === "boolean")
+    && (state.siteManifest === undefined || typeof state.siteManifest === "boolean")
+    && (state.receipt === undefined || (typeof state.receipt === "string" && !!state.receipt))
+    && isUnknownArray(state.receipts) && state.receipts.every(id => id === null || typeof id === "string")
+    && validTransaction(state.funding) && validTransaction(state.final) && validTransaction(state.refund);
 }
 
 function readUpload(wallet: ConnectedWallet): UploadState | null {
   const value = localStorage.getItem(paidUploadKey(wallet));
-  return value ? JSON.parse(value) as UploadState : null;
+  if (value === null) return null;
+  const state: unknown = JSON.parse(value);
+  if (!isUploadState(state)) throw new Error("The saved upload journal is invalid. Its contents have been preserved.");
+  return state;
+}
+
+type PendingArchive = Pick<UploadState, "archive" | "burner" | "journalId">;
+
+export function pendingArchive(wallet: ConnectedWallet): PendingArchive | null {
+  const state = readUpload(wallet);
+  return state && { archive: state.archive, burner: state.burner, ...(state.journalId ? { journalId: state.journalId } : {}) };
+}
+
+function sameJournal(current: PendingArchive | null, expected: PendingArchive | null) {
+  return current?.archive === expected?.archive && current?.burner === expected?.burner && current?.journalId === expected?.journalId;
+}
+
+function resetSession(session: ArchivePublishSession) {
+  session.started = false;
+  delete session.review;
+  delete session.receipt;
+}
+
+function checkWallet(wallet: ConnectedWallet) {
+  if (wallet.provider.publicKey !== undefined && wallet.provider.publicKey?.toBase58() !== wallet.address) {
+    throw new Error("The wallet account changed. Reconnect before publishing.");
+  }
 }
 
 async function unlockBurner(wallet: ConnectedWallet, signal: AbortSignal) {
@@ -55,14 +115,15 @@ async function unlockBurner(wallet: ConnectedWallet, signal: AbortSignal) {
   if (!isLoopback(location.hostname) && (location.protocol !== "https:" || location.origin !== appEnvironment.VITE_FM_UPLOAD_FEE_ORIGIN?.trim())) {
     throw new Error("Paid uploads require this site's configured HTTPS origin.");
   }
+  checkWallet(wallet);
   const cached = unlocks.get(wallet);
   if (cached) return cached;
   if (!wallet.provider.signMessage) throw new Error("This wallet cannot unlock an upload burner. Use a Solana wallet with message signing.");
   const message = burnerUnlockMessage(wallet.address);
   const result = await wallet.provider.signMessage(message);
   signal.throwIfAborted();
-  if (!(result.signature instanceof Uint8Array) || result.signature.length !== 64
-      || (wallet.provider.publicKey !== undefined && wallet.provider.publicKey?.toBase58() !== wallet.address)) {
+  checkWallet(wallet);
+  if (!(result.signature instanceof Uint8Array) || result.signature.length !== 64) {
     throw new Error("The connected wallet did not return a valid unlock signature.");
   }
   const burner = Keypair.fromSeed(sha256(result.signature));
@@ -71,16 +132,22 @@ async function unlockBurner(wallet: ConnectedWallet, signal: AbortSignal) {
 }
 
 export async function quoteUpload(connection: Connection, wallet: ConnectedWallet, archive: string, originalBytes: number,
-  objects: { bytes: number; filename: string; filetype: string }[], signal: AbortSignal): Promise<ArchivePublishQuote> {
+  objects: { bytes: number; filename: string; filetype: string }[], signal: AbortSignal,
+  pending: PendingArchive | null): Promise<ArchivePublishQuote> {
+  signal.throwIfAborted();
   if (!navigator.locks) throw new Error("Paid uploads require a browser that can lock the upload wallet across tabs.");
   const recipient = new PublicKey(uploadFeeRecipient);
-  const stored = readUpload(wallet);
   const burner = await unlockBurner(wallet, signal);
+  const stored = readUpload(wallet);
+  if (!sameJournal(stored, pending)) throw new Error("The pending upload changed. Review the fee again.");
+  if (stored?.refund && !stored.receipt) throw new Error("Finish returning the unused balance before starting another upload.");
+  const identity = { archive, owner: wallet.address, burner: burner.publicKey.toBase58() };
   if (stored) {
     if (stored.archive !== archive || stored.burner !== burner.publicKey.toBase58()) {
       throw new Error("Finish the existing paid upload or return its unused funds before starting another.");
     }
-    return { appFeeLamports: stored.appFeeLamports, fundingLamports: stored.fundingLamports,
+    return { ...identity, resume: true, ...(stored.journalId ? { journalId: stored.journalId } : {}),
+      appFeeLamports: stored.appFeeLamports, fundingLamports: stored.fundingLamports,
       retainedRentLamports: stored.retainedRentLamports, recipient: stored.recipient,
       ...(stored.payloadTxVersion === "v1" ? { payloadTxVersion: "v1" } : {}) };
   }
@@ -137,7 +204,10 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   }
   const target = protocolCosts + appFeeLamports + systemRent + (transactions + Math.ceil(transactions / 10) + 2) * networkFee;
   if (!Number.isSafeInteger(target)) throw new Error("The total funding quote exceeds the supported lamport amount.");
-  return { appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent + resizeRent,
+  signal.throwIfAborted();
+  checkWallet(wallet);
+  return { ...identity, resume: false, journalId: crypto.randomUUID(),
+    appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent + resizeRent,
     recipient: recipient.toBase58(), ...(payloadProfile.version === "v1" ? { payloadTxVersion: "v1" } : {}) };
 }
 
@@ -170,6 +240,7 @@ function pendingTransaction(signed: Transaction, block: TrackedBlockhash): Pendi
 }
 
 async function submitPending(connection: Connection, pending: PendingTransaction, signal: AbortSignal, resend = true) {
+  signal.throwIfAborted();
   const readStatus = async () => (await connection.getSignatureStatuses([pending.signature], { searchTransactionHistory: true })).value[0];
   const finalizedResult = async () => {
     const transaction = await connection.getTransaction(pending.signature, { commitment: "finalized", maxSupportedTransactionVersion: 1 });
@@ -237,6 +308,7 @@ function burnerSigner(burner: Keypair, signal: AbortSignal): WalletSigner {
 
 async function returnBalance(connection: Connection, signer: WalletSigner, owner: PublicKey,
   state: UploadState, save: () => void, signal: AbortSignal) {
+  signal.throwIfAborted();
   if (state.refund) {
     const returned = await submitPending(connection, state.refund, signal);
     if (returned) return;
@@ -257,16 +329,26 @@ async function returnBalance(connection: Connection, signer: WalletSigner, owner
 
 async function settleManifest(connection: Connection, state: UploadState, save: () => void, signal: AbortSignal, resend = true) {
   if (!state.final || state.receipt) return;
-  if (await submitPending(connection, state.final, signal, resend)) state.receipt = state.final.signature;
+  const finalized = await submitPending(connection, state.final, signal, resend);
+  signal.throwIfAborted();
+  if (finalized) state.receipt = state.final.signature;
   delete state.final;
   save();
 }
 
-export async function recoverUpload(connection: Connection, wallet: ConnectedWallet, session: ArchivePublishSession, signal: AbortSignal) {
+export async function recoverUpload(connection: Connection, wallet: ConnectedWallet, session: ArchivePublishSession,
+  signal: AbortSignal, pending = pendingArchive(wallet)) {
   const key = paidUploadKey(wallet);
   return navigator.locks.request(key, { signal }, async () => {
+    signal.throwIfAborted();
     const state = readUpload(wallet);
-    if (!state) { session.started = false; return; }
+    const review = session.review;
+    if (review && review.owner !== wallet.address) throw new Error("Reconnect the wallet that started this upload.");
+    if (!sameJournal(state, pending) || (state && review && !sameJournal(state, review))) {
+      resetSession(session);
+      throw new Error("The pending upload changed. Review it before returning unused funds.");
+    }
+    if (!state) { resetSession(session); return; }
     const burner = await unlockBurner(wallet, signal);
     if (state.burner !== burner.publicKey.toBase58()) throw new Error("The wallet could not unlock this upload.");
     const save = () => localStorage.setItem(key, JSON.stringify(state));
@@ -274,28 +356,37 @@ export async function recoverUpload(connection: Connection, wallet: ConnectedWal
       await submitPending(connection, state.funding, signal, false);
     }
     await settleManifest(connection, state, save, signal, false);
+    signal.throwIfAborted();
+    checkWallet(wallet);
     await returnBalance(connection, burnerSigner(burner, signal), new PublicKey(wallet.address), state, save, signal);
+    signal.throwIfAborted();
     localStorage.removeItem(key);
-    session.started = false;
+    resetSession(session);
     return state.receipt;
   });
 }
 
 export async function completeArchiveUpload(wallet: ConnectedWallet, session: ArchivePublishSession, signal: AbortSignal) {
-  if (!session.started) return;
+  if (!session.started || !session.receipt) return;
   const key = paidUploadKey(wallet);
   await navigator.locks.request(key, { signal }, async () => {
+    signal.throwIfAborted();
     const state = readUpload(wallet);
-    if (state && state.receipt === session.receipt) localStorage.removeItem(key);
-    session.started = false;
-    delete session.receipt;
+    if (session.review && session.review.owner !== wallet.address) throw new Error("Reconnect the wallet that started this upload.");
+    if (state && (state.receipt !== session.receipt || (session.review && !sameJournal(state, session.review)))) {
+      resetSession(session);
+      throw new Error("The pending upload changed before verification finished.");
+    }
+    if (state) localStorage.removeItem(key);
+    resetSession(session);
   });
 }
 
 export interface FundedUpload {
   legacyManifest: boolean;
+  siteManifest: boolean;
   payloadProfile: TxProfile;
-  receipts: string[];
+  receipts: (string | null)[];
   recordBlock(index: number, signature: string): void;
   writeObject(send: (connection: Connection, signer: SignerInput) => Promise<string>): Promise<string>;
   writeFinal(send: (connection: Connection, signer: WalletSigner, signFinal: (transaction: Transaction) => Promise<void>) => Promise<string>): Promise<string>;
@@ -306,13 +397,19 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
   publish: (upload: FundedUpload) => Promise<string>) {
   const key = paidUploadKey(wallet);
   return navigator.locks.request(key, { signal }, async () => {
+    const { owner, resume, ...reviewed } = quote;
+    if (owner !== wallet.address || fundingSigner.publicKey.toBase58() !== owner || reviewed.archive !== archive) {
+      throw new Error("The fee was reviewed for another wallet or archive.");
+    }
     const burner = await unlockBurner(wallet, signal);
-    const state: UploadState = readUpload(wallet) ?? {
-      ...quote, archive, burner: burner.publicKey.toBase58(), funded: false, receipts: [], seededManifest: true,
+    const stored = readUpload(wallet);
+    const state: UploadState = stored ?? {
+      ...reviewed, funded: false, receipts: [], seededManifest: true, siteManifest: true,
     };
-    if (state.archive !== archive || state.burner !== burner.publicKey.toBase58()
-        || state.recipient !== uploadFeeRecipient || state.appFeeLamports !== quote.appFeeLamports
+    if (!!stored !== (resume || !!session.started) || !sameJournal(state, quote) || state.burner !== burner.publicKey.toBase58()
+        || state.recipient !== uploadFeeRecipient || state.recipient !== quote.recipient || state.appFeeLamports !== quote.appFeeLamports
         || state.fundingLamports !== quote.fundingLamports || state.payloadTxVersion !== quote.payloadTxVersion) {
+      resetSession(session);
       throw new Error("This fee review no longer matches the upload. Review the fee again or return unused funds.");
     }
     if (state.refund && !state.receipt) throw new Error("Finish returning the unused balance before starting another upload.");
@@ -325,6 +422,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     const save = () => localStorage.setItem(key, JSON.stringify(state));
     save();
     session.started = true;
+    session.review = quote;
     if (!state.funded) {
       if (!state.funding && state.fundingLamports) {
         const block = await trackedBlockhash(connection);
@@ -335,6 +433,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
         state.funding = pendingTransaction(signed, block);
         save();
       }
+      checkWallet(wallet);
       if (state.funding && !await submitPending(connection, state.funding, signal)) {
         delete state.funding;
         save();
@@ -347,6 +446,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
     await settleManifest(connection, state, save, signal);
     const upload: FundedUpload = {
       legacyManifest: !state.seededManifest,
+      siteManifest: !!state.siteManifest,
       payloadProfile,
       receipts: state.receipts,
       recordBlock(index, signature) { state.receipts[index] = signature; save(); },
@@ -357,13 +457,18 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
         return write((rpc, signFinal) => send(rpc, signer, signFinal));
       },
     };
+    signal.throwIfAborted();
+    checkWallet(wallet);
     const signature = state.receipt ?? await publish(upload);
     if (state.receipt !== signature) throw new Error("The SDK did not return the approved archive finalization.");
     await returnBalance(connection, signer, fundingSigner.publicKey, state, save, signal);
+    signal.throwIfAborted();
     session.receipt = signature;
     return signature;
 
     async function write(send: (rpc: Connection, signFinal: (transaction: Transaction) => Promise<void>) => Promise<string>) {
+      signal.throwIfAborted();
+      checkWallet(wallet);
       let writing = true;
       const blocks = new Map<string, TrackedBlockhash>();
       const tracked = new Proxy(connection, {
@@ -384,6 +489,7 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
       });
       try {
         const signature = await send(tracked, async (transaction) => {
+          checkWallet(wallet);
           if (!transaction.recentBlockhash) throw new Error("The final upload transaction is missing a blockhash.");
           const block = blocks.get(transaction.recentBlockhash);
           if (!block || state.final || state.receipt) throw new Error("An earlier upload fee still needs confirmation.");

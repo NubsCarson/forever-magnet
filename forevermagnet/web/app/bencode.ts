@@ -70,5 +70,5 @@ export function readMetainfo(bytes: Buffer<ArrayBuffer>) {
 
   const root = value(0);
   require(cursor === bytes.length && infoBytes?.[0] === 0x64 && isBencodeDictionary(root) && isBencodeDictionary(root.info));
-  return { info: root.info, infoBytes };
+  return { info: root.info, infoBytes, metadata: root };
 }

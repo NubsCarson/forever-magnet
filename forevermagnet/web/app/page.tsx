@@ -94,7 +94,7 @@ export default function Home() {
   const importedFileCleanup = useRef<(() => Promise<void>) | undefined>(undefined);
   const [metainfo, setMetainfo] = useState<File | null>(null);
   const [plan, setPlan] = useState<ArchivePlan | null>(null);
-  const [uploadApproval, setUploadApproval] = useState<{ quote: ArchivePublishQuote; owner: string } | null>(null);
+  const [uploadApproval, setUploadApproval] = useState<ArchivePublishQuote | null>(null);
   const [uploadRecovery, setUploadRecovery] = useState<{ receipt?: string } | null>(null);
   const [catalog, setCatalog] = useState<CatalogResult | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
@@ -113,9 +113,9 @@ export default function Home() {
   const busy = writing || stage?.phase === "checking" || stage?.phase === "quoting" || stage?.phase === "returning"
     || Boolean(download) || webSeedBusy || Boolean(listing?.busy);
   const uploadPending = Boolean(uploadSession.current.started);
-  const uploadQuote = uploadApproval && uploadApproval.owner === wallet?.address ? uploadApproval.quote : null;
+  const uploadQuote = uploadApproval && uploadApproval.owner === wallet?.address ? uploadApproval : null;
   const uploadWalletMismatch = uploadPending && !uploadQuote;
-  const storedUploadPending = Boolean(wallet && hasPendingUpload(wallet));
+  const storedUploadPending = Boolean(wallet && !busy && !uploadPending && hasPendingUpload(wallet));
   const canRecoverUpload = uploadPending ? !uploadWalletMismatch : storedUploadPending;
   const draftLocked = busy || uploadPending;
   const recoveredReceipt = uploadRecovery?.receipt;
@@ -277,16 +277,17 @@ export default function Home() {
   }
 
   async function reviewUploadFee() {
-    if (!plan || !wallet || !WALLET_WRITES_ENABLED || active.current || uploadWalletMismatch) return;
+    if (!plan || !file || !wallet || !WALLET_WRITES_ENABLED || active.current || uploadWalletMismatch) return;
     const control = new AbortController();
     active.current = control;
     setStage({ phase: "quoting" });
     setError("");
     try {
-      const quote = await quoteArchivePublish(plan, wallet, control.signal);
+      const reviewed = await quoteArchivePublish(plan, file, metainfo, wallet, control.signal);
       control.signal.throwIfAborted();
-      if (!quote) throw new Error("The upload fee is unavailable.");
-      setUploadApproval({ quote, owner: wallet.address });
+      if (!reviewed) throw new Error("The upload fee is unavailable.");
+      setPlan(reviewed.plan);
+      setUploadApproval(reviewed.quote);
     } catch (failure) {
       if (!control.signal.aborted) setError(errorMessage(failure));
     } finally {
@@ -309,7 +310,10 @@ export default function Home() {
       setUploadApproval(null);
       setUploadRecovery(receipt ? { receipt } : {});
     } catch (failure) {
-      if (!control.signal.aborted) setError(errorMessage(failure));
+      if (!control.signal.aborted) {
+        if (!uploadSession.current.started) setUploadApproval(null);
+        setError(errorMessage(failure));
+      }
     } finally {
       if (!control.signal.aborted) setStage(plan ? { phase: "prepared" } : null);
       active.current = null;
@@ -358,6 +362,7 @@ export default function Home() {
       uploadSession.current = {};
     } catch (failure) {
       if (!control.signal.aborted) {
+        if (!uploadSession.current.started) setUploadApproval(null);
         setError(errorMessage(failure));
         setStage({ phase: "prepared" });
       }
@@ -654,8 +659,10 @@ export default function Home() {
                 </div>
                 {metainfo ? <p>Verify the source and review the upload fee. Publishing creates a new Forever Magnet page with the original infohash.</p> : <p>Record your file on Solana with IQ Code-In and share its Forever Magnet page.
                   Preparing the file is free and checks for an existing copy. You pay when you publish.</p>}
-                {STREAMED_WEB_SEEDS_ENABLED
-                  ? <p>Uploads include an IQ Gateway web seed. For large files, the gateway streams the verified storage blocks to BitTorrent clients.</p>
+                {plan && plan.bytes > WEB_SEED_LIMIT && !plan.streamSeed
+                  ? <p>This upload uses the original browser-only archive format.</p>
+                  : STREAMED_WEB_SEEDS_ENABLED
+                  ? <p>Files over 512 KiB use verified chunks. A compatible IQ Gateway can serve them to torrent clients.</p>
                   : <p>Files up to {WEB_SEED_LIMIT / 1024} KiB include an IQ Gateway web seed. Larger files use browser downloads, which depend on available memory.</p>}
                 {metainfo && file ? <p className="torrent-field"><strong>{file.name}</strong> · {size(file.size)}</p> : <>
                 <div className={drag ? "payload-field drag" : "payload-field"}
@@ -686,7 +693,7 @@ export default function Home() {
                     <dt>Code-In objects</dt><dd>{plan.objectCount}</dd>
                     <dt>BitTorrent web seed</dt><dd>{plan.seedPayload ? "Included with an additional raw file inscription"
                       : plan.bytes <= WEB_SEED_LIMIT ? "Included using the file block"
-                      : plan.streamSeed ? "Streams the storage blocks" : "Use the archive page to download"}</dd>
+                      : plan.streamSeed ? "IQ Gateway serves verified chunks" : "Use the archive page to download"}</dd>
                     <dt>Infohash</dt><dd className="digest">{plan.infoHash}</dd>
                   </dl>
                   {uploadQuote && <>

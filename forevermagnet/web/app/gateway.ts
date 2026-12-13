@@ -369,6 +369,8 @@ function v1InfoHash(topic: string) {
   return hex;
 }
 
+const torrentPath = /^\/torrent\/([^/]+)\.torrent$/;
+
 export function parseArchiveInput(value: unknown): ArchiveInput {
   const input = typeof value === "string" ? value.trim() : "";
   if (validSignature(input)) return { kind: "archive", id: input };
@@ -380,7 +382,7 @@ export function parseArchiveInput(value: unknown): ArchiveInput {
     const hashes = new Set(topics.map(v1InfoHash).filter((hash) => hash !== null));
     if (hashes.size || topics.some((topic) => /^urn:btmh:1220[a-f\d]{64}$/i.test(topic))) {
       const hints = new Set<string>();
-      const routes = [["ws", /^\/api\/seed\/([^/]+)\/file\/?$/], ["tr", /^\/announce\/([^/]+)\/?$/]] as const;
+      const routes = [["xs", torrentPath], ["ws", /^\/api\/seed\/([^/]+)\/file\/?$/], ["tr", /^\/announce\/([^/]+)\/?$/]] as const;
       for (const [key, path] of routes) {
         for (const link of url.searchParams.getAll(key)) {
           const id = webUrl(link)?.pathname.match(path)?.[1];
@@ -401,7 +403,7 @@ export function parseArchiveInput(value: unknown): ArchiveInput {
   const url = relative ? new URL(input, "https://forever-magnet.invalid/") : webUrl(input);
   if (url) {
     const route = url.pathname.match(/^\/api\/seed\/([^/]+)(?:\/(?:torrent|file(?:\/.*)?))?\/?$/);
-    const id = route?.[1] ?? url.pathname.match(/^\/announce\/([^/]+)\/?$/)?.[1];
+    const id = route?.[1] ?? url.pathname.match(torrentPath)?.[1] ?? url.pathname.match(/^\/announce\/([^/]+)\/?$/)?.[1];
     if (validSignature(id)) return { kind: "archive", id };
     const hosted = /^\/site\/([^/]+)\/([^/]+)\.torrent$/.exec(url.pathname);
     if (validSignature(hosted?.[1]) && validSignature(hosted?.[2])) return { kind: "archive", id: hosted[2] };

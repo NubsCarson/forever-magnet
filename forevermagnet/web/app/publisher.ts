@@ -12,7 +12,7 @@ import type { V7ManifestInput, V7TorrentMetadata } from "./chain-archive.ts";
 import { boardReference, CATALOG_REFERENCE_PREFIX, catalogReference, catalogSigner, notifyCatalogWrite } from "./catalog.ts";
 import { connectArchiveRpc, connectionSettings, GENESIS_HASH, STREAMED_WEB_SEEDS_ENABLED, surfpoolWalletEnabled } from "./gateway.ts";
 import { BLOCK_SIZE, chooseCompactPieceLength, directInfo, directInfoHash, matchTorrent, MAX_METAINFO_BYTES, safeName, WEB_SEED_PAYLOAD } from "./metainfo.ts";
-import { siteChunkIndexSizes, writeSiteChunkIndex } from "./site-chunks.ts";
+import { siteBlob, siteChunkIndexSizes, writeSiteChunkIndex } from "./site-chunks.ts";
 import type { SiteChunkReference } from "./site-chunks.ts";
 import { ARCHIVE_UPLOAD_FEE_ENABLED } from "./upload-fee-config.ts";
 import type { DirectUploadFee } from "./upload-fee-config.ts";
@@ -97,6 +97,7 @@ async function generateLargeTorrent(file: File, signal: AbortSignal) {
   const name = safeName(file.name);
   let pieceLength = 4 * 1024 * 1024;
   while (Math.ceil(file.size / pieceLength) > Math.floor((MAX_METAINFO_BYTES - 1024) / 20)) pieceLength *= 2;
+  if (pieceLength > 0xffffffff) throw new Error("The torrent piece size exceeds the v1 archive format.");
   const hashes = [];
   let digest = sha1.create();
   for (let offset = 0; offset < file.size; offset += BLOCK_SIZE) {
@@ -113,10 +114,13 @@ async function generateLargeTorrent(file: File, signal: AbortSignal) {
   return { name, infoBytes, torrent: { info_bytes: infoBytes.length, info_hash: bytesToHex(sha1(infoBytes)) } };
 }
 
-export async function prepareArchive(file: File, { signal, onProgress, metainfo, codec = browserCodec }: PrepareOptions) {
+export function prepareArchive(file: File, options: PrepareOptions) {
+  return planArchive(file, options, STREAMED_WEB_SEEDS_ENABLED && file.size > OBJECT_LIMIT);
+}
+
+async function planArchive(file: File, { signal, onProgress, metainfo, codec = browserCodec }: PrepareOptions, stream: boolean) {
   if (!file.size) throw new Error("Choose a nonempty file.");
   if (file.size > MAX_FILE_BYTES) throw new Error("This file exceeds the archive block limit.");
-  const stream = STREAMED_WEB_SEEDS_ENABLED && file.size > OBJECT_LIMIT;
   const originalTorrent = metainfo ? await matchTorrent(metainfo, file, signal)
     : file.size > BLOCK_SIZE * PIECES_PER_PAGE * PAGES_PER_GROUP ? await generateLargeTorrent(file, signal) : undefined;
   const source = originalTorrent && !stream ? new Blob([file, originalTorrent.infoBytes]) : file;
@@ -246,12 +250,13 @@ export async function connectSdk(wallet: ConnectedWallet, signal: AbortSignal) {
 }
 
 const MANIFEST_OBJECT = { filename: "forever-magnet-manifest.json", filetype: "text/plain" };
+const SITE_MANIFEST = siteBlob(MANIFEST_OBJECT.filename);
 const INDEX_OBJECT = { filename: "forever-magnet-index.json", filetype: "text/plain" };
 const TORRENT_INFO_OBJECT = { filename: "forever-magnet-torrent-info", filetype: "text/plain" };
 
 function blockMetadata(plan: ArchivePlan, index: number) {
   return !plan.torrent && plan.blocks.length === 1 && plan.blocks[index]?.codec === 0
-    ? { filename: `iqgit-blob:${WEB_SEED_PAYLOAD}`, filetype: "application/octet-stream" }
+    ? siteBlob(WEB_SEED_PAYLOAD)
     : { filename: `forever-magnet-block-${index}`, filetype: "text/plain" };
 }
 
@@ -292,14 +297,31 @@ function archiveIdentity(plan: ArchivePlan) {
   return `${plan.infoHash}:${bytesToHex(sha256(archiveManifest(plan, [])))}${plan.pageSizes.length ? ":paged-v4" : ""}${seedMode}`;
 }
 
-export async function quoteArchivePublish(plan: ArchivePlan, wallet: ConnectedWallet, signal: AbortSignal) {
-  if (!ARCHIVE_UPLOAD_FEE_ENABLED) return null;
-  const connection = await connectIqRpc(signal);
-  const { quoteUpload } = await import("./upload-fee.ts");
-  const objects = [];
+export async function planForFeeReview(plan: ArchivePlan, file: File, metainfo: Blob | null, pending: string | undefined, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const streamed = file.size > OBJECT_LIMIT && (pending ? pending.endsWith(":site-chunks-v1") : STREAMED_WEB_SEEDS_ENABLED);
+  const reviewed = streamed === Boolean(plan.streamSeed) ? plan
+    : await planArchive(file, { signal, codec: plan.codec, ...(metainfo ? { metainfo } : {}) }, streamed);
+  signal.throwIfAborted();
+  if (pending && pending !== archiveIdentity(reviewed)) {
+    throw new Error("Resume with the original file and torrent, or return the pending upload balance first.");
+  }
+  return reviewed;
+}
+
+type ArchiveObject = typeof MANIFEST_OBJECT & { bytes: number };
+interface ArchiveWriteOptions {
+  legacyManifest?: boolean;
+  siteManifest?: boolean;
+  parallelInline?: (object: ArchiveObject) => boolean;
+}
+
+export function archiveObjects(plan: ArchivePlan, { legacyManifest = false, siteManifest = true }: ArchiveWriteOptions = {}) {
+  const objects: ArchiveObject[] = [];
   for (const [index, block] of plan.blocks.entries()) {
     if (plan.objectIndices[index] === objects.length) objects.push({ bytes: block.bytes, ...blockMetadata(plan, index) });
   }
+  if (plan.seedPayload && !legacyManifest) objects.push({ bytes: plan.bytes, ...siteBlob(WEB_SEED_PAYLOAD) });
   if (plan.streamSeed) {
     const { infoBytes, payloadIndexSizes, infoIndexSizes } = plan.streamSeed;
     for (let offset = 0; offset < infoBytes.length; offset += BLOCK_SIZE) {
@@ -309,15 +331,30 @@ export async function quoteArchivePublish(plan: ArchivePlan, wallet: ConnectedWa
   } else {
     for (const bytes of [...plan.pageSizes, ...plan.groupSizes]) objects.push({ bytes, ...INDEX_OBJECT });
   }
-  if (plan.seedPayload) objects.push({ bytes: plan.bytes, filename: `iqgit-blob:${WEB_SEED_PAYLOAD}`, filetype: "application/octet-stream" });
-  objects.push({ bytes: plan.manifestBytes, ...MANIFEST_OBJECT });
-  return quoteUpload(connection, wallet, archiveIdentity(plan), plan.bytes, objects, signal);
+  const site = siteManifest && !legacyManifest && (plan.streamSeed || plan.bytes <= OBJECT_LIMIT);
+  objects.push({ bytes: plan.manifestBytes, ...(site ? SITE_MANIFEST : MANIFEST_OBJECT) });
+  if (objects.length !== plan.objectCount - Number(legacyManifest && !!plan.seedPayload)) {
+    throw new Error("The archive object count changed after preparation.");
+  }
+  return objects;
+}
+
+export async function quoteArchivePublish(plan: ArchivePlan, file: File, metainfo: Blob | null,
+  wallet: ConnectedWallet, signal: AbortSignal) {
+  if (!ARCHIVE_UPLOAD_FEE_ENABLED) return null;
+  const { pendingArchive, quoteUpload } = await import("./upload-fee.ts");
+  const pending = pendingArchive(wallet);
+  const reviewed = await planForFeeReview(plan, file, metainfo, pending?.archive, signal);
+  const connection = await connectIqRpc(signal);
+  const quote = await quoteUpload(connection, wallet, archiveIdentity(reviewed), reviewed.bytes, archiveObjects(reviewed), signal, pending);
+  return { plan: reviewed, quote };
 }
 
 export async function returnUploadBalance(wallet: ConnectedWallet, session: ArchivePublishSession, signal: AbortSignal) {
+  const { pendingArchive, recoverUpload } = await import("./upload-fee.ts");
+  const pending = pendingArchive(wallet);
   const connection = await connectIqRpc(signal);
-  const { recoverUpload } = await import("./upload-fee.ts");
-  return recoverUpload(connection, wallet, session, signal);
+  return recoverUpload(connection, wallet, session, signal, pending);
 }
 
 export async function completeArchiveUpload(wallet: ConnectedWallet, session: ArchivePublishSession, signal: AbortSignal) {
@@ -390,7 +427,7 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
     const reader = await openCodeInReader(connection, signal);
     const fastInline = upload && surfpoolWalletEnabled && plan.pageSizes.length > 0
       ? (await import("./upload-fee.ts")).fitsInlineCodeIn : undefined;
-    const total = upload?.legacyManifest ? plan.blocks.length + 1 : plan.objectCount;
+    const total = plan.objectCount - Number(upload?.legacyManifest && !!plan.seedPayload);
     const completed = upload?.receipts ?? receipts;
     let verified = 0;
     async function inscribe(original: Buffer, index: number, { filename, filetype }: typeof MANIFEST_OBJECT) {
@@ -422,107 +459,129 @@ export async function publishArchive(plan: ArchivePlan, wallet: ConnectedWallet,
         }
       }
       signal.throwIfAborted();
-      if (!(await reader.read(receipt))?.equals(original)) {
+      const verifiedBytes = await reader.read(receipt);
+      signal.throwIfAborted();
+      if (!verifiedBytes?.equals(original)) {
         throw new Error("A Code-In object could not be verified against the local bytes.");
       }
       onProgress({ done: ++verified, total, percent: 0 });
       return receipt;
     }
 
-    const stored: string[] = [];
-    let submitted = 0;
-    const pending: Promise<void>[] = [];
-    async function finishBatch() {
-      const results = await Promise.allSettled(pending.splice(0));
-      const failure = results.find(result => result.status === "rejected");
-      if (failure) throw failure.reason;
-    }
     onProgress({ done: 0, total, percent: 0 });
-    const encoder = plan.streamSeed ? undefined : plan.codec.openEncoder(signal);
-    try {
-      for (const [index, block] of plan.blocks.entries()) {
-        signal.throwIfAborted();
-        const offset = index * BLOCK_SIZE;
-        const original = new Uint8Array(await plan.source.slice(offset, offset + BLOCK_SIZE).arrayBuffer());
-        if (bytesToHex(sha256(original)) !== block.sha256) throw new Error("The source file changed after preparation. Prepare it again.");
-        const packed = encoder ? await encoder.encode(original) : { bytes: original, codec: 0 as const };
-        if (packed.codec !== block.codec || packed.bytes.length !== block.bytes
-          || bytesToHex(sha256(packed.bytes)) !== block.storedSha256) {
-          throw new Error("The encoded block changed after preparation. Prepare the file again.");
-        }
-        const objectIndex = plan.objectIndices[index];
-        if (objectIndex === undefined) throw new Error("Missing archive storage object index.");
-        if (objectIndex === submitted) {
-          submitted++;
-          const metadata = blockMetadata(plan, index);
-          const bytes = Buffer.from(packed.bytes);
-          if (objectIndex > 0 && upload && fastInline?.(bytes.length, metadata.filename, metadata.filetype, upload.payloadProfile)) {
-            const job = inscribe(bytes, objectIndex, metadata).then(signature => { stored[objectIndex] = signature; });
-            void job.catch(() => {});
-            pending.push(job);
-            if (pending.length >= 16) await finishBatch();
-          } else {
-            await finishBatch();
-            stored[objectIndex] = await inscribe(bytes, objectIndex, metadata);
-          }
-        }
-      }
-      await finishBatch();
-    } finally {
-      await Promise.allSettled(pending);
-      encoder?.close();
-    }
-    const signatures = plan.objectIndices.map(index => {
-      const signature = stored[index];
-      if (!signature) throw new Error("Missing archive storage object receipt.");
-      return signature;
+    return writeArchiveObjects(plan, inscribe, signal, {
+      legacyManifest: upload?.legacyManifest ?? false,
+      siteManifest: upload?.siteManifest ?? true,
+      ...(upload && fastInline ? { parallelInline: ({ bytes, filename, filetype }: ArchiveObject) =>
+        fastInline(bytes, filename, filetype, upload.payloadProfile) } : {}),
     });
-    if (plan.streamSeed) {
-      let position = stored.length;
-      const { infoBytes } = plan.streamSeed;
-      const infoRefs: SiteChunkReference[] = [];
-      for (let offset = 0; offset < infoBytes.length; offset += BLOCK_SIZE) {
-        const bytes = Buffer.from(infoBytes.subarray(offset, offset + BLOCK_SIZE));
-        const id = await inscribe(bytes, position++, TORRENT_INFO_OBJECT);
-        infoRefs.push({ id, sha256: bytesToHex(sha256(bytes)) });
-      }
-      const writeIndexNode = (bytes: Uint8Array<ArrayBuffer>) => inscribe(Buffer.from(bytes), position++, INDEX_OBJECT);
-      const payloadRefs = plan.blocks.map((block, index) => ({ id: signatures[index]!, sha256: block.sha256 }));
-      const payload = await writeSiteChunkIndex(payloadRefs, writeIndexNode);
-      const info = await writeSiteChunkIndex(infoRefs, writeIndexNode);
-      if (position !== total - 1) throw new Error("The streamed archive object count changed after preparation.");
-      const root = siteArchiveManifest(plan, plan.infoHash, infoBytes.length, payload, info);
-      return inscribe(Buffer.from(root), position, MANIFEST_OBJECT);
-    }
-    let seed: string | undefined;
-    if (!upload?.legacyManifest && plan.bytes <= OBJECT_LIMIT) {
-      seed = signatures[0];
-      if (plan.seedPayload) {
-        const bytes = Buffer.from(await plan.seedPayload.arrayBuffer());
-        if (bytesToHex(sha256(bytes)) !== plan.sha256) throw new Error("The source file changed after preparation. Prepare it again.");
-        seed = await inscribe(bytes, signatures.length,
-          { filename: `iqgit-blob:${WEB_SEED_PAYLOAD}`, filetype: "application/octet-stream" });
-      }
-    }
-    const piecePages = [];
-    for (const index of plan.pageSizes.keys()) {
-      const first = index * PIECES_PER_PAGE;
-      const last = first + PIECES_PER_PAGE;
-      const page = Buffer.from(JSON.stringify(blockReferences(plan.blocks.slice(first, last), signatures.slice(first, last))));
-      const signature = await inscribe(page, stored.length + index, INDEX_OBJECT);
-      piecePages.push({ signature, sha256: bytesToHex(sha256(page)) });
-    }
-    const pieceGroups = [];
-    for (const index of plan.groupSizes.keys()) {
-      const start = index * PAGES_PER_GROUP;
-      const group = Buffer.from(JSON.stringify(piecePages.slice(start, start + PAGES_PER_GROUP)));
-      const signature = await inscribe(group, stored.length + piecePages.length + index, INDEX_OBJECT);
-      pieceGroups.push({ signature, sha256: bytesToHex(sha256(group)) });
-    }
-    const index = pieceGroups.length ? pieceGroups : piecePages.length ? piecePages : undefined;
-    return inscribe(Buffer.from(archiveManifest(plan, signatures, seed, false, index, pieceGroups.length > 0)),
-      total - 1, MANIFEST_OBJECT);
   }
+}
+
+export async function writeArchiveObjects(plan: ArchivePlan,
+  inscribe: (bytes: Buffer, index: number, metadata: typeof MANIFEST_OBJECT) => Promise<string>,
+  signal: AbortSignal, options: ArchiveWriteOptions = {}) {
+  signal.throwIfAborted();
+  const objects = archiveObjects(plan, options);
+  const total = objects.length;
+  async function write(bytes: Buffer, index: number) {
+    signal.throwIfAborted();
+    const object = objects[index];
+    if (!object || bytes.byteLength > object.bytes) throw new Error("The archive object exceeds its reviewed size.");
+    const signature = await inscribe(bytes, index, { filename: object.filename, filetype: object.filetype });
+    signal.throwIfAborted();
+    return signature;
+  }
+
+  const stored: string[] = [];
+  let submitted = 0;
+  const pending: Promise<void>[] = [];
+  async function finishBatch() {
+    const results = await Promise.allSettled(pending.splice(0));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+  const encoder = plan.streamSeed ? undefined : plan.codec.openEncoder(signal);
+  try {
+    for (const [index, block] of plan.blocks.entries()) {
+      signal.throwIfAborted();
+      const offset = index * BLOCK_SIZE;
+      const original = new Uint8Array(await plan.source.slice(offset, offset + BLOCK_SIZE).arrayBuffer());
+      if (bytesToHex(sha256(original)) !== block.sha256) throw new Error("The source file changed after preparation. Prepare it again.");
+      const packed = encoder ? await encoder.encode(original) : { bytes: original, codec: 0 as const };
+      if (packed.codec !== block.codec || packed.bytes.length !== block.bytes
+        || bytesToHex(sha256(packed.bytes)) !== block.storedSha256) {
+        throw new Error("The encoded block changed after preparation. Prepare the file again.");
+      }
+      const objectIndex = plan.objectIndices[index];
+      if (objectIndex === undefined) throw new Error("Missing archive storage object index.");
+      if (objectIndex === submitted) {
+        submitted++;
+        const bytes = Buffer.from(packed.bytes);
+        if (objectIndex > 0 && options.parallelInline?.(objects[objectIndex]!)) {
+          const job = write(bytes, objectIndex).then(signature => { stored[objectIndex] = signature; });
+          void job.catch(() => {});
+          pending.push(job);
+          if (pending.length >= 16) await finishBatch();
+        } else {
+          await finishBatch();
+          stored[objectIndex] = await write(bytes, objectIndex);
+        }
+      }
+    }
+    await finishBatch();
+  } finally {
+    await Promise.allSettled(pending);
+    encoder?.close();
+  }
+  const signatures = plan.objectIndices.map(index => {
+    const signature = stored[index];
+    if (!signature) throw new Error("Missing archive storage object receipt.");
+    return signature;
+  });
+  if (plan.streamSeed) {
+    let position = stored.length;
+    const { infoBytes } = plan.streamSeed;
+    const infoRefs: SiteChunkReference[] = [];
+    for (let offset = 0; offset < infoBytes.length; offset += BLOCK_SIZE) {
+      const bytes = Buffer.from(infoBytes.subarray(offset, offset + BLOCK_SIZE));
+      const id = await write(bytes, position++);
+      infoRefs.push({ id, sha256: bytesToHex(sha256(bytes)) });
+    }
+    const writeIndexNode = (bytes: Uint8Array<ArrayBuffer>) => write(Buffer.from(bytes), position++);
+    const payloadRefs = plan.blocks.map((block, index) => ({ id: signatures[index]!, sha256: block.sha256 }));
+    const payload = await writeSiteChunkIndex(payloadRefs, writeIndexNode);
+    const info = await writeSiteChunkIndex(infoRefs, writeIndexNode);
+    if (position !== total - 1) throw new Error("The streamed archive object count changed after preparation.");
+    const root = siteArchiveManifest(plan, plan.infoHash, infoBytes.length, payload, info);
+    return write(Buffer.from(root), position);
+  }
+  let seed: string | undefined;
+  if (!options.legacyManifest && plan.bytes <= OBJECT_LIMIT) {
+    seed = signatures[0];
+    if (plan.seedPayload) {
+      const bytes = Buffer.from(await plan.seedPayload.arrayBuffer());
+      if (bytesToHex(sha256(bytes)) !== plan.sha256) throw new Error("The source file changed after preparation. Prepare it again.");
+      seed = await write(bytes, stored.length);
+    }
+  }
+  const piecePages = [];
+  for (const index of plan.pageSizes.keys()) {
+    const first = index * PIECES_PER_PAGE;
+    const last = first + PIECES_PER_PAGE;
+    const page = Buffer.from(JSON.stringify(blockReferences(plan.blocks.slice(first, last), signatures.slice(first, last))));
+    const signature = await write(page, stored.length + index);
+    piecePages.push({ signature, sha256: bytesToHex(sha256(page)) });
+  }
+  const pieceGroups = [];
+  for (const index of plan.groupSizes.keys()) {
+    const start = index * PAGES_PER_GROUP;
+    const group = Buffer.from(JSON.stringify(piecePages.slice(start, start + PAGES_PER_GROUP)));
+    const signature = await write(group, stored.length + piecePages.length + index);
+    pieceGroups.push({ signature, sha256: bytesToHex(sha256(group)) });
+  }
+  const index = pieceGroups.length ? pieceGroups : piecePages.length ? piecePages : undefined;
+  return write(Buffer.from(archiveManifest(plan, signatures, seed, false, index, pieceGroups.length > 0)), total - 1);
 }
 
 export async function publishCatalogPointer(archive: ChainArchive, wallet: ConnectedWallet, signal: AbortSignal) {

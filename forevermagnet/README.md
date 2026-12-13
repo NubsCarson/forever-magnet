@@ -2,7 +2,7 @@
 
 > Modified for Forever Magnet to use wallet-signed browser publication and align the reference Rust gateway fee to 0.005 SOL/MiB (with `FM_NO_FEE=1` opt-out).
 
-The [static frontend](web/HOSTING.md) compresses a local file with WebAssembly and uses the connected wallet to publish its archive through the IQLabs SDK. Open a share URL or Code-In signature and select **Download** to reconstruct and save the original file in the browser. Stock IQ Gateway serves the IQ Pages frontend and web-seeded .torrent files. Start with the [Surfpool demo](../demo/surfpool/README.md) for local testing.
+The [static frontend](web/HOSTING.md) prepares a local file or a public single-file v1 torrent, checks its contents and presents a fee review. The connected wallet approves publication. Small archives can compress blocks with WebAssembly. The production browser stores larger files as indexed raw chunks for HTTP range downloads. The archive reader verifies the reconstructed bytes before saving.
 
 The optional .torrent attachment preserves the infohash of a matching public single-file v1 torrent. Open **Content** to download individual files from older multi-file archives.
 
