@@ -10,7 +10,7 @@ import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archi
 import { connectArchiveRead, connectionSettings, gatewayOrigin, notifyGatewayTable, readGateway, webSeedGateway } from "./gateway.ts";
 import { indexReference, referenceSigner } from "./catalog.ts";
 import { isRecord } from "./validation.ts";
-import { BLOCK_SIZE, directInfo, readMetainfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { BLOCK_SIZE, createPieceVerifier, directInfo, readMetainfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { connectSdk } from "./publisher.ts";
 
 export interface WebSeedReceipt { raw?: string; manifest?: string; torrent?: string; site?: string }
@@ -65,25 +65,42 @@ export function webSeedMagnet(hash: string, name: string, gateway: string, manif
   return "magnet:?xt=urn:btih:" + hash + "&" + params.toString();
 }
 
-export async function siteTorrentSource(archive: ChainArchive, gateway: string, signal: AbortSignal) {
-  if (!archive.payload || !archive.infoBytes || bytesToHex(sha1(archive.infoBytes)) !== archive.info_hash) return;
+export async function fetchVerifiedSiteTorrent(archive: ChainArchive, gateway: string, signal: AbortSignal) {
+  if (!archive.payload || !archive.infoBytes || bytesToHex(sha1(archive.infoBytes)) !== archive.info_hash) {
+    throw new Error("This archive does not have a verified v6 torrent info dictionary.");
+  }
   const url = torrentFileUrl(gateway, archive.signature);
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
   const body = Buffer.alloc(archive.infoBytes.length + 4096);
   let offset = 0;
+  for await (const chunk of readHttpChunks(url, body.length, signal, false, false)) {
+    body.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const bytes = Buffer.from(body.subarray(0, offset));
+  const { infoBytes, metadata } = readMetainfo(bytes);
+  if (bytesToHex(sha1(infoBytes)) !== archive.info_hash || !infoBytes.equals(archive.infoBytes)) {
+    throw new Error("The gateway .torrent infohash does not match this archive.");
+  }
+  if (Object.keys(metadata).some(key => key !== "info" && key !== "announce" && key !== "url-list")) {
+    throw new Error("The gateway .torrent contains unsupported metadata fields.");
+  }
+  const seeds = metadata["url-list"];
+  const seed = Array.isArray(seeds) && seeds.length === 1 ? seeds[0] : seeds;
+  if (!Buffer.isBuffer(seed) || seed.toString() !== webSeedFileUrl(gateway, archive.signature)) {
+    throw new Error("The gateway .torrent does not point to this archive's web seed.");
+  }
+  const tracker = Buffer.isBuffer(metadata.announce) && metadata.announce.toString() === trackerAnnounceUrl(gateway, archive.signature);
+  if (metadata.announce !== undefined && !tracker) {
+    throw new Error("The gateway .torrent has an unexpected tracker announce URL.");
+  }
+  return { url, tracker, bytes };
+}
+
+export async function siteTorrentSource(archive: ChainArchive, gateway: string, signal: AbortSignal) {
+  if (!archive.payload) return;
   try {
-    for await (const chunk of readHttpChunks(url, body.length, deadline, false, false)) {
-      body.set(chunk, offset);
-      offset += chunk.length;
-    }
-    const { infoBytes, metadata } = readMetainfo(body.subarray(0, offset));
-    if (!infoBytes.equals(archive.infoBytes) ||
-        Object.keys(metadata).some(key => key !== "info" && key !== "announce" && key !== "url-list")) return;
-    const seeds = metadata["url-list"];
-    const seed = Array.isArray(seeds) && seeds.length === 1 ? seeds[0] : seeds;
-    if (!Buffer.isBuffer(seed) || seed.toString() !== webSeedFileUrl(gateway, archive.signature)) return;
-    const tracker = Buffer.isBuffer(metadata.announce) && metadata.announce.toString() === trackerAnnounceUrl(gateway, archive.signature);
-    if (metadata.announce !== undefined && !tracker) return;
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
+    const { url, tracker } = await fetchVerifiedSiteTorrent(archive, gateway, deadline);
     return { url, tracker };
   } catch {
     signal.throwIfAborted();
@@ -192,8 +209,12 @@ async function verifyWebSeed(url: string, archive: ChainArchive, signal: AbortSi
   const sample = Buffer.alloc(Math.min(128, bytes));
   const sampleStart = payload ? bytes - sample.length : 0;
   const pieceLength = "pieceLength" in archive && archive.pieceLength || BLOCK_SIZE;
-  const hashes = "pieceHashes" in archive ? archive.pieceHashes : undefined;
-  let piece = sha1.create();
+  const pieces = createPieceVerifier(
+    bytes,
+    pieceLength,
+    "pieceHashes" in archive && archive.pieceHashes ? archive.pieceHashes : archive.blocks,
+    (piece) => `The web seed did not match torrent piece ${piece}.`,
+  );
   let received = 0;
   for (let offset = 0; offset < bytes; offset += windowSize) {
     const length = Math.min(windowSize, bytes - offset);
@@ -203,21 +224,12 @@ async function verifyWebSeed(url: string, archive: ChainArchive, signal: AbortSi
       const start = Math.max(received, sampleStart);
       const end = Math.min(received + chunk.length, sampleStart + sample.length);
       if (start < end) sample.set(chunk.subarray(start - received, end - received), start - sampleStart);
-      for (let cursor = 0; cursor < chunk.length;) {
-        const count = Math.min(chunk.length - cursor, pieceLength - received % pieceLength);
-        piece.update(chunk.subarray(cursor, cursor + count));
-        cursor += count;
-        received += count;
-        if (received === bytes || received % pieceLength === 0) {
-          const index = Math.floor((received - 1) / pieceLength);
-          const expected = hashes ? hashes.subarray(index * 20, (index + 1) * 20).toString("hex") : archive.blocks[index]?.sha1;
-          if (bytesToHex(piece.digest()) !== expected) throw new Error(`The web seed did not match torrent piece ${index + 1}.`);
-          piece = sha1.create();
-        }
-      }
+      pieces.update(chunk);
+      received += chunk.length;
     }
   }
   if (received !== bytes || bytesToHex(digest.digest()) !== archive.sha256) throw new Error("The web seed did not return the verified file.");
+  pieces.finish();
   onVerify?.("range");
   const check = await readSiteFile(url, sample.length, signal, { offset: sampleStart, total: bytes });
   if (!check.equals(sample)) throw new Error("The web seed returned the wrong byte range.");

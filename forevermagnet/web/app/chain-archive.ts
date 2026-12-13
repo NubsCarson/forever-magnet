@@ -9,7 +9,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { connectArchiveRead, connectHistoryRpc, connectionSettings, gatewayOrigin, readGateway, validSignature, webUrl } from "./gateway.ts";
 import { readHttpChunks } from "./http-chunks.ts";
-import { BLOCK_SIZE, directInfo, directInfoHash, MAX_METAINFO_BYTES, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
+import { BLOCK_SIZE, createPieceVerifier, directInfo, directInfoHash, MAX_METAINFO_BYTES, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { parseSiteChunkReference, readSiteChunks } from "./site-chunks.ts";
 import type { SiteChunkedFile, SiteChunkReference } from "./site-chunks.ts";
 
@@ -829,12 +829,9 @@ async function* readSingleSessionPayload(
     const url = `${origin}/media/${sourceSig}`;
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     const digest = sha256.create();
-    const torrent = "pieceHashes" in archive && archive.pieceHashes && archive.pieceLength
-      ? { pieceHashes: archive.pieceHashes, pieceLength: archive.pieceLength }
+    const pieces = "pieceHashes" in archive && archive.pieceHashes && archive.pieceLength
+      ? createPieceVerifier(archive.bytes, archive.pieceLength, archive.pieceHashes)
       : undefined;
-    let torrentPiece = 0;
-    let torrentDigest = sha1.create();
-    let torrentRemaining = torrent ? Math.min(torrent.pieceLength, archive.bytes) : 0;
     let received = 0;
     onProgress?.({ done: 0, total });
     try {
@@ -842,28 +839,14 @@ async function* readSingleSessionPayload(
         const copy = new Uint8Array(chunk.byteLength);
         copy.set(chunk);
         digest.update(copy);
-        if (torrent) {
-          for (let cursor = 0; cursor < copy.length;) {
-            const take = Math.min(copy.length - cursor, torrentRemaining);
-            torrentDigest.update(copy.subarray(cursor, cursor + take));
-            cursor += take;
-            torrentRemaining -= take;
-            if (torrentRemaining === 0) {
-              const expected = torrent.pieceHashes.subarray(torrentPiece * 20, (torrentPiece + 1) * 20);
-              requireValid(Buffer.from(torrentDigest.digest()).equals(expected),
-                `Torrent piece ${torrentPiece + 1} failed verification.`);
-              torrentPiece++;
-              torrentDigest = sha1.create();
-              torrentRemaining = Math.min(torrent.pieceLength, archive.bytes - received - cursor);
-            }
-          }
-        }
+        pieces?.update(copy);
         received += copy.byteLength;
         chunks.push(copy);
         onProgress?.({ done: received, total });
       }
       signal.throwIfAborted();
       requireValid(received === archive.bytes, "The gateway sent fewer bytes than expected.");
+      pieces?.finish();
       requireValid(bytesToHex(digest.digest()) === archive.sha256,
         "The downloaded single-session payload failed SHA-256 verification.");
       for (const verifiedChunk of chunks) yield verifiedChunk;
@@ -898,32 +881,17 @@ export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
   let written = 0;
   const total = Math.ceil(archive.bytes / BLOCK_SIZE);
   const end = file.offset + file.bytes;
-  let torrentPiece = 0;
-  let torrentDigest = sha1.create();
-  const torrent = "pieceHashes" in archive ? archive : undefined;
-  let torrentRemaining = torrent ? Math.min(torrent.pieceLength, archive.bytes) : 0;
+  const pieces = "pieceHashes" in archive && archive.pieceHashes && archive.pieceLength
+    ? createPieceVerifier(archive.bytes, archive.pieceLength, archive.pieceHashes,
+      (piece) => `Original torrent piece ${piece} failed verification.`)
+    : undefined;
   let index = 0;
   onProgress?.({ done: 0, total });
   for await (const block of blocks) {
     const offset = index * BLOCK_SIZE;
     const payload = block.subarray(0, archive.bytes - offset);
     digest.update(payload);
-    if (torrent) {
-      for (let cursor = 0; cursor < payload.length;) {
-        const count = Math.min(payload.length - cursor, torrentRemaining);
-        torrentDigest.update(payload.subarray(cursor, cursor + count));
-        cursor += count;
-        torrentRemaining -= count;
-        if (torrentRemaining === 0) {
-          const expected = torrent.pieceHashes.subarray(torrentPiece * 20, (torrentPiece + 1) * 20);
-          requireValid(Buffer.from(torrentDigest.digest()).equals(expected),
-            `Original torrent piece ${torrentPiece + 1} failed verification.`);
-          torrentPiece++;
-          torrentDigest = sha1.create();
-          torrentRemaining = Math.min(torrent.pieceLength, archive.bytes - offset - cursor);
-        }
-      }
-    }
+    pieces?.update(payload);
     const start = Math.max(file.offset - offset, 0);
     const stop = Math.min(end - offset, payload.length);
     if (start < stop) {
@@ -933,6 +901,7 @@ export async function* readChainFile(archive: ChainArchive, file: ArchiveFile,
     onProgress?.({ done: ++index, total });
   }
   signal.throwIfAborted();
+  pieces?.finish();
   requireValid(bytesToHex(digest.digest()) === archive.sha256, "The full archive payload hash failed verification.");
   requireValid(written === file.bytes, "The reconstructed file has an unexpected length.");
 }

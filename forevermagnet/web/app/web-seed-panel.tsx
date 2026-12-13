@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { GENESIS_HASH, size, validSignature, WALLET_WRITES_ENABLED, webSeedGateway } from "./gateway.ts";
 import { copyToClipboard, saveDownload } from "./navigation.ts";
 import {
-  buildSingleSessionTorrent, exportWebSeed, findWebSeed, publishTorrentUrl, siteTorrentSource, torrentFileUrl, webSeedMagnet, WEB_SEED_LIMIT,
+  buildSingleSessionTorrent, exportWebSeed, fetchVerifiedSiteTorrent, findWebSeed, publishTorrentUrl, siteTorrentSource, torrentFileUrl, webSeedMagnet, WEB_SEED_LIMIT,
 } from "./web-seed.ts";
 import MagnetIcon from "./magnet-icon.tsx";
 import PendingStatus from "./pending-status.tsx";
@@ -20,6 +20,17 @@ interface WebSeedProps {
   connecting: boolean;
   busy: boolean;
   onWriteBusy(writing: boolean): void;
+}
+
+export async function settleSiteSource(
+  lookup: Promise<Awaited<ReturnType<typeof siteTorrentSource>>>,
+): Promise<{ status: "unavailable" } | { status: "ready"; url: string; tracker: boolean }> {
+  try {
+    const source = await lookup;
+    return source ? { status: "ready", ...source } : { status: "unavailable" };
+  } catch {
+    return { status: "unavailable" };
+  }
 }
 
 export default function WebSeedPanel({ archive, publish, showExport, wallet, connect, connecting, busy, onWriteBusy }: WebSeedProps) {
@@ -44,11 +55,13 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
   const [error, setError] = useState("");
   const [working, setWorking] = useState<"seed" | "link" | "download" | null>(null);
   const [torrentUrl, setTorrentUrl] = useState("");
-  const [siteSource, setSiteSource] = useState<Awaited<ReturnType<typeof siteTorrentSource>> | null>(null);
+  const [siteSource, setSiteSource] = useState<{ status: "checking" } | Awaited<ReturnType<typeof settleSiteSource>>>(
+    () => (gateway && archive.payload ? { status: "checking" } : { status: "unavailable" }),
+  );
   const [linkStatus, setLinkStatus] = useState("");
   const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | null>(null);
   const [torrentUrlCopyStatus, setTorrentUrlCopyStatus] = useState<"copied" | "manual" | null>(null);
-  const [verification, setVerification] = useState<"file" | "range" | "downloaded" | null>(null);
+  const [verification, setVerification] = useState<"torrent" | "file" | "range" | "downloaded" | null>(null);
   const request = useRef<AbortController>(null);
   useEffect(() => () => request.current?.abort(), []);
   const [discovery, setDiscovery] = useState<"checking" | "done" | "failed">("checking");
@@ -59,9 +72,10 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     if (!gateway) return;
     const control = new AbortController();
     if (archive.payload) {
-      void siteTorrentSource(archive, gateway, control.signal).then(source => {
-        if (!control.signal.aborted) setSiteSource(source);
-      }).catch(() => {});
+      setSiteSource({ status: "checking" });
+      void settleSiteSource(siteTorrentSource(archive, gateway, control.signal)).then(state => {
+        if (!control.signal.aborted) setSiteSource(state);
+      });
       return () => control.abort();
     }
     if (manifest || !canFindSeed) return;
@@ -116,6 +130,24 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
         setCopyStatus(null);
         return;
       }
+      if (action === "download" && !result && archive.payload && siteSource.status !== "unavailable") {
+        setVerification("torrent");
+        try {
+          const fetchSignal = siteSource.status === "checking"
+            ? AbortSignal.any([control.signal, AbortSignal.timeout(4_000)])
+            : control.signal;
+          const verified = await fetchVerifiedSiteTorrent(archive, gateway, fetchSignal);
+          control.signal.throwIfAborted();
+          if (siteSource.status === "checking") {
+            setSiteSource({ status: "ready", url: verified.url, tracker: verified.tracker });
+          }
+          saveDownload(new Blob([verified.bytes], { type: "application/x-bittorrent" }), `${archive.name}.torrent`);
+          setVerification("downloaded");
+          return;
+        } catch {
+          control.signal.throwIfAborted();
+        }
+      }
       const ready = result ?? await exportWebSeed(options, control.signal);
       control.signal.throwIfAborted();
       setResult(ready);
@@ -137,9 +169,10 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     : !gateway ? "Set an IQ Gateway in Settings to download a .torrent."
     : manifest ? "" : discovery === "checking" ? "Checking for a published web seed…"
     : discovery === "failed" ? "Web seed lookup failed." : "No indexed web seed found. Use Download for the file.";
-  const checkingSource = gateway && archive.payload && siteSource === null;
-  const magnet = gateway && manifest && !checkingSource && webSeedMagnet(archive.info_hash, archive.name, gateway, manifest, siteSource?.url || torrentUrl, archive.singleSession?.sourceSig, siteSource?.tracker);
-  const directTorrentUrl = gateway && manifest && archive.singleSession ? torrentFileUrl(gateway, manifest) : siteSource?.url;
+  const checkingSource = Boolean(gateway && archive.payload && siteSource.status === "checking");
+  const verifiedSiteSource = archive.payload && siteSource.status === "ready" ? siteSource : undefined;
+  const magnet = gateway && manifest && !checkingSource && webSeedMagnet(archive.info_hash, archive.name, gateway, manifest, verifiedSiteSource?.url || torrentUrl, archive.singleSession?.sourceSig, verifiedSiteSource?.tracker);
+  const directTorrentUrl = gateway && manifest && archive.singleSession ? torrentFileUrl(gateway, manifest) : verifiedSiteSource?.url;
   return <>
     {magnet && <div className="archive-magnet-box">
       <button type="button" className="classic-link magnet-copy" aria-label="Copy magnet link" onClick={async () => {
@@ -148,7 +181,7 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
         <span className="magnet-caption"><strong>Magnet link</strong> <span>Click to copy</span></span>
         <code>{magnet}</code>
       </button>
-      <small className="magnet-hint">{archive.singleSession || siteSource?.tracker
+      <small className="magnet-hint">{archive.singleSession || verifiedSiteSource?.tracker
         ? "Includes an IQ Gateway tracker and HTTP web seed."
         : "For clients that need metadata, use Download .torrent. The file includes the IQ Gateway web seed."}</small>
       {copyStatus === "copied" && <small role="status">Magnet link copied.</small>}
@@ -176,7 +209,9 @@ export default function WebSeedPanel({ archive, publish, showExport, wallet, con
     {unavailable && <small id="torrent-unavailable" className="archive-action-note">{unavailable}</small>}
     {!manifest && discovery === "failed" && <button type="button" className="classic-link" onClick={() => setAttempt(value => value + 1)}>Retry lookup</button>}
     {working === "download" && <div className="archive-action-note">
-      <span role="status">{verification === "range" ? "Checking byte-range support…" : `Reading ${size(archive.bytes)} from IQ Gateway…`}</span>
+      <span role="status">{verification === "torrent" ? "Fetching verified .torrent…"
+        : verification === "range" ? "Checking byte-range support…"
+        : `Reading ${size(archive.bytes)} from IQ Gateway…`}</span>
       {" "}<button type="button" className="classic-link" onClick={() => request.current?.abort()}>Cancel</button>
     </div>}
     {!working && verification === "downloaded" && <small className="archive-action-note" role="status">Verified .torrent sent to your browser.</small>}

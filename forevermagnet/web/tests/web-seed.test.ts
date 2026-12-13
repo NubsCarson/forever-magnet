@@ -15,6 +15,7 @@ const chainArchive = await import("../app/chain-archive.ts");
 const metainfo = await import("../app/metainfo.ts");
 const publisher = await import("../app/publisher.ts");
 const webSeed = await import("../app/web-seed.ts");
+const webSeedPanel = await import("../app/web-seed-panel.tsx");
 
 const SOURCE_SIG = "4".repeat(88);
 const MANIFEST_SIG = "5".repeat(88);
@@ -277,4 +278,200 @@ test("buildSingleSessionTorrent fails closed when infoBytes is missing or tamper
     () => webSeed.buildSingleSessionTorrent({ ...archive, info_hash: "0".repeat(40) }),
     /BitTorrent v1 piece hashes/,
   );
+});
+
+async function makeV6Archive(payload: Buffer<ArrayBuffer>, pieceLength = 300001) {
+  const gw = "https://gateway.solanainternet.com";
+  const signal = new AbortController().signal;
+  const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const pieces: Buffer[] = [];
+  for (let start = 0; start < payload.length; start += pieceLength) {
+    pieces.push(createHash("sha1").update(payload.subarray(start, start + pieceLength)).digest());
+  }
+  const info = Buffer.concat([
+    Buffer.from(`d6:lengthi${payload.length}e4:name8:file.bin12:piece lengthi${pieceLength}e6:pieces${pieces.length * 20}:`),
+    ...pieces,
+    Buffer.from("e"),
+  ]);
+  const infoHash = createHash("sha1").update(info).digest("hex");
+  const infoIndex = Buffer.from(JSON.stringify([{ id: SOURCE_SIG, sha256: sha256(info) }]));
+  const index = { id: "3".repeat(88), sha256: sha256(infoIndex) };
+  const manifest = Buffer.from(JSON.stringify({
+    name: "file.bin",
+    mime: "application/octet-stream",
+    bytes: payload.length,
+    sha256: sha256(payload),
+    version: 6,
+    torrent: { info_bytes: info.length, info_hash: infoHash, index },
+    paths: {
+      "payload.bin": {
+        chunked: {
+          version: 1,
+          bytes: payload.length,
+          chunkBytes: metainfo.BLOCK_SIZE,
+          index: { id: "2".repeat(88), sha256: "b".repeat(64) },
+        },
+      },
+    },
+  }));
+  const originalFetch = globalThis.fetch;
+  const settings = gateway.connectionSettings;
+  try {
+    gateway.applyConnectionSettings({ ...settings, gateway: gw, fallbacks: [] });
+    globalThis.fetch = async (input) => {
+      const signature = String(input).split("/").pop();
+      const data = signature === index.id ? infoIndex : signature === SOURCE_SIG ? info : null;
+      return Response.json({ signature, data: data?.toString("base64") });
+    };
+    const archive = await chainArchive.readArchiveManifest(mockReader, MANIFEST_SIG, manifest, signal);
+    return { archive, info, infoHash, gw };
+  } finally {
+    globalThis.fetch = originalFetch;
+    gateway.applyConnectionSettings(settings);
+  }
+}
+
+test("fetchVerifiedSiteTorrent downloads verified v6 .torrent without fetching payload chunks", async () => {
+  const payload = Buffer.alloc(600_050, "v6-fast-torrent");
+  const { archive, info, infoHash, gw } = await makeV6Archive(payload);
+  const siteUrl = `${gw}/site/${MANIFEST_SIG}/payload.bin`;
+  const torrentUrl = `${gw}/torrent/${MANIFEST_SIG}.torrent`;
+  const trackerUrl = `${gw}/announce/${MANIFEST_SIG}`;
+  const hosted = Buffer.concat([
+    Buffer.from(`d8:announce${trackerUrl.length}:${trackerUrl}4:info`),
+    info,
+    Buffer.from(`8:url-listl${siteUrl.length}:${siteUrl}ee`),
+  ]);
+
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  try {
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      assert.equal(url, torrentUrl, "must fetch only /torrent/<sig>.torrent and never payload chunks");
+      return new Response(hosted, { status: 200 });
+    };
+    const verified = await webSeed.fetchVerifiedSiteTorrent(archive, gw, new AbortController().signal);
+    assert.deepEqual(requested, [torrentUrl]);
+    assert.equal(verified.url, torrentUrl);
+    assert.equal(verified.tracker, true);
+    assert.deepEqual(verified.bytes, hosted);
+    const decoded = metainfo.readMetainfo(verified.bytes);
+    assert.equal(bytesToHex(sha1(decoded.infoBytes)), infoHash);
+    assert.deepEqual(decoded.metadata["url-list"], [Buffer.from(siteUrl)]);
+    assert.deepEqual(decoded.metadata.announce, Buffer.from(trackerUrl));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("fetchVerifiedSiteTorrent rejects infohash mismatch and tampered gateway .torrent bytes", async () => {
+  const payload = Buffer.alloc(310_000, "v6-tamper-check");
+  const { archive, info, gw } = await makeV6Archive(payload);
+  const siteUrl = `${gw}/site/${MANIFEST_SIG}/payload.bin`;
+  const badInfo = Buffer.from(info);
+  const nameOffset = badInfo.indexOf("file.bin");
+  badInfo[nameOffset] = 0x58; // "Xile.bin" changes SHA-1(bencode(info))
+  const mismatched = Buffer.concat([
+    Buffer.from("d4:info"),
+    badInfo,
+    Buffer.from(`8:url-listl${siteUrl.length}:${siteUrl}ee`),
+  ]);
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(mismatched, { status: 200 });
+    await assert.rejects(
+      webSeed.fetchVerifiedSiteTorrent(archive, gw, new AbortController().signal),
+      /infohash does not match/,
+    );
+
+    const wrongSeed = Buffer.concat([
+      Buffer.from("d4:info"),
+      info,
+      Buffer.from(`8:url-listl${siteUrl.length + 6}:${siteUrl}/other` + "ee"),
+    ]);
+    globalThis.fetch = async () => new Response(wrongSeed, { status: 200 });
+    await assert.rejects(
+      webSeed.fetchVerifiedSiteTorrent(archive, gw, new AbortController().signal),
+      /web seed/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("createPieceVerifier verifies across arbitrary chunk boundaries and rejects corruption or length errors", () => {
+  const payload = Buffer.alloc(100);
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 37 + 11) & 0xff;
+  const pieceLength = 30;
+  const pieceDigests: Buffer[] = [];
+  for (let offset = 0; offset < payload.length; offset += pieceLength) {
+    pieceDigests.push(createHash("sha1").update(payload.subarray(offset, offset + pieceLength)).digest());
+  }
+  const concatHashes = Buffer.concat(pieceDigests);
+  const hexHashes = pieceDigests.map((buf) => ({ sha1: buf.toString("hex") }));
+
+  // Arbitrary splits crossing piece boundaries, including a chunk spanning 2 boundaries and a short final piece.
+  const splits = [0, 10, 35, 70, 88, 100];
+  for (const expected of [concatHashes, hexHashes]) {
+    const verifier = metainfo.createPieceVerifier(payload.length, pieceLength, expected);
+    for (let i = 0; i < splits.length - 1; i++) {
+      verifier.update(payload.subarray(splits[i], splits[i + 1]));
+    }
+    verifier.finish();
+  }
+
+  // Corrupted byte in piece 2 fails immediately when piece 2 completes.
+  const corrupted = Buffer.from(payload);
+  corrupted[45] = (corrupted[45] ?? 0) ^ 0xff;
+  const corruptVerifier = metainfo.createPieceVerifier(
+    corrupted.length,
+    pieceLength,
+    concatHashes,
+    (piece) => `Corrupt piece ${piece}`,
+  );
+  corruptVerifier.update(corrupted.subarray(0, 40));
+  assert.throws(() => corruptVerifier.update(corrupted.subarray(40, 75)), /Corrupt piece 2/);
+
+  // Truncated stream fails on finish().
+  const shortVerifier = metainfo.createPieceVerifier(payload.length, pieceLength, concatHashes);
+  shortVerifier.update(payload.subarray(0, 90));
+  assert.throws(() => shortVerifier.finish(), /before all torrent pieces/);
+
+  // Oversized stream fails on update().
+  const overVerifier = metainfo.createPieceVerifier(payload.length, pieceLength, concatHashes);
+  assert.throws(() => overVerifier.update(Buffer.alloc(101)), /exceeded its expected byte length/);
+});
+
+test("siteSource fallback settles cleanly to unavailable when siteTorrentSource rejects or AbortSignal.timeout throws", async () => {
+  const payload = Buffer.alloc(64_000, "v6-fallback");
+  const { archive, gw } = await makeV6Archive(payload);
+
+  // 1. Direct rejection settles cleanly instead of hanging in checking state.
+  assert.deepEqual(
+    await webSeedPanel.settleSiteSource(Promise.reject(new TypeError("AbortSignal.timeout is not a function"))),
+    { status: "unavailable" },
+  );
+  assert.deepEqual(
+    await webSeedPanel.settleSiteSource(Promise.resolve(undefined)),
+    { status: "unavailable" },
+  );
+  assert.deepEqual(
+    await webSeedPanel.settleSiteSource(Promise.resolve({ url: `${gw}/torrent/${MANIFEST_SIG}.torrent`, tracker: true })),
+    { status: "ready", url: `${gw}/torrent/${MANIFEST_SIG}.torrent`, tracker: true },
+  );
+
+  // 2. siteTorrentSource catches missing/throwing AbortSignal.timeout and settles to undefined.
+  const originalTimeout = AbortSignal.timeout;
+  try {
+    (AbortSignal as unknown as { timeout: unknown }).timeout = () => {
+      throw new TypeError("AbortSignal.timeout is unavailable");
+    };
+    const source = await webSeed.siteTorrentSource(archive, gw, new AbortController().signal);
+    assert.equal(source, undefined);
+  } finally {
+    AbortSignal.timeout = originalTimeout;
+  }
 });

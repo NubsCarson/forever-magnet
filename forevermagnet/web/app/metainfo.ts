@@ -120,22 +120,62 @@ export async function torrentFileInfoHash(metadata: Blob, signal: AbortSignal) {
   return infoHash;
 }
 
+export function createPieceVerifier(
+  totalBytes: number,
+  pieceLength: number,
+  expectedHashes: Uint8Array | readonly PieceHash[],
+  onMismatch = (piece: number) => `Torrent piece ${piece} failed verification.`,
+) {
+  if (!Number.isSafeInteger(totalBytes) || totalBytes < 0 || !Number.isSafeInteger(pieceLength) || pieceLength < 1) {
+    throw new Error("Invalid torrent piece parameters.");
+  }
+  let digest = sha1.create();
+  let piece = 0;
+  let received = 0;
+  let remaining = Math.min(pieceLength, totalBytes);
+
+  return {
+    update(chunk: Uint8Array) {
+      if (received + chunk.length > totalBytes) {
+        throw new Error("The payload exceeded its expected byte length.");
+      }
+      for (let cursor = 0; cursor < chunk.length;) {
+        const take = Math.min(chunk.length - cursor, remaining);
+        digest.update(chunk.subarray(cursor, cursor + take));
+        cursor += take;
+        received += take;
+        remaining -= take;
+        if (remaining === 0) {
+          const actual = digest.digest();
+          const matches = expectedHashes instanceof Uint8Array
+            ? expectedHashes.length >= (piece + 1) * 20
+              && Buffer.from(actual).equals(expectedHashes.subarray(piece * 20, (piece + 1) * 20))
+            : bytesToHex(actual) === expectedHashes[piece]?.sha1;
+          if (!matches) throw new Error(onMismatch(piece + 1));
+          piece++;
+          digest = sha1.create();
+          remaining = Math.min(pieceLength, totalBytes - received);
+        }
+      }
+    },
+    finish() {
+      if (received !== totalBytes) {
+        throw new Error("The payload ended before all torrent pieces were verified.");
+      }
+    },
+  };
+}
+
 export async function matchTorrent(metadata: Blob, file: Blob, signal: AbortSignal) {
   const { info, infoBytes, infoHash } = await readMetainfoFile(metadata, signal);
   const { rootName, pieceLength, pieceHashes } = torrentLayout(info, file.size);
-  const count = pieceHashes.length / 20;
-  for (let index = 0; index < count; index++) {
-    const start = index * pieceLength;
-    const end = Math.min(start + pieceLength, file.size);
-    const hash = sha1.create();
-    for (let offset = start; offset < end; offset += BLOCK_SIZE) {
-      signal.throwIfAborted();
-      hash.update(new Uint8Array(await file.slice(offset, Math.min(offset + BLOCK_SIZE, end)).arrayBuffer()));
-    }
-    if (!Buffer.from(hash.digest()).equals(pieceHashes.subarray(index * 20, (index + 1) * 20))) {
-      throw new Error(`The selected file does not match torrent piece ${index + 1}.`);
-    }
+  const pieces = createPieceVerifier(file.size, pieceLength, pieceHashes,
+    (piece) => `The selected file does not match torrent piece ${piece}.`);
+  for (let offset = 0; offset < file.size; offset += BLOCK_SIZE) {
+    signal.throwIfAborted();
+    pieces.update(new Uint8Array(await file.slice(offset, Math.min(offset + BLOCK_SIZE, file.size)).arrayBuffer()));
   }
   signal.throwIfAborted();
+  pieces.finish();
   return { infoBytes, name: rootName, torrent: { info_bytes: infoBytes.length, info_hash: infoHash } };
 }
