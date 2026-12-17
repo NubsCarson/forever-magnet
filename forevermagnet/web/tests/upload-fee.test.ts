@@ -28,13 +28,20 @@ const { catalogReference, catalogSigner, indexReference } = await import("../app
 const { archiveObjects, BLOCK_SIZE, directFeeFinalizer, planForFeeReview, prepareArchive, writeArchiveObjects } =
   await import("../app/publisher.ts");
 const { downloadChainFile, isSolanaSignature, readArchiveManifest } = await import("../app/chain-archive.ts");
-const { completeArchiveUpload, fundAndPublish, pendingArchive, quoteUpload, recoverUpload } = await import("../app/upload-fee.ts");
+const { completeArchiveUpload, deriveWeightsTokenAta, fundAndPublish, parseWeightsAtaAccount, pendingArchive, quoteUpload, readWeightsFeeDiscount, recoverUpload } =
+  await import("../app/upload-fee.ts");
 const {
+  applyWeightsFeeDiscount,
   calculateUploadFeeLamports,
   DEFAULT_SERVICE_FEE_RECIPIENT,
   paidUploadKey,
   resolveCliUploadFee,
+  resolveWeightsFeeDiscount,
   uploadFeeRecipient,
+  WEIGHTS_TIER_FREE_RAW,
+  WEIGHTS_TIER_HALF_RAW,
+  WEIGHTS_TOKEN_MINT,
+  WEIGHTS_TOKEN_PROGRAM_ID,
 } = await import("../app/upload-fee-config.ts");
 
 function makeLocalSigner(keypair: Keypair): WalletSigner {
@@ -156,12 +163,15 @@ test("directFeeFinalizer rejects invalid, self, or system recipients", async () 
   await assert.rejects(directFeeFinalizer(signer, { recipient: DEFAULT_SERVICE_FEE_RECIPIENT, lamports: 0 }), /positive/);
 });
 
-test("CLI --help documents --no-fee and omits removed workspace commands", () => {
+test("CLI --help documents --no-fee, $WEIGHTS tiers, and omits removed workspace commands", () => {
   const scriptPath = fileURLToPath(new URL("../scripts/forever-magnet.ts", import.meta.url));
   const output = execFileSync(process.execPath, ["--import", "tsx", scriptPath, "--help"], { encoding: "utf8" });
   assert.match(output, /--no-fee/);
   assert.match(output, /FM_NO_FEE=1/);
   assert.match(output, /USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7/);
+  assert.match(output, /9vv3fTog9tHyUV14QyxoRf1zT8WaerH7pLfCbYj6pump/);
+  assert.match(output, /100k\+/);
+  assert.match(output, /1M\+/);
   assert.doesNotMatch(output, /\bworkspace\b/i);
 });
 
@@ -392,5 +402,217 @@ test("no web app source files hardcode maxSupportedTransactionVersion: 0", async
   for (const file of tsFiles) {
     const text = await readFile(path.join(appDir, file), "utf8");
     assert.doesNotMatch(text, /maxSupportedTransactionVersion\s*:\s*0\b/, `Found txv0 hardcode in ${file}`);
+  }
+});
+
+test("$WEIGHTS holder fee tiers apply 0%, 50% (100k+), and 100% (1M+) discounts on Forever Magnet uploads", async () => {
+  assert.equal(resolveWeightsFeeDiscount(0n).discountPercent, 0);
+  assert.equal(resolveWeightsFeeDiscount(WEIGHTS_TIER_HALF_RAW - 1n).discountPercent, 0);
+  assert.equal(resolveWeightsFeeDiscount(WEIGHTS_TIER_HALF_RAW).discountPercent, 50);
+  assert.equal(resolveWeightsFeeDiscount(WEIGHTS_TIER_FREE_RAW - 1n).discountPercent, 50);
+  assert.equal(resolveWeightsFeeDiscount(WEIGHTS_TIER_FREE_RAW).discountPercent, 100);
+
+  assert.equal(applyWeightsFeeDiscount(5_000_000, 0), 5_000_000);
+  assert.equal(applyWeightsFeeDiscount(5_000_000, 50), 2_500_000);
+  assert.equal(applyWeightsFeeDiscount(5_000_000, 100), 0);
+
+  assert.deepEqual(resolveCliUploadFee(1024 * 1024, { env: {}, discountPercent: 50 }), {
+    recipient: DEFAULT_SERVICE_FEE_RECIPIENT,
+    lamports: 2_500_000,
+  });
+  assert.equal(resolveCliUploadFee(1024 * 1024, { env: {}, discountPercent: 100 }), null);
+
+  const owner = Keypair.generate();
+  const unlockSignature = new Uint8Array(64).fill(9);
+  const wallet: ConnectedWallet = {
+    name: "Test Holder Wallet",
+    address: owner.publicKey.toBase58(),
+    provider: {
+      publicKey: owner.publicKey,
+      signTransaction: async (tx) => tx,
+      signMessage: async () => ({ signature: unlockSignature }),
+    },
+  };
+
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  };
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const prevLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "location", {
+    value: { hostname: "127.0.0.1", origin: "http://127.0.0.1:4173", protocol: "http:" },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    value: { locks: { request: async (_name: string, _opts: unknown, cb: () => Promise<unknown>) => cb() } },
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    const signal = new AbortController().signal;
+    const block = new Uint8Array(BLOCK_SIZE).fill(21);
+    const file = new File([block, block, Uint8Array.of(9, 8, 7)], "holder.bin");
+    const prepared = await prepareArchive(file, { signal });
+    const streamId = `${prepared.infoHash}:${prepared.sha256}:site-chunks-v1`;
+    const objects = archiveObjects(prepared);
+    const baseFee = calculateUploadFeeLamports(file.size);
+
+    const makeTokenAccount = (rawAmount: bigint) => {
+      const data = Buffer.alloc(170);
+      new PublicKey(WEIGHTS_TOKEN_MINT).toBuffer().copy(data, 0);
+      owner.publicKey.toBuffer().copy(data, 32);
+      data.writeBigUInt64LE(rawAmount, 64);
+      data[108] = 1; // Initialized
+      return { owner: new PublicKey(WEIGHTS_TOKEN_PROGRAM_ID), data, lamports: 2_039_280, executable: false };
+    };
+
+    const expectedAta = deriveWeightsTokenAta(owner.publicKey);
+    const makeRpc = (rawWeightsAmount: bigint) => ({
+      rpcEndpoint: "http://127.0.0.1:4173",
+      getAccountInfo: async () => ({ owner: new PublicKey(FEATURE_PROGRAM_ID), data: Buffer.from([1]) }),
+      getMultipleAccountsInfo: async (pubkeys: PublicKey[]) => {
+        assert.equal(pubkeys.length, 5);
+        assert.equal(pubkeys[4]?.toBase58(), expectedAta.toBase58());
+        return [null, null, null, null, rawWeightsAmount > 0n ? makeTokenAccount(rawWeightsAmount) : null];
+      },
+      getMinimumBalanceForRentExemption: async () => 1_000,
+      getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 120 }),
+      getLatestBlockhashAndContext: async () => ({
+        context: { slot: 50 },
+        value: { blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 120 },
+      }),
+      getFeeForMessage: async () => ({ value: 5_000 }),
+      getBalance: async () => 0,
+      sendRawTransaction: async () => "5".repeat(88),
+      getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "finalized", err: null }] }),
+    }) as unknown as Connection;
+
+    // 100k $WEIGHTS -> 50% off app fee
+    const halfQuote = await quoteUpload(makeRpc(WEIGHTS_TIER_HALF_RAW), wallet, streamId, file.size, objects, signal, null);
+    assert.equal(halfQuote.feeDiscountPercent, 50);
+    assert.equal(halfQuote.appFeeLamports, Math.floor(baseFee / 2));
+    assert.equal(halfQuote.baseAppFeeLamports, baseFee);
+
+    // 1M $WEIGHTS -> 100% off (0 SOL app fee) and omits SystemProgram.transfer on finalization
+    const freeRpc = makeRpc(WEIGHTS_TIER_FREE_RAW);
+    const freeQuote = await quoteUpload(freeRpc, wallet, streamId, file.size, objects, signal, null);
+    assert.equal(freeQuote.feeDiscountPercent, 100);
+    assert.equal(freeQuote.appFeeLamports, 0);
+    assert.equal(freeQuote.fundingLamports, halfQuote.fundingLamports - halfQuote.appFeeLamports);
+
+    let finalTxInstructions = -1;
+    const session: ArchivePublishSession = {};
+    const sig = await fundAndPublish(freeRpc, wallet, makeLocalSigner(owner), streamId, freeQuote, session, signal, async (upload) => {
+      return upload.writeFinal(async (rpc, signer, signFinal) => {
+        const blockInfo = await rpc.getLatestBlockhash();
+        const tx = makeFinalizerTx(signer.publicKey);
+        tx.recentBlockhash = blockInfo.blockhash;
+        await signFinal(tx);
+        finalTxInstructions = tx.instructions.length;
+        assert.ok(tx.instructions.every(({ programId }) => !programId.equals(SystemProgram.programId)));
+        return utils.bytes.bs58.encode(tx.signature!);
+      });
+    });
+    assert.ok(sig);
+    assert.equal(finalTxInstructions, 1);
+
+    // parseWeightsAtaAccount validates Token-2022 program owner, mint, wallet owner, initialized state, and u64 LE amount
+    const token2022Program = new PublicKey(WEIGHTS_TOKEN_PROGRAM_ID);
+    const classicTokenProgram = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+    const valid165 = Buffer.alloc(165);
+    new PublicKey(WEIGHTS_TOKEN_MINT).toBuffer().copy(valid165, 0);
+    owner.publicKey.toBuffer().copy(valid165, 32);
+    valid165.writeBigUInt64LE(WEIGHTS_TIER_HALF_RAW, 64);
+    valid165[108] = 1;
+    assert.equal(parseWeightsAtaAccount({ owner: token2022Program, data: valid165 }, owner.publicKey), WEIGHTS_TIER_HALF_RAW);
+
+    // Non-zero byteOffset Uint8Array view and frozen state (2) still parse cleanly
+    const padded = new Uint8Array(180);
+    padded.set(valid165, 8);
+    padded[8 + 108] = 2;
+    assert.equal(
+      parseWeightsAtaAccount({ owner: token2022Program, data: padded.subarray(8, 8 + 170) }, owner.publicKey),
+      WEIGHTS_TIER_HALF_RAW,
+    );
+
+    // Reject null, wrong program owner, wrong mint, wrong owner, uninitialized, and truncated accounts
+    assert.equal(parseWeightsAtaAccount(null, owner.publicKey), 0n);
+    assert.equal(parseWeightsAtaAccount({ owner: classicTokenProgram, data: valid165 }, owner.publicKey), 0n);
+    const wrongMint = Buffer.from(valid165);
+    Keypair.generate().publicKey.toBuffer().copy(wrongMint, 0);
+    assert.equal(parseWeightsAtaAccount({ owner: token2022Program, data: wrongMint }, owner.publicKey), 0n);
+    const wrongOwner = Buffer.from(valid165);
+    Keypair.generate().publicKey.toBuffer().copy(wrongOwner, 32);
+    assert.equal(parseWeightsAtaAccount({ owner: token2022Program, data: wrongOwner }, owner.publicKey), 0n);
+    const uninitialized = Buffer.from(valid165);
+    uninitialized[108] = 0;
+    assert.equal(parseWeightsAtaAccount({ owner: token2022Program, data: uninitialized }, owner.publicKey), 0n);
+    assert.equal(parseWeightsAtaAccount({ owner: token2022Program, data: valid165.subarray(0, 164) }, owner.publicKey), 0n);
+
+    // readWeightsFeeDiscount uses non-indexed getAccountInfo and fails safe on RPC errors
+    const halfLookup = await readWeightsFeeDiscount(
+      {
+        getAccountInfo: async (pubkey) => {
+          assert.equal(pubkey.toBase58(), expectedAta.toBase58());
+          return makeTokenAccount(WEIGHTS_TIER_HALF_RAW) as never;
+        },
+      },
+      owner.publicKey,
+    );
+    assert.equal(halfLookup.checked, true);
+    assert.equal(halfLookup.discountPercent, 50);
+
+    const errLookup = await readWeightsFeeDiscount(
+      {
+        getAccountInfo: async () => {
+          throw new Error("rpc unavailable");
+        },
+      },
+      owner.publicKey,
+    );
+    assert.equal(errLookup.checked, false);
+    assert.equal(errLookup.discountPercent, 0);
+
+    // Self-recipient (owner === uploadFeeRecipient) pays 0 app fee even with 0 $WEIGHTS
+    const recipientKey = new PublicKey(uploadFeeRecipient);
+    const selfWallet: ConnectedWallet = {
+      name: "Treasury Wallet",
+      address: uploadFeeRecipient,
+      provider: {
+        publicKey: recipientKey,
+        signTransaction: async (tx) => tx,
+        signMessage: async () => ({ signature: new Uint8Array(64).fill(11) }),
+      },
+    };
+    const selfAta = deriveWeightsTokenAta(recipientKey);
+    const selfRpc = {
+      rpcEndpoint: "http://127.0.0.1:4173",
+      getAccountInfo: async () => ({ owner: new PublicKey(FEATURE_PROGRAM_ID), data: Buffer.from([1]) }),
+      getMultipleAccountsInfo: async (pubkeys: PublicKey[]) => {
+        assert.equal(pubkeys[4]?.toBase58(), selfAta.toBase58());
+        return [null, null, null, null, null];
+      },
+      getMinimumBalanceForRentExemption: async () => 1_000,
+      getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 120 }),
+      getFeeForMessage: async () => ({ value: 5_000 }),
+      getBalance: async () => 0,
+    } as unknown as Connection;
+    const selfQuote = await quoteUpload(selfRpc, selfWallet, streamId, file.size, objects, signal, null);
+    assert.equal(selfQuote.appFeeLamports, 0);
+    assert.equal(selfQuote.feeDiscountPercent, 0);
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+    if (prevLocation) Object.defineProperty(globalThis, "location", prevLocation);
+    else delete (globalThis as Record<string, unknown>).location;
+    if (prevNavigator) Object.defineProperty(globalThis, "navigator", prevNavigator);
+    else delete (globalThis as Record<string, unknown>).navigator;
   }
 });

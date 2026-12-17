@@ -5,6 +5,48 @@ export const DEFAULT_SERVICE_FEE_RECIPIENT = "USA8NNstrV9SpjqhGXpnPJNhEJsRF835Lb
 export const SERVICE_FEE_LAMPORTS_PER_MIB = 5_000_000n;
 export const BYTES_PER_MIB = 1024n * 1024n;
 
+export const WEIGHTS_TOKEN_MINT = "9vv3fTog9tHyUV14QyxoRf1zT8WaerH7pLfCbYj6pump";
+export const WEIGHTS_TOKEN_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+export const WEIGHTS_TOKEN_DECIMALS = 6;
+export const WEIGHTS_TIER_HALF_TOKENS = 100_000;
+export const WEIGHTS_TIER_FREE_TOKENS = 1_000_000;
+export const WEIGHTS_TIER_HALF_RAW = BigInt(WEIGHTS_TIER_HALF_TOKENS) * 1_000_000n;
+export const WEIGHTS_TIER_FREE_RAW = BigInt(WEIGHTS_TIER_FREE_TOKENS) * 1_000_000n;
+
+export type WeightsFeeDiscountPercent = 0 | 50 | 100;
+
+export interface WeightsFeeDiscount {
+  readonly checked: boolean;
+  readonly rawBalance: bigint;
+  readonly uiBalance: number;
+  readonly discountPercent: WeightsFeeDiscountPercent;
+}
+
+export function resolveWeightsFeeDiscount(rawBalance: bigint, checked = true): WeightsFeeDiscount {
+  const safeRaw = rawBalance > 0n ? rawBalance : 0n;
+  const discountPercent: WeightsFeeDiscountPercent = safeRaw >= WEIGHTS_TIER_FREE_RAW
+    ? 100
+    : safeRaw >= WEIGHTS_TIER_HALF_RAW
+      ? 50
+      : 0;
+  return {
+    checked,
+    rawBalance: safeRaw,
+    uiBalance: Number(safeRaw) / 10 ** WEIGHTS_TOKEN_DECIMALS,
+    discountPercent,
+  };
+}
+
+export function applyWeightsFeeDiscount(baseLamports: number, discountPercent: WeightsFeeDiscountPercent): number {
+  if (!Number.isSafeInteger(baseLamports) || baseLamports < 0) {
+    throw new Error("Base fee lamports must be a nonnegative whole number.");
+  }
+  if (discountPercent === 100) return 0;
+  if (discountPercent === 50) return Math.floor(baseLamports / 2);
+  return baseLamports;
+}
+
 export interface DirectUploadFee {
   readonly recipient: string;
   readonly lamports: number;
@@ -32,14 +74,20 @@ export function resolveCliUploadFee(originalBytes: number, options: {
   noFee?: boolean;
   env?: Readonly<Record<string, string | undefined>>;
   recipient?: string;
+  discountPercent?: WeightsFeeDiscountPercent;
 } = {}): DirectUploadFee | null {
   const env = options.env ?? {};
   if (options.noFee || isNoFeeEnv(env.FM_NO_FEE)) return null;
+  const lamports = applyWeightsFeeDiscount(
+    calculateUploadFeeLamports(originalBytes),
+    options.discountPercent ?? 0,
+  );
+  if (lamports <= 0) return null;
   const recipient = options.recipient?.trim()
     || env.FM_SERVICE_FEE_RECIPIENT?.trim()
     || env.VITE_FM_SERVICE_FEE_RECIPIENT?.trim()
     || DEFAULT_SERVICE_FEE_RECIPIENT;
-  return { recipient, lamports: calculateUploadFeeLamports(originalBytes) };
+  return { recipient, lamports };
 }
 
 export function paidUploadKey(wallet: ConnectedWallet) {

@@ -2,7 +2,7 @@
 
 > Modified for Forever Magnet to use wallet-signed browser publication and align the reference Rust gateway fee to 0.005 SOL/MiB (with `FM_NO_FEE=1` opt-out).
 
-The [static frontend](web/HOSTING.md) prepares a local file or a public single-file v1 torrent, checks its contents and presents a fee review. The connected wallet approves publication. Small archives can compress blocks with WebAssembly. The production browser stores larger files as indexed raw chunks for HTTP range downloads. The archive reader verifies the reconstructed bytes before saving.
+The [static frontend](web/HOSTING.md) prepares a local file or a public single-file v1 torrent, checks its contents and presents a fee review. Paid browser and CLI uploads default to `0.005 SOL / MiB` to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7`, with automatic `$WEIGHTS` (`9vv3fTog9tHyUV14QyxoRf1zT8WaerH7pLfCbYj6pump`, Token-2022) holder tiers: `100k+` gets `50% off` and `1M+` pays `0 SOL` app fee. The connected wallet approves publication. Small archives can compress blocks with WebAssembly. The production browser stores larger files as indexed raw chunks for HTTP range downloads. The archive reader verifies the reconstructed bytes before saving.
 
 The optional .torrent attachment preserves the infohash of a matching public single-file v1 torrent. Open **Content** to download individual files from older multi-file archives.
 

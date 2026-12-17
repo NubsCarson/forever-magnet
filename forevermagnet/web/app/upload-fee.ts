@@ -9,7 +9,19 @@ import { Buffer } from "buffer";
 import { appEnvironment, isLoopback } from "./gateway.ts";
 import { isRecord, isUnknownArray } from "./validation.ts";
 import type { ConnectedWallet, WalletTransaction } from "./publisher.ts";
-import { burnerUnlockMessage, calculateUploadFeeLamports, uploadFeeRecipient, paidUploadKey } from "./upload-fee-config.ts";
+import {
+  applyWeightsFeeDiscount,
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  burnerUnlockMessage,
+  calculateUploadFeeLamports,
+  paidUploadKey,
+  resolveWeightsFeeDiscount,
+  uploadFeeRecipient,
+  WEIGHTS_TOKEN_MINT,
+  WEIGHTS_TOKEN_PROGRAM_ID,
+  type WeightsFeeDiscount,
+  type WeightsFeeDiscountPercent,
+} from "./upload-fee-config.ts";
 
 const USER_STATE_SPACE = 1_146;
 const SESSION_RENT_BUDGET_SPACE = 94;
@@ -20,6 +32,9 @@ type TrackedBlockhash = BlockhashWithExpiryBlockHeight & { observedSlot: number 
 
 interface UploadCosts {
   appFeeLamports: number;
+  baseAppFeeLamports?: number;
+  feeDiscountPercent?: WeightsFeeDiscountPercent;
+  weightsBalance?: number;
   fundingLamports: number;
   retainedRentLamports: number;
   recipient: string;
@@ -66,10 +81,17 @@ function validTransaction(value: unknown): value is PendingTransaction | undefin
     && (value.observedSlot === undefined || nonnegativeInteger(value.observedSlot)));
 }
 
+function validDiscountPercent(value: unknown): value is WeightsFeeDiscountPercent | undefined {
+  return value === undefined || value === 0 || value === 50 || value === 100;
+}
+
 function isUploadState(state: unknown): state is UploadState {
   return isRecord(state) && typeof state.archive === "string" && !!state.archive && typeof state.burner === "string"
     && typeof state.recipient === "string" && typeof state.funded === "boolean"
-    && nonnegativeInteger(state.appFeeLamports) && state.appFeeLamports > 0 && nonnegativeInteger(state.fundingLamports)
+    && nonnegativeInteger(state.appFeeLamports) && nonnegativeInteger(state.fundingLamports)
+    && (state.baseAppFeeLamports === undefined || nonnegativeInteger(state.baseAppFeeLamports))
+    && validDiscountPercent(state.feeDiscountPercent)
+    && (state.weightsBalance === undefined || (typeof state.weightsBalance === "number" && Number.isFinite(state.weightsBalance) && state.weightsBalance >= 0))
     && nonnegativeInteger(state.retainedRentLamports) && (state.journalId === undefined || typeof state.journalId === "string")
     && (state.payloadTxVersion === undefined || state.payloadTxVersion === "v1")
     && (state.seededManifest === undefined || typeof state.seededManifest === "boolean")
@@ -77,6 +99,50 @@ function isUploadState(state: unknown): state is UploadState {
     && (state.receipt === undefined || (typeof state.receipt === "string" && !!state.receipt))
     && isUnknownArray(state.receipts) && state.receipts.every(id => id === null || typeof id === "string")
     && validTransaction(state.funding) && validTransaction(state.final) && validTransaction(state.refund);
+}
+
+export function deriveWeightsTokenAta(owner: PublicKey): PublicKey {
+  const mint = new PublicKey(WEIGHTS_TOKEN_MINT);
+  const tokenProgram = new PublicKey(WEIGHTS_TOKEN_PROGRAM_ID);
+  const associatedProgram = new PublicKey(ASSOCIATED_TOKEN_PROGRAM_ID);
+  return PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), tokenProgram.toBuffer(), mint.toBuffer()],
+    associatedProgram,
+  )[0];
+}
+
+export function parseWeightsAtaAccount(
+  account: { readonly owner: PublicKey; readonly data: Uint8Array } | null | undefined,
+  owner: PublicKey,
+): bigint {
+  if (!account) return 0n;
+  const tokenProgram = new PublicKey(WEIGHTS_TOKEN_PROGRAM_ID);
+  if (!account.owner.equals(tokenProgram)) return 0n;
+  const data = account.data;
+  if (!data || data.byteLength < 165 || data[108] === 0) return 0n;
+  const mintBytes = new PublicKey(WEIGHTS_TOKEN_MINT).toBytes();
+  const ownerBytes = owner.toBytes();
+  for (let i = 0; i < 32; i++) {
+    if (data[i] !== mintBytes[i] || data[32 + i] !== ownerBytes[i]) return 0n;
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return view.getBigUint64(64, true);
+}
+
+export async function readWeightsFeeDiscount(
+  connection: Pick<Connection, "getAccountInfo">,
+  owner: PublicKey,
+): Promise<WeightsFeeDiscount> {
+  if (typeof connection.getAccountInfo !== "function") {
+    return resolveWeightsFeeDiscount(0n, false);
+  }
+  try {
+    const ata = deriveWeightsTokenAta(owner);
+    const info = await connection.getAccountInfo(ata, "confirmed");
+    return resolveWeightsFeeDiscount(parseWeightsAtaAccount(info, owner), true);
+  } catch {
+    return resolveWeightsFeeDiscount(0n, false);
+  }
 }
 
 function readUpload(wallet: ConnectedWallet): UploadState | null {
@@ -148,26 +214,34 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
     }
     return { ...identity, resume: true, ...(stored.journalId ? { journalId: stored.journalId } : {}),
       appFeeLamports: stored.appFeeLamports, fundingLamports: stored.fundingLamports,
+      ...(stored.baseAppFeeLamports !== undefined ? { baseAppFeeLamports: stored.baseAppFeeLamports } : {}),
+      ...(stored.feeDiscountPercent !== undefined ? { feeDiscountPercent: stored.feeDiscountPercent } : {}),
+      ...(stored.weightsBalance !== undefined ? { weightsBalance: stored.weightsBalance } : {}),
       retainedRentLamports: stored.retainedRentLamports, recipient: stored.recipient,
       ...(stored.payloadTxVersion === "v1" ? { payloadTxVersion: "v1" } : {}) };
   }
 
   const payloadProfile = await resolveTxProfile(connection, burner);
-  const appFeeLamports = calculateUploadFeeLamports(originalBytes);
+  const baseAppFeeLamports = calculateUploadFeeLamports(originalBytes);
   const owner = new PublicKey(wallet.address);
+  const weightsAta = deriveWeightsTokenAta(owner);
   const { getCodeAccountPda, getUserInventoryPda, getUserPda, PROGRAM_ID } = await import("@iqlabs-official/solana-sdk/contract");
   const accounts = [getCodeAccountPda(burner.publicKey), getUserInventoryPda(burner.publicKey), getUserPda(burner.publicKey)];
   const [existing, systemRent, sessionRent, networkFee, available] = await Promise.all([
-    connection.getMultipleAccountsInfo([...accounts, recipient]),
+    connection.getMultipleAccountsInfo([...accounts, recipient, weightsAta]),
     connection.getMinimumBalanceForRentExemption(0),
     connection.getMinimumBalanceForRentExemption(SESSION_RENT_BUDGET_SPACE),
     transferFee(connection, burner.publicKey, owner),
     connection.getBalance(burner.publicKey, "finalized"),
   ]);
   signal.throwIfAborted();
+  const weightsDiscount = resolveWeightsFeeDiscount(parseWeightsAtaAccount(existing[4], owner), existing.length >= 5);
+  const appFeeLamports = owner.equals(recipient)
+    ? 0
+    : applyWeightsFeeDiscount(baseAppFeeLamports, weightsDiscount.discountPercent);
   const payee = existing[3];
-  if (recipient.equals(burner.publicKey) || (payee && (!payee.owner.equals(SystemProgram.programId) || payee.data.length))
-      || (payee?.lamports ?? 0) + appFeeLamports < systemRent) {
+  if (appFeeLamports > 0 && (recipient.equals(burner.publicKey) || (payee && (!payee.owner.equals(SystemProgram.programId) || payee.data.length))
+      || (payee?.lamports ?? 0) + appFeeLamports < systemRent)) {
     throw new Error("The configured app fee wallet must be a funded Solana wallet before it can receive this fee.");
   }
   if (existing.slice(0, 3).some((account) => account && !account.owner.equals(PROGRAM_ID))) {
@@ -207,7 +281,10 @@ export async function quoteUpload(connection: Connection, wallet: ConnectedWalle
   signal.throwIfAborted();
   checkWallet(wallet);
   return { ...identity, resume: false, journalId: crypto.randomUUID(),
-    appFeeLamports, fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent + resizeRent,
+    appFeeLamports, baseAppFeeLamports,
+    feeDiscountPercent: weightsDiscount.discountPercent,
+    ...(weightsDiscount.checked ? { weightsBalance: weightsDiscount.uiBalance } : {}),
+    fundingLamports: Math.max(0, target - available), retainedRentLamports: setupRent + resizeRent,
     recipient: recipient.toBase58(), ...(payloadProfile.version === "v1" ? { payloadTxVersion: "v1" } : {}) };
 }
 
@@ -493,8 +570,10 @@ export async function fundAndPublish(connection: Connection, wallet: ConnectedWa
           if (!transaction.recentBlockhash) throw new Error("The final upload transaction is missing a blockhash.");
           const block = blocks.get(transaction.recentBlockhash);
           if (!block || state.final || state.receipt) throw new Error("An earlier upload fee still needs confirmation.");
-          transaction.add(SystemProgram.transfer({ fromPubkey: burner.publicKey, toPubkey: new PublicKey(state.recipient),
-            lamports: state.appFeeLamports }));
+          if (state.appFeeLamports > 0) {
+            transaction.add(SystemProgram.transfer({ fromPubkey: burner.publicKey, toPubkey: new PublicKey(state.recipient),
+              lamports: state.appFeeLamports }));
+          }
           const signed = await signer.signTransaction(transaction);
           state.final = pendingTransaction(signed, block);
           save();

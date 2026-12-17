@@ -45,6 +45,7 @@ const help = `Forever Magnet over Solana RPC
 
 By default, publish --send includes the 0.005 SOL / MiB (5,000,000 lamports/MiB) atomic Forever Magnet fee
 to USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7 on finalization. Pass --no-fee or set FM_NO_FEE=1 for local dev.
+Holders of $WEIGHTS (9vv3fTog9tHyUV14QyxoRf1zT8WaerH7pLfCbYj6pump) receive 50% off at 100k+ and 0 SOL at 1M+.
 By default, files over 512 KiB are published for browser and CLI downloads.
 The commands also read their VITE_FM_* connection settings from the environment.`;
 
@@ -69,19 +70,23 @@ function openLocalCodec(path?: string) {
   return openArchiveCodec(async () => Uint8Array.from(await readFile(codec)));
 }
 
-async function openWallet(path: string | undefined, genesis: string): Promise<ConnectedWallet> {
-  if (!genesis || !path) throw new Error("Give --genesis and --wallet to authorize a write on the selected network.");
-  const { Keypair, Transaction } = await import("@solana/web3.js");
-  let key;
+async function loadWalletKeypair(path: string) {
+  const { Keypair } = await import("@solana/web3.js");
   try {
     const raw: unknown = JSON.parse(await readFile(path, "utf8"));
     if (!isUnknownArray(raw) || raw.length !== 64 || !raw.every(isByte)) {
       throw new Error();
     }
-    key = Keypair.fromSecretKey(Uint8Array.from(raw));
+    return Keypair.fromSecretKey(Uint8Array.from(raw));
   } catch {
     throw new Error("Could not open a valid local Solana keypair file.");
   }
+}
+
+async function openWallet(path: string | undefined, genesis: string): Promise<ConnectedWallet> {
+  if (!genesis || !path) throw new Error("Give --genesis and --wallet to authorize a write on the selected network.");
+  const { Transaction } = await import("@solana/web3.js");
+  const key = await loadWalletKeypair(path);
   return {
     address: key.publicKey.toBase58(),
     localKeypair: key,
@@ -136,7 +141,7 @@ async function main() {
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(600_000)]);
   const codec = openLocalCodec(values.codec);
   const [{ findCatalogArchive }, { loadChainArchive, downloadChainFile, OBJECT_LIMIT },
-    { connectionSettings, DEFAULT_MAINNET_FALLBACK_GATEWAY, DEFAULT_MAINNET_GATEWAY, gatewayOrigin, parseArchiveInput, validSignature, GENESIS_HASH },
+    { connectArchiveRpc, connectionSettings, DEFAULT_MAINNET_FALLBACK_GATEWAY, DEFAULT_MAINNET_GATEWAY, gatewayOrigin, parseArchiveInput, validSignature, GENESIS_HASH },
     { torrentFileInfoHash }] = await Promise.all([
     import("../app/catalog.ts"), import("../app/chain-archive.ts"), import("../app/gateway.ts"), import("../app/metainfo.ts"),
   ]);
@@ -280,9 +285,26 @@ async function main() {
 
   if (command === "publish" || command === "list") {
     const [{ MAX_FILE_BYTES, prepareArchive, prepareV7MetadataFromBlob, publishArchive, publishCatalogPointer, publishSingleSessionArchive },
-      { resolveCliUploadFee }, { CHUNK_SIZE_V1 }] = await Promise.all([
-      import("../app/publisher.ts"), import("../app/upload-fee-config.ts"), import("@iqlabs-official/solana-sdk/constants"),
+      { isNoFeeEnv, resolveCliUploadFee }, { readWeightsFeeDiscount }, { CHUNK_SIZE_V1 }] = await Promise.all([
+      import("../app/publisher.ts"), import("../app/upload-fee-config.ts"), import("../app/upload-fee.ts"), import("@iqlabs-official/solana-sdk/constants"),
     ]);
+    async function resolveDirectFeeWithWeights(originalBytes: number) {
+      const noFee = Boolean(values["no-fee"]);
+      if (noFee || isNoFeeEnv(process.env.FM_NO_FEE)) {
+        return { directFee: null, feeDiscountPercent: 0 as const };
+      }
+      let feeDiscountPercent: 0 | 50 | 100 = 0;
+      if (values.wallet) {
+        const key = await loadWalletKeypair(values.wallet);
+        const connection = await connectArchiveRpc(signal);
+        const discount = await readWeightsFeeDiscount(connection, key.publicKey);
+        feeDiscountPercent = discount.discountPercent;
+      }
+      return {
+        directFee: resolveCliUploadFee(originalBytes, { noFee, env: process.env, discountPercent: feeDiscountPercent }),
+        feeDiscountPercent,
+      };
+    }
     if (command === "list") {
       const archive = await loadChainArchive(args[0], signal, codec);
       const match = await findCatalogArchive(archive.info_hash, signal, { prepared: archive, codec });
@@ -299,7 +321,7 @@ async function main() {
     if (!payload.size) throw new Error("Choose a nonempty file.");
     if (values["single-session"]) {
       const torrent = values.torrent ? await openAsBlob(values.torrent) : undefined;
-      const directFee = resolveCliUploadFee(payload.size, { noFee: Boolean(values["no-fee"]), env: process.env });
+      const { directFee, feeDiscountPercent } = await resolveDirectFeeWithWeights(payload.size);
       const placeholderSig = "1".repeat(88);
       const preview = await prepareV7MetadataFromBlob(payload, {
         name: values.name ?? basename(args[0]),
@@ -332,6 +354,7 @@ async function main() {
           txv1Chunks,
           tpuRelayUrl: connectionSettings.tpuRelayUrl || null,
           appFeeLamports: directFee?.lamports ?? 0,
+          feeDiscountPercent,
           feeRecipient: directFee?.recipient ?? null,
           existing: match.archive ? summary(match.archive) : null,
           incomplete: match.incomplete,
@@ -366,6 +389,7 @@ async function main() {
         webSeedUrl: singleSessionMediaUrl(primaryGw, sourceSig),
         tpuRelayUrl: connectionSettings.tpuRelayUrl || null,
         appFeeLamports: directFee?.lamports ?? 0,
+        feeDiscountPercent,
         feeRecipient: directFee?.recipient ?? null,
         sent: true,
       });
@@ -376,12 +400,12 @@ async function main() {
     const file = new File([await payload.arrayBuffer()], basename(args[0]), { type: "application/octet-stream" });
     const torrent = values.torrent ? await openAsBlob(values.torrent) : undefined;
     const plan = await prepareArchive(file, { signal, codec, ...(torrent ? { metainfo: torrent } : {}) });
-    const directFee = resolveCliUploadFee(plan.bytes, { noFee: Boolean(values["no-fee"]), env: process.env });
+    const { directFee, feeDiscountPercent } = await resolveDirectFeeWithWeights(plan.bytes);
     const match = await findCatalogArchive(plan.infoHash, signal, { prepared: plan, codec });
     const webSeed = plan.streamSeed ? "streamed" : plan.bytes <= OBJECT_LIMIT ? "single-object" : null;
     if (!values.send || (match.archive && !values["another-copy"])) {
       show({ name: plan.name, bytes: plan.bytes, infoHash: plan.infoHash, objects: plan.objectCount, webSeed,
-        appFeeLamports: directFee?.lamports ?? 0, feeRecipient: directFee?.recipient ?? null,
+        appFeeLamports: directFee?.lamports ?? 0, feeDiscountPercent, feeRecipient: directFee?.recipient ?? null,
         existing: match.archive ? summary(match.archive) : null, incomplete: match.incomplete, sent: false });
       return;
     }
@@ -392,7 +416,7 @@ async function main() {
     if (archive.sha256 !== plan.sha256 || archive.bytes !== plan.bytes || archive.info_hash !== plan.infoHash) {
       throw new Error("The published archive differs from the prepared file.");
     }
-    show({ archive: summary(archive), webSeed, appFeeLamports: directFee?.lamports ?? 0,
+    show({ archive: summary(archive), webSeed, appFeeLamports: directFee?.lamports ?? 0, feeDiscountPercent,
       feeRecipient: directFee?.recipient ?? null, sent: true });
     return;
   }

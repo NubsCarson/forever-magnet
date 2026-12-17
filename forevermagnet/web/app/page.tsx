@@ -699,16 +699,31 @@ export default function Home() {
                   {uploadQuote && <>
                     <h3>Upload costs</h3>
                     <dl className="properties">
-                      <dt>App upload fee</dt><dd>{solAmount.format(uploadQuote.appFeeLamports / 1_000_000_000)} SOL</dd>
+                      <dt>App upload fee</dt>
+                      <dd>
+                        {uploadQuote.appFeeLamports === 0
+                          ? uploadQuote.feeDiscountPercent === 100
+                            ? "0 SOL (100% off · 1M+ $WEIGHTS)"
+                            : "0 SOL"
+                          : uploadQuote.feeDiscountPercent === 50
+                            ? `${solAmount.format(uploadQuote.appFeeLamports / 1_000_000_000)} SOL (50% off · 100k+ $WEIGHTS)`
+                            : `${solAmount.format(uploadQuote.appFeeLamports / 1_000_000_000)} SOL (50% off w/ 100k $WEIGHTS · 0 SOL w/ 1M)`}
+                      </dd>
                       {uploadQuote.retainedRentLamports > 0 && <>
                         <dt>First-time IQ account rent</dt><dd>{solAmount.format(uploadQuote.retainedRentLamports / 1_000_000_000)} SOL</dd>
                       </>}
                       <dt>Maximum wallet funding</dt><dd>{solAmount.format(uploadQuote.fundingLamports / 1_000_000_000)} SOL</dd>
-                      <dt>Fee recipient</dt><dd className="digest">{uploadQuote.recipient}</dd>
+                      {uploadQuote.appFeeLamports > 0 && <>
+                        <dt>Fee recipient</dt><dd className="digest">{uploadQuote.recipient}</dd>
+                      </>}
                     </dl>
-                    <p className="muted">Your wallet funds the burner and pays the funding transaction's network fee.
-                      The burner pays IQ and Solana costs and pays the app fee once when the archive is published.
-                      Unused spendable funds return to your wallet. Solana holds any rent reserved for IQ accounts.</p>
+                    <p className="muted">
+                      {uploadQuote.appFeeLamports === 0
+                        ? uploadQuote.feeDiscountPercent === 100
+                          ? "Your wallet funds the burner and pays the funding transaction's network fee. The burner pays IQ and Solana costs only (app fee skipped for 1M+ $WEIGHTS holders). Unused spendable funds return to your wallet. Solana holds any rent reserved for IQ accounts."
+                          : "Your wallet funds the burner and pays the funding transaction's network fee. The burner pays IQ and Solana costs only. Unused spendable funds return to your wallet. Solana holds any rent reserved for IQ accounts."
+                        : "Your wallet funds the burner and pays the funding transaction's network fee. The burner pays IQ and Solana costs and pays the app fee once when the archive is published. Unused spendable funds return to your wallet. Solana holds any rent reserved for IQ accounts."}
+                    </p>
                   </>}
                   {ARCHIVE_UPLOAD_FEE_ENABLED && !uploadQuote && !uploadPending && <p className="muted">
                     Reviewing the fee asks your wallet to sign a message to unlock your burner.
