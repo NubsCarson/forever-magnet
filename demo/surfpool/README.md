@@ -59,7 +59,7 @@ From Linux or WSL, run `npm ci` once and use `bash start-live.sh` to keep Surfpo
 
 ```powershell
 Get-Content run/live/launcher.out,run/live/launcher.err -Tail 40
-wsl -d Ubuntu -u linbox --cd /tmp --exec systemctl --user stop torrent-seed-surfpool
+wsl -d Ubuntu -u <user> --cd /tmp --exec systemctl --user stop torrent-seed-surfpool
 ```
 
 ## One-shot regression demo

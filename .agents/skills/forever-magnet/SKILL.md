@@ -5,7 +5,7 @@ description: Find, verify, download, and publish Forever Magnet archives on Sola
 
 # Forever Magnet
 
-Use a local checkout of [Forever Magnet](https://github.com/NubsCarson/forevermagnet.sol). If you received this guide from `/skill.md`, clone the repository before running commands. The guide is static and the commands run on the user's machine.
+Use a local checkout of [Forever Magnet](https://github.com/NubsCarson/forever-magnet). If you received this guide from `/skill.md`, clone the repository before running commands. The guide is static and the commands run on the user's machine.
 
 ## Pick the network
 
@@ -16,12 +16,13 @@ Use a local checkout of [Forever Magnet](https://github.com/NubsCarson/foreverma
 ## Upload fees
 
 - By default, CLI and agent `publish --send` uploads include the same **0.005 SOL / MiB** (`5,000,000` lamports per `1,048,576` original file bytes, rounded up to the nearest lamport) atomic Forever Magnet fee paid to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` on finalization as the browser UI, on top of standard IQ Code-In and Solana transaction fees.
-- Running `publish FILE` without `--send` prints `appFeeLamports` and `feeRecipient` alongside the object count and duplicate check so the user can review the exact cost before approving `--send`.
+- Holders of `$WEIGHTS` (`9vv3fTog9tHyUV14QyxoRf1zT8WaerH7pLfCbYj6pump`, Token-2022) receive automatic app fee discounts: `100k+` gets `50% off` and `1M+` pays `0 SOL` app fee (standard Solana and IQ Code-In network fees still apply).
+- Running `publish FILE` without `--send` prints `appFeeLamports`, `feeDiscountPercent`, and `feeRecipient` alongside the object count and duplicate check so the user can review the exact cost before approving `--send`.
 - For local development or self-hosting, opt out explicitly with `--no-fee` (or set `FM_NO_FEE=1`). Downloads, searches, and reusing an existing archive charge no app fee.
 
 ## Terminal commands
 
-Run `npm ci` from the repository root (Node 20.19+ or 22.12+). Invoke `node --import tsx scripts/forever-magnet.ts --help` for the flags. You can use `--codec PATH` to override the bundled WASM codec.
+Run `npm ci` from `forevermagnet/web` (Node 20.19+ or 22.12+). Invoke `node --import tsx scripts/forever-magnet.ts --help` for the flags. You can use `--codec PATH` to override the bundled WASM codec.
 
 | Request | Command after `node --import tsx scripts/forever-magnet.ts` |
 | --- | --- |

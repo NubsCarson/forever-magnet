@@ -82,8 +82,26 @@ test("v7 manifest encode/decode preserves metadata, piece hashes, and BEP-19 inf
   );
 });
 
-test("v7 walletless download verifies SHA-256, fails closed on mismatch, and falls back to secondary gateway", async () => {
-  const payloadBytes = new TextEncoder().encode("Verified v7 media stream bytes");
+test("supportsBinaryMediaGateway and isStockMediaMime classify gateway /media capabilities", () => {
+  assert.equal(gateway.supportsBinaryMediaGateway("https://gateway.iqlabs.dev"), false);
+  assert.equal(gateway.supportsBinaryMediaGateway("https://gateway.iqlabs.dev/"), false);
+  assert.equal(gateway.supportsBinaryMediaGateway("https://gateway.solanainternet.com"), true);
+  assert.equal(gateway.supportsBinaryMediaGateway("https://backup-gateway.example"), true);
+  assert.equal(gateway.supportsBinaryMediaGateway("http://127.0.0.1:19136"), true);
+  assert.equal(gateway.supportsBinaryMediaGateway("not-a-url"), false);
+
+  assert.equal(gateway.isStockMediaMime("application/octet-stream"), false);
+  assert.equal(gateway.isStockMediaMime("application/x-iso9660-image"), false);
+  assert.equal(gateway.isStockMediaMime("image/svg+xml"), false);
+  assert.equal(gateway.isStockMediaMime(undefined), false);
+  assert.equal(gateway.isStockMediaMime("video/mp4"), true);
+  assert.equal(gateway.isStockMediaMime("audio/mpeg"), true);
+  assert.equal(gateway.isStockMediaMime("image/png"), true);
+  assert.equal(gateway.isStockMediaMime("application/vnd.apple.mpegurl"), true);
+});
+
+test("v7 walletless download verifies SHA-256, skips gateway.iqlabs.dev for binary payloads, and preserves primary errors", async () => {
+  const payloadBytes = new TextEncoder().encode("Verified v7 binary model stream bytes");
   const blob = new Blob([payloadBytes], { type: "application/octet-stream" });
   const prepared = await publisher.prepareV7MetadataFromBlob(blob, {
     name: "model.gguf",
@@ -98,11 +116,38 @@ test("v7 walletless download verifies SHA-256, fails closed on mismatch, and fal
   );
 
   const originalFetch = globalThis.fetch;
-  const requestedUrls: string[] = [];
+  let requestedUrls: string[] = [];
   try {
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
 
-    // 1. Primary fails with corrupted bytes -> fallback gateway succeeds and verifies SHA-256.
+    // 1. Default Mainnet settings: primary returns corrupted bytes -> must NOT hit gateway.iqlabs.dev (HTTP 415)
+    // and must preserve the primary SHA-256 verification error.
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      if (url.startsWith("https://gateway.iqlabs.dev/")) {
+        return new Response("Unsupported Media Type", { status: 415 });
+      }
+      const corrupt = new Uint8Array(payloadBytes);
+      corrupt[0] = (corrupt[0] ?? 0) ^ 0xff;
+      return new Response(corrupt, { status: 200 });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () => chainArchive.downloadChainFile(archive, archive.files[0]!, { signal: new AbortController().signal }),
+      /failed verification|SHA-256/i,
+    );
+    assert.deepEqual(requestedUrls, [
+      `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
+    ]);
+
+    // 2. With a custom binary-capable fallback gateway, primary failure falls back to the custom gateway
+    // while still skipping gateway.iqlabs.dev.
+    requestedUrls = [];
+    gateway.applyConnectionSettings({
+      ...gateway.DEFAULT_CONNECTION_SETTINGS,
+      fallbacks: ["https://gateway.iqlabs.dev", "https://backup-gateway.example"],
+    });
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       requestedUrls.push(url);
@@ -120,27 +165,62 @@ test("v7 walletless download verifies SHA-256, fails closed on mismatch, and fal
     assert.deepEqual(new Uint8Array(await downloaded.arrayBuffer()), payloadBytes);
     assert.deepEqual(requestedUrls, [
       `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
-      `https://gateway.iqlabs.dev/media/${SOURCE_SIG}`,
+      `https://backup-gateway.example/media/${SOURCE_SIG}`,
     ]);
 
-    // 2. Both gateways return corrupted bytes -> strictly fails closed!
-    globalThis.fetch = (async () => {
-      const corrupt = new Uint8Array(payloadBytes);
-      corrupt[corrupt.length - 1] = (corrupt[corrupt.length - 1] ?? 0) ^ 0x01;
-      return new Response(corrupt, { status: 200 });
-    }) as typeof fetch;
-
+    // 3. When only gateway.iqlabs.dev is configured for a binary v7 archive, fail clearly before fetching.
+    requestedUrls = [];
+    gateway.applyConnectionSettings({
+      ...gateway.DEFAULT_CONNECTION_SETTINGS,
+      gateway: "https://gateway.iqlabs.dev",
+      fallbacks: [],
+    });
     await assert.rejects(
       () => chainArchive.downloadChainFile(archive, archive.files[0]!, { signal: new AbortController().signal }),
-      /failed verification|SHA-256/i,
+      /binary-capable IQ Gateway/i,
     );
+    assert.deepEqual(requestedUrls, []);
+
+    // 4. Stock media v7 archives (e.g. video/mp4) still fall back to gateway.iqlabs.dev.
+    requestedUrls = [];
+    const videoBlob = new Blob([payloadBytes], { type: "video/mp4" });
+    const preparedVideo = await publisher.prepareV7MetadataFromBlob(videoBlob, {
+      name: "clip.mp4",
+      mime: "video/mp4",
+      sourceSig: SOURCE_SIG,
+      signal: new AbortController().signal,
+    });
+    const videoArchive = await chainArchive.readArchiveManifest(
+      mockReader,
+      MANIFEST_SIG,
+      preparedVideo.manifestBytes,
+      new AbortController().signal,
+    );
+    gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      if (url.startsWith("https://gateway.solanainternet.com/media/")) {
+        return new Response("unavailable", { status: 503 });
+      }
+      return new Response(payloadBytes, { status: 200 });
+    }) as typeof fetch;
+
+    const downloadedVideo = await chainArchive.downloadChainFile(videoArchive, videoArchive.files[0]!, {
+      signal: new AbortController().signal,
+    });
+    assert.deepEqual(new Uint8Array(await downloadedVideo.arrayBuffer()), payloadBytes);
+    assert.deepEqual(requestedUrls, [
+      `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
+      `https://gateway.iqlabs.dev/media/${SOURCE_SIG}`,
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
   }
 });
 
-test("v7 BEP-19 .torrent web seed sets url-list to primary and fallback /media/<sourceSig>", async () => {
+test("v7 BEP-19 .torrent web seed omits gateway.iqlabs.dev for binary payloads and keeps it for media", async () => {
   const payloadBytes = new TextEncoder().encode("BEP-19 v7 single-session torrent payload");
   const blob = new Blob([payloadBytes], { type: "application/octet-stream" });
   const prepared = await publisher.prepareV7MetadataFromBlob(blob, {
@@ -188,9 +268,34 @@ test("v7 BEP-19 .torrent web seed sets url-list to primary and fallback /media/<
     );
     const torrentStr = Buffer.from(torrentBytes).toString("latin1");
     assert.ok(torrentStr.includes(`https://gateway.solanainternet.com/media/${SOURCE_SIG}`));
-    assert.ok(torrentStr.includes(`https://gateway.iqlabs.dev/media/${SOURCE_SIG}`));
+    assert.ok(!torrentStr.includes(`https://gateway.iqlabs.dev/media/${SOURCE_SIG}`));
     const parsed = metainfo.readMetainfo(Buffer.from(torrentBytes));
     assert.equal(bytesToHex(sha1(parsed.infoBytes)), archive.info_hash);
+
+    const mediaPrepared = await publisher.prepareV7MetadataFromBlob(new Blob([payloadBytes], { type: "video/mp4" }), {
+      name: "clip.mp4",
+      mime: "video/mp4",
+      sourceSig: SOURCE_SIG,
+      signal: new AbortController().signal,
+    });
+    const mediaArchive = await chainArchive.readArchiveManifest(
+      mockReader,
+      MANIFEST_SIG,
+      mediaPrepared.manifestBytes,
+      new AbortController().signal,
+    );
+    const mediaTorrentBytes = await webSeed.exportWebSeed(
+      {
+        archive: mediaArchive,
+        wallet: null,
+        receipt: null,
+        onReceipt: () => {},
+      },
+      new AbortController().signal,
+    );
+    const mediaTorrentStr = Buffer.from(mediaTorrentBytes).toString("latin1");
+    assert.ok(mediaTorrentStr.includes(`https://gateway.solanainternet.com/media/${SOURCE_SIG}`));
+    assert.ok(mediaTorrentStr.includes(`https://gateway.iqlabs.dev/media/${SOURCE_SIG}`));
   } finally {
     globalThis.fetch = originalFetch;
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);

@@ -7,7 +7,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
 import { downloadChainFile, OBJECT_LIMIT, openCodeInReader } from "./chain-archive.ts";
-import { connectArchiveRead, connectionSettings, gatewayOrigin, notifyGatewayTable, readGateway, webSeedGateway } from "./gateway.ts";
+import { connectArchiveRead, connectionSettings, gatewayOrigin, isStockMediaMime, notifyGatewayTable, readGateway, supportsBinaryMediaGateway, webSeedGateway } from "./gateway.ts";
 import { indexReference, referenceSigner } from "./catalog.ts";
 import { isRecord } from "./validation.ts";
 import { BLOCK_SIZE, createPieceVerifier, directInfo, readMetainfo, torrentWithWebSeed, WEB_SEED_PAYLOAD } from "./metainfo.ts";
@@ -42,13 +42,20 @@ export function trackerAnnounceUrl(gateway: string, manifest: string) {
   return gateway + "/announce/" + manifest;
 }
 
-export function singleSessionWebSeedUrls(primaryGateway: string, sourceSig: string, bytes?: number) {
+export function singleSessionWebSeedUrls(
+  primaryGateway: string,
+  sourceSig: string,
+  bytes?: number,
+  mime?: string,
+) {
   const urls = [singleSessionMediaUrl(primaryGateway, sourceSig)];
   if (bytes !== undefined && bytes > FALLBACK_WEB_SEED_MAX_BYTES) return urls;
+  const requiresBinaryMedia = !isStockMediaMime(mime);
   for (const fallback of connectionSettings.fallbacks) {
     if (!fallback) continue;
     try {
       const origin = gatewayOrigin(fallback);
+      if (requiresBinaryMedia && !supportsBinaryMediaGateway(origin)) continue;
       const candidate = singleSessionMediaUrl(origin, sourceSig);
       if (!urls.includes(candidate)) urls.push(candidate);
     } catch { /* Skip invalid fallback URLs. */ }
@@ -117,7 +124,7 @@ function resolveSingleSessionSeed(archive: ChainArchive, endpoint?: string) {
     throw new Error("This v7 archive does not include BitTorrent v1 piece hashes.");
   }
   const gateway = webSeedGateway(endpoint);
-  const urls = singleSessionWebSeedUrls(gateway, archive.singleSession.sourceSig, archive.bytes);
+  const urls = singleSessionWebSeedUrls(gateway, archive.singleSession.sourceSig, archive.bytes, archive.mime);
   return { info, urls };
 }
 

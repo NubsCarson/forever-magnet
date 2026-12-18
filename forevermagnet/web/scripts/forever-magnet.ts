@@ -141,7 +141,7 @@ async function main() {
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(600_000)]);
   const codec = openLocalCodec(values.codec);
   const [{ findCatalogArchive }, { loadChainArchive, downloadChainFile, OBJECT_LIMIT },
-    { connectArchiveRpc, connectionSettings, DEFAULT_MAINNET_FALLBACK_GATEWAY, DEFAULT_MAINNET_GATEWAY, gatewayOrigin, parseArchiveInput, validSignature, GENESIS_HASH },
+    { connectArchiveRpc, connectionSettings, DEFAULT_MAINNET_FALLBACK_GATEWAY, DEFAULT_MAINNET_GATEWAY, gatewayOrigin, isStockMediaMime, parseArchiveInput, supportsBinaryMediaGateway, validSignature, GENESIS_HASH },
     { torrentFileInfoHash }] = await Promise.all([
     import("../app/catalog.ts"), import("../app/chain-archive.ts"), import("../app/gateway.ts"), import("../app/metainfo.ts"),
   ]);
@@ -194,12 +194,14 @@ async function main() {
         DEFAULT_MAINNET_GATEWAY,
         DEFAULT_MAINNET_FALLBACK_GATEWAY,
       ].filter(Boolean))];
+      const requiresBinaryMedia = Boolean(detectedMime && !isStockMediaMime(detectedMime));
       let fetched: Blob | null = null;
       let lastFetchError: unknown;
       for (const gw of gateways) {
         let origin: string;
         try { origin = gatewayOrigin(gw); }
         catch { continue; }
+        if (requiresBinaryMedia && !supportsBinaryMediaGateway(origin)) continue;
         try {
           const response = await fetch(singleSessionMediaUrl(origin, sourceSig), {
             credentials: "omit",
@@ -207,6 +209,10 @@ async function main() {
             signal,
           });
           if (!response.ok) {
+            if (response.status === 415 && !supportsBinaryMediaGateway(origin)) {
+              lastFetchError ??= new Error(`Gateway ${origin} returned HTTP 415 (does not serve binary /media/ payloads)`);
+              continue;
+            }
             lastFetchError = new Error(`Gateway ${origin} returned HTTP ${response.status}`);
             continue;
           }

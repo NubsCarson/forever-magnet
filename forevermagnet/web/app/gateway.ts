@@ -139,6 +139,27 @@ export function gatewayOrigin(value: string) {
   return gateway.href.replace(/\/+$/, "");
 }
 
+const NON_BINARY_MEDIA_GATEWAY_HOSTS = new Set(["gateway.iqlabs.dev"]);
+const STOCK_MEDIA_MIME_PREFIXES = ["image/", "audio/", "video/"] as const;
+const STOCK_MEDIA_EXTRA_MIMES = new Set(["application/vnd.apple.mpegurl"]);
+
+export function supportsBinaryMediaGateway(gateway: string): boolean {
+  try {
+    const hostname = new URL(gatewayOrigin(gateway)).hostname.toLowerCase();
+    return !NON_BINARY_MEDIA_GATEWAY_HOSTS.has(hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isStockMediaMime(mime?: string): boolean {
+  if (!mime) return false;
+  const normalized = mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!normalized || normalized === "image/svg+xml") return false;
+  return STOCK_MEDIA_MIME_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+    || STOCK_MEDIA_EXTRA_MIMES.has(normalized);
+}
+
 export function inscriptionLinks(signature: string) {
   if (!validSignature(signature)) return [];
   const links = [];

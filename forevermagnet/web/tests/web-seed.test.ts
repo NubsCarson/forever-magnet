@@ -200,7 +200,7 @@ test('Export verified site torrents and preserve v7 magnet sources (spec/archive
   }
 });
 
-test("buildSingleSessionTorrent emits valid .torrent instantly with zero network calls", async () => {
+test("buildSingleSessionTorrent emits valid .torrent instantly with zero network calls and omits non-binary fallbacks", async () => {
   const payloadBytes = new TextEncoder().encode("Instant v7 .torrent generation test payload");
   const archive = await makeV7Archive("TempleOS.ISO", payloadBytes);
 
@@ -217,14 +217,14 @@ test("buildSingleSessionTorrent emits valid .torrent instantly with zero network
 
     const torrentStr = Buffer.from(torrentBytes).toString("latin1");
     assert.ok(torrentStr.includes(`https://gateway.solanainternet.com/media/${SOURCE_SIG}`));
-    assert.ok(torrentStr.includes(`https://gateway.iqlabs.dev/media/${SOURCE_SIG}`));
+    assert.ok(!torrentStr.includes(`https://gateway.iqlabs.dev/media/${SOURCE_SIG}`), "must omit gateway.iqlabs.dev for binary v7 payloads");
   } finally {
     globalThis.fetch = originalFetch;
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
   }
 });
 
-test("singleSessionWebSeedUrls and buildSingleSessionTorrent omit fallback gateways for >100 MiB archives", async () => {
+test("singleSessionWebSeedUrls filters non-binary fallbacks by MIME type and omits fallbacks for >100 MiB archives", async () => {
   const payloadBytes = new TextEncoder().encode("Simulated 503 MiB model manifest test");
   const baseArchive = await makeV7Archive("Huihui-Qwen3.5-0.8B.gguf", payloadBytes);
   const largeBytes = 503 * 1024 * 1024;
@@ -235,25 +235,54 @@ test("singleSessionWebSeedUrls and buildSingleSessionTorrent omit fallback gatew
 
   try {
     gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
-    const smallUrls = webSeed.singleSessionWebSeedUrls(
+    const smallBinaryUrls = webSeed.singleSessionWebSeedUrls(
       "https://gateway.solanainternet.com",
       SOURCE_SIG,
       16 * 1024 * 1024,
+      "application/octet-stream",
     );
-    assert.deepEqual(smallUrls, [
+    assert.deepEqual(smallBinaryUrls, [
+      `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
+    ]);
+
+    const smallMediaUrls = webSeed.singleSessionWebSeedUrls(
+      "https://gateway.solanainternet.com",
+      SOURCE_SIG,
+      16 * 1024 * 1024,
+      "video/mp4",
+    );
+    assert.deepEqual(smallMediaUrls, [
       `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
       `https://gateway.iqlabs.dev/media/${SOURCE_SIG}`,
     ]);
 
-    const largeUrls = webSeed.singleSessionWebSeedUrls(
+    const largeMediaUrls = webSeed.singleSessionWebSeedUrls(
       "https://gateway.solanainternet.com",
       SOURCE_SIG,
       largeBytes,
+      "video/mp4",
     );
-    assert.deepEqual(largeUrls, [
+    assert.deepEqual(largeMediaUrls, [
       `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
     ]);
 
+    // Custom binary-capable fallback gateways remain included for <= 100 MiB binary payloads.
+    gateway.applyConnectionSettings({
+      ...gateway.DEFAULT_CONNECTION_SETTINGS,
+      fallbacks: ["https://gateway.iqlabs.dev", "https://backup-gateway.example"],
+    });
+    const customFallbackBinaryUrls = webSeed.singleSessionWebSeedUrls(
+      "https://gateway.solanainternet.com",
+      SOURCE_SIG,
+      16 * 1024 * 1024,
+      "application/octet-stream",
+    );
+    assert.deepEqual(customFallbackBinaryUrls, [
+      `https://gateway.solanainternet.com/media/${SOURCE_SIG}`,
+      `https://backup-gateway.example/media/${SOURCE_SIG}`,
+    ]);
+
+    gateway.applyConnectionSettings(gateway.DEFAULT_CONNECTION_SETTINGS);
     const torrentBytes = webSeed.buildSingleSessionTorrent(largeArchive);
     const parsed = metainfo.readMetainfo(Buffer.from(torrentBytes));
     assert.equal(bytesToHex(sha1(parsed.infoBytes)), largeArchive.info_hash);

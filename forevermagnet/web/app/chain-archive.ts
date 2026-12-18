@@ -7,7 +7,7 @@ import { sha1 } from "@noble/hashes/legacy";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Buffer } from "buffer";
-import { connectArchiveRead, connectHistoryRpc, connectionSettings, gatewayOrigin, readGateway, validSignature, webUrl } from "./gateway.ts";
+import { connectArchiveRead, connectHistoryRpc, connectionSettings, gatewayOrigin, isStockMediaMime, readGateway, supportsBinaryMediaGateway, validSignature, webUrl } from "./gateway.ts";
 import { readHttpChunks } from "./http-chunks.ts";
 import { BLOCK_SIZE, createPieceVerifier, directInfo, directInfoHash, MAX_METAINFO_BYTES, readMetainfo, safeName, torrentLayout, WEB_SEED_PAYLOAD } from "./metainfo.ts";
 import { parseSiteChunkReference, readSiteChunks } from "./site-chunks.ts";
@@ -817,15 +817,27 @@ async function* readSingleSessionPayload(
 ) {
   const sourceSig = archive.singleSession?.sourceSig;
   requireValid(sourceSig, "Missing single-session source signature.");
-  const gateways = [...new Set([connectionSettings.gateway, ...connectionSettings.fallbacks].filter(Boolean))];
-  requireValid(gateways.length > 0, "Configure an IQ Gateway in Settings to download a v7 single-session archive.");
+  const configuredOrigins: string[] = [];
+  for (const gateway of [connectionSettings.gateway, ...connectionSettings.fallbacks]) {
+    if (!gateway) continue;
+    try {
+      const origin = gatewayOrigin(gateway);
+      if (!configuredOrigins.includes(origin)) configuredOrigins.push(origin);
+    } catch { /* Skip invalid gateway URLs. */ }
+  }
+  requireValid(configuredOrigins.length > 0, "Configure an IQ Gateway in Settings to download a v7 single-session archive.");
+  const requiresBinaryMedia = !isStockMediaMime(archive.mime);
+  const origins = requiresBinaryMedia
+    ? configuredOrigins.filter((origin) => supportsBinaryMediaGateway(origin))
+    : configuredOrigins;
+  requireValid(
+    origins.length > 0,
+    "Configure a binary-capable IQ Gateway (such as https://gateway.solanainternet.com) in Settings to download binary v7 archives.",
+  );
   const total = archive.bytes;
   let lastError: unknown;
-  for (const gateway of gateways) {
+  for (const origin of origins) {
     signal.throwIfAborted();
-    let origin: string;
-    try { origin = gatewayOrigin(gateway); }
-    catch { continue; }
     const url = `${origin}/media/${sourceSig}`;
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     const digest = sha256.create();

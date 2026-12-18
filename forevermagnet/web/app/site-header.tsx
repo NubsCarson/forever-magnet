@@ -37,7 +37,7 @@ const SOURCE_LINKS = [
   },
   {
     label: "GitHub",
-    href: "https://github.com/NubsCarson/forevermagnet.sol",
+    href: "https://github.com/NubsCarson/forever-magnet",
     testId: "source-link-github",
   },
 ] as const;

@@ -29,23 +29,21 @@ The browser npm project scopes overrides to Anchor's `toml` and web3.js's `jayso
 ## Public launch gates
 
 - Complete the Mainnet rehearsal and check provider rate limits against expected traffic.
-- Verify the staged frontend and archive share links at the HTTPS origin that will serve [`forevermagnet.sol`](forevermagnet/web/HOSTING.md#forevermagnetsol). Set the site's SNS record only after the Mainnet deployment has been approved and checked.
+- Verify the staged frontend and archive share links at the HTTPS origin that will serve [`forevermagnet.sol`](forevermagnet/web/HOSTING.md#forevermagnetsol-and-forevermagnetsolsite). Set the site's SNS record only after the Mainnet deployment has been approved and checked.
 - To enable the browser upload fee, verify the funded treasury address and rehearse an upload from the app's dedicated HTTPS origin with an approved budget. Keep the paid settings empty on a shared site-hosting origin.
 - Review outstanding dependency advisories for the exact stock IQ Gateway deployment. The frontend uses it for catalog hints, cached archive blocks, and optional web-seeded `.torrent` hosting. The browser verifies archive reads through Solana and can choose direct RPC reads in Settings.
 - Open the published `.torrent` from the intended stock gateway in a BitTorrent client with HTTP web-seed support. Compare the downloaded file with the original payload.
 
-## Public repository handoff
+## Public repository
 
-The GitHub repository is `forever-magnet` and stays private pending review. Its description is below.
+The canonical public GitHub repository is [`NubsCarson/forever-magnet`](https://github.com/NubsCarson/forever-magnet), serving [`https://forevermagnet.sol.site`](https://forevermagnet.sol.site).
 
-> Publish files to Solana. Share archives anyone can download without a wallet.
+> Publish compressed, SHA-256 verified files to Solana. Share links and .torrent web seeds anyone can download without a wallet.
 
-After Nubs manually tests and approves the release, confirm the commit that should be the public default branch. Review every ref and history that would become public, along with GitHub issues, pull requests, release assets, and Actions logs and artifacts. Keep the [MIT license](LICENSE) and [attribution notice](NOTICE) with the source and release packages. The static export includes both as plain-text assets. [GitHub visibility changes](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
-
-Complete the [scrub in the launch plan](plan/iq-pages-launch.md#scrub-before-opening-the-source), verify the resulting source against the tested private build, and change visibility after the owner's approval.
+Before cutting a public release, verify `npm run typecheck`, `npm test`, `npm run build`, and `cargo test --workspace --locked`, and confirm no local paths, private keys, or internal ops files are tracked. Keep the [MIT license](LICENSE) and [attribution notice](NOTICE) with the source and release packages. The static export includes both as plain-text assets.
 
 ## Fees and donations
 
-Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. Setting the [browser fee recipient and origin](forevermagnet/web/HOSTING.md#upload-fees-browser--cli) enables a 0.005 SOL per MiB service fee collected from the browser burner on archive finalization. CLI publications default to the same 0.005 SOL per MiB atomic fee to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` with an explicit `--no-fee` (`FM_NO_FEE=1`) opt-out for local dev or self-hosters. The Surfpool recipient is a test account. A production fee build uses an approved, funded treasury address on Mainnet. The donation setting displays a separate public address in About.
+Browser publishing uses the regular IQ SDK Code-In charge and Solana transaction fees. Setting the [browser fee recipient and origin](forevermagnet/web/HOSTING.md#upload-fees-browser--cli) enables a 0.005 SOL per MiB service fee collected from the browser burner on archive finalization, with automatic `$WEIGHTS` (`9vv3fTog9tHyUV14QyxoRf1zT8WaerH7pLfCbYj6pump`, Token-2022) holder tiers (`100k+` 50% off, `1M+` 0 SOL app fee). CLI publications default to the same 0.005 SOL per MiB atomic fee to `USA8NNstrV9SpjqhGXpnPJNhEJsRF835LbFCZtbb5u7` with the same `$WEIGHTS` tiers and an explicit `--no-fee` (`FM_NO_FEE=1`) opt-out for local dev or self-hosters. The Surfpool recipient is a test account. A production fee build uses an approved, funded treasury address on Mainnet. The donation setting displays a separate public address in About.
 
 Catalog search is read-only. New publications add an infohash reference to the existing manifest transaction. Listing an older archive writes a small Code-In reference and pays the applicable fees.
